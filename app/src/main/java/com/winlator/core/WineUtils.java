@@ -50,6 +50,37 @@ public abstract class WineUtils {
             }
             FileUtils.symlink(path, dosdevicesPath+"/"+drive.letter.toLowerCase(Locale.ENGLISH)+":");
         }
+
+        setRemovableDriveTypes(container);
+    }
+
+    /* SD cards and USB storage are mounted at /storage/XXXX-XXXX, beside the internal
+     * /storage/emulated; apps often can't write to them directly. */
+    private static boolean isRemovableStorage(String path) {
+        if (!path.startsWith("/storage/") && !path.startsWith("/mnt/media_rw/")) return false;
+        return !path.startsWith(AppUtils.INTERNAL_STORAGE) && !path.startsWith("/storage/emulated") &&
+               !path.startsWith("/storage/self");
+    }
+
+    /* Drives on removable storage are DRIVE_REMOVABLE for Windows programs, like USB sticks on
+     * Windows; as fixed disks, installers that unpack to the fixed drive with the most free space
+     * chose them and then couldn't write there. */
+    private static void setRemovableDriveTypes(Container container) {
+        File systemRegFile = new File(container.getRootDir(), ".wine/system.reg");
+        if (!systemRegFile.isFile()) return;
+
+        try (WineRegistryEditor registryEditor = new WineRegistryEditor(systemRegFile)) {
+            for (Drive drive : container.drivesIterator()) {
+                String letter = drive.letter.toLowerCase(Locale.ENGLISH)+":";
+                if (letter.equals("c:") || letter.equals("x:") || letter.equals("z:")) continue;
+
+                String path = new File(drive.path).getAbsolutePath();
+                if (isRemovableStorage(path))
+                    registryEditor.setStringValue("Software\\Wine\\Drives", letter, "floppy");
+                else if ("floppy".equals(registryEditor.getStringValue("Software\\Wine\\Drives", letter)))
+                    registryEditor.removeValue("Software\\Wine\\Drives", letter);
+            }
+        }
     }
 
     public static void setSystemFont(WineRegistryEditor userRegistry, String faceName) {
