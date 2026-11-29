@@ -760,7 +760,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             String guestExecutable = wineExecutable + " explorer /desktop="+desktopName+","+screenInfo+" "+getWineStartCommand();
             guestProgramLauncherComponent.setGuestExecutable(guestExecutable);
 
-            envVars.putAll(container.getEnvVars());
+            // a snapshot shortcut already holds the container's variables as they were when it was made
+            if (shortcut == null || !shortcut.isSnapshot()) envVars.putAll(container.getEnvVars());
             if (shortcut != null) envVars.putAll(shortcut.getExtra("envVars"));
             if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1");
 
@@ -899,7 +900,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (!extra.isEmpty()){ controlsProfileId = Integer.parseInt(extra);}
         }
 
-        if (controlsProfileId == 0 && container != null) controlsProfileId = container.getControlsProfile();
+        if (controlsProfileId == 0 && container != null && (shortcut == null || !shortcut.isSnapshot())) controlsProfileId = container.getControlsProfile();
 
         if (controlsProfileId > 0) {
             ControlsProfile profile = inputControlsManager.getProfile(controlsProfileId);

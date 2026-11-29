@@ -160,41 +160,43 @@ public class ShortcutSettingsDialog extends ContentDialog {
                 String screenSize = ContainerDetailFragment.getScreenSize(getContentView());
 
                 String execArgs = etExecArgs.getText().toString();
+                /* the shortcut keeps its own copy of every setting (see Shortcut.takeContainerSnapshot),
+                 * so store each value even when it matches the container; only Auto screen size follows it */
                 shortcut.putExtra("execArgs", !execArgs.isEmpty() ? execArgs : null);
                 shortcut.putExtra("screenSize", sScreenSize.getSelectedItemPosition() != SCREEN_SIZE_AUTO_POSITION ? screenSize : null);
                 String screenOrientation = ContainerDetailFragment.getScreenOrientation(getContentView());
-                shortcut.putExtra("screenOrientation", !screenOrientation.equals(shortcut.container.getScreenOrientation()) ? screenOrientation : null);
-                shortcut.putExtra("swapResolution", cbSwapResolution.isChecked() != shortcut.container.isSwapResolution() ? String.valueOf(cbSwapResolution.isChecked()) : null);
-                shortcut.putExtra("graphicsDriver", !graphicsDriver.equals(shortcut.container.getGraphicsDriver()) ? graphicsDriver : null);
-                shortcut.putExtra("dxwrapper", !dxwrapper.equals(shortcut.container.getDXWrapper()) ? dxwrapper : null);
-                shortcut.putExtra("dxwrapperConfig", !dxwrapperConfig.equals(shortcut.container.getDXWrapperConfig()) ? dxwrapperConfig : null);
-                shortcut.putExtra("graphicsDriverConfig", !graphicsDriverConfig.equals(shortcut.container.getGraphicsDriverConfig()) ? graphicsDriverConfig : null);
+                shortcut.putExtra("screenOrientation", screenOrientation);
+                shortcut.putExtra("swapResolution", String.valueOf(cbSwapResolution.isChecked()));
+                shortcut.putExtra("graphicsDriver", graphicsDriver);
+                shortcut.putExtra("dxwrapper", dxwrapper);
+                shortcut.putExtra("dxwrapperConfig", dxwrapperConfig);
+                shortcut.putExtra("graphicsDriverConfig", graphicsDriverConfig);
 
                 if (sOpenGLRender != null) {
                     String useEGL = sOpenGLRender.getSelectedItemPosition() == 1 ? "y" : "n";
-                    shortcut.putExtra("useEGL", !useEGL.equals(shortcut.container.getExtra("useEGL", "y")) ? useEGL : null);
+                    shortcut.putExtra("useEGL", useEGL);
                 }
 
-                shortcut.putExtra("audioDriver", !audioDriver.equals(shortcut.container.getAudioDriver())? audioDriver : null);
-                shortcut.putExtra("audioDriverConfig", !audioDriverConfig.equals(shortcut.container.getAudioDriverConfig()) ? audioDriverConfig : null);
+                shortcut.putExtra("audioDriver", audioDriver);
+                shortcut.putExtra("audioDriverConfig", audioDriverConfig);
                 shortcut.putExtra("forceFullscreen", cbForceFullscreen.isChecked() ? "1" : null);
-                shortcut.putExtra("startAsFullscreen", cbStartAsFullscreen.isChecked() != shortcut.container.isStartAsFullscreen() ? String.valueOf(cbStartAsFullscreen.isChecked()) : null);
+                shortcut.putExtra("startAsFullscreen", String.valueOf(cbStartAsFullscreen.isChecked()));
 
                 String wincomponents = ContainerDetailFragment.getWinComponents(getContentView());
-                shortcut.putExtra("wincomponents", !wincomponents.equals(shortcut.container.getWinComponents()) ? wincomponents : null);
+                shortcut.putExtra("wincomponents", wincomponents);
 
                 String envVars = envVarsView.getEnvVars();
                 shortcut.putExtra("envVars", !envVars.isEmpty() ? envVars : null);
 
                 String box64Preset = Box64PresetManager.getSpinnerSelectedId(sBox64Preset);
-                shortcut.putExtra("box64Preset", !box64Preset.equals(shortcut.container.getBox64Preset()) ? box64Preset : null);
+                shortcut.putExtra("box64Preset", box64Preset);
 
                 String box64Version = StringUtils.parseIdentifier(sBox64Version.getSelectedItem());
-                shortcut.putExtra("box64Version", !box64Version.equals(shortcut.container.getBox64Version()) ? box64Version : null);
+                shortcut.putExtra("box64Version", box64Version);
 
                 ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles(true);
                 int controlsProfile = sControlsProfile.getSelectedItemPosition() > 0 ? profiles.get(sControlsProfile.getSelectedItemPosition()-1).id : 0;
-                shortcut.putExtra("controlsProfile", controlsProfile > 0 ? String.valueOf(controlsProfile) : null);
+                shortcut.putExtra("controlsProfile", String.valueOf(controlsProfile));
 
                 int dinputMapperType = sDInputMapperType.getSelectedItemPosition();
                 shortcut.putExtra("dinputMapperType", dinputMapperType != GamepadHandler.DINPUT_MAPPER_TYPE_XINPUT ? String.valueOf(dinputMapperType) : null);
@@ -203,7 +205,7 @@ public class ShortcutSettingsDialog extends ContentDialog {
                 shortcut.putExtra("preferredInputApi", preferredInputApi != GamepadHandler.PreferredInputApi.AUTO.ordinal() ? String.valueOf(preferredInputApi): null);
 
                 String winVersion = ((WinVersions.WinVersion)sWinVersion.getSelectedItem()).version;
-                shortcut.putExtra("winVersion", !winVersion.equals(shortcut.container.getWinVersion()) ? winVersion : null);
+                shortcut.putExtra("winVersion", winVersion);
 
                 shortcut.saveData();
 

@@ -6,6 +6,7 @@ import android.util.Log;
 
 import android.util.LruCache;
 
+import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
 import com.winlator.core.StringUtils;
 import com.winlator.winhandler.GamepadHandler;
@@ -17,6 +18,8 @@ import java.io.File;
 import java.util.Iterator;
 
 public class Shortcut {
+    /* marks a shortcut that holds its own copy of the container settings */
+    private static final String SNAPSHOT = "containerSnapshot";
     public final Container container;
     public final String name;
     public final String path;
@@ -95,7 +98,51 @@ public class Shortcut {
             }
             this.path = path;
             Container.checkObsoleteOrMissingProperties(extraData);
+
+            if (takeContainerSnapshot()) saveData();
         }
+    }
+
+    public boolean isSnapshot() {
+        return extraData.has(SNAPSHOT);
+    }
+
+    /* A shortcut is a snapshot of its container: the first time it is loaded (right after it was
+     * created in the app, imported, or written by a Windows program), every setting a shortcut can
+     * carry is copied from the container, so later changes to the container don't change it.
+     * Its environment variables become the container's merged with its own. */
+    private boolean takeContainerSnapshot() {
+        if (container == null || isSnapshot()) return false;
+
+        putIfMissing("screenSize", container.getScreenSize());
+        putIfMissing("screenOrientation", container.getScreenOrientation());
+        putIfMissing("swapResolution", String.valueOf(container.isSwapResolution()));
+        putIfMissing("graphicsDriver", container.getGraphicsDriver());
+        putIfMissing("graphicsDriverConfig", container.getGraphicsDriverConfig());
+        putIfMissing("dxwrapper", container.getDXWrapper());
+        putIfMissing("dxwrapperConfig", container.getDXWrapperConfig());
+        putIfMissing("audioDriver", container.getAudioDriver());
+        putIfMissing("audioDriverConfig", container.getAudioDriverConfig());
+        putIfMissing("wincomponents", container.getWinComponents());
+        putIfMissing("box64Preset", container.getBox64Preset());
+        putIfMissing("box64Version", container.getBox64Version());
+        putIfMissing("startAsFullscreen", String.valueOf(container.isStartAsFullscreen()));
+        putIfMissing("useEGL", container.getExtra("useEGL", "y"));
+        putIfMissing("mouseWarpOverride", container.getMouseWarpOverride());
+        putIfMissing("winVersion", container.getWinVersion());
+        String controlsProfile = getExtra("controlsProfile");
+        if (controlsProfile.isEmpty() || controlsProfile.equals("0")) putExtra("controlsProfile", String.valueOf(container.getControlsProfile()));
+
+        EnvVars envVars = new EnvVars(container.getEnvVars());
+        envVars.putAll(getExtra("envVars"));
+        putExtra("envVars", envVars.toString());
+
+        putExtra(SNAPSHOT, "1");
+        return true;
+    }
+
+    private void putIfMissing(String name, String value) {
+        if (!extraData.has(name) && value != null) putExtra(name, value);
     }
 
     public String getExtra(String name) {
