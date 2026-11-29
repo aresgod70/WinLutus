@@ -229,11 +229,7 @@ public class ContainerManager {
             JSONObject containerData = container.getData();
             if (containerData != null) {
                 removeUniqueVariables(containerData);
-                JSONArray shortcutsArray = new JSONArray();
-                for (Shortcut shortcut : getShortcuts(container)) {
-                    shortcutsArray.put(shortcut.getData());
-                }
-                containerData.put("shortcuts", shortcutsArray);
+                // the exported config holds settings only, shortcuts are exported one by one
                 FileUtils.writeString(file, containerData.toString(4));
             }
         }
@@ -262,6 +258,8 @@ public class ContainerManager {
             else containerData = new JSONObject(jsonContent);
 
             removeUniqueVariables(containerData);
+            // configs exported by older versions carry the container's shortcuts: don't recreate them
+            containerData.remove("shortcuts");
 
             // Keep this container's own bookkeeping (app/rootfs versions, applied state, ...) and
             // lay the imported settings over it. The applied state must stay: it records what is
@@ -284,13 +282,6 @@ public class ContainerManager {
             container.loadData(containerData);
             WineUtils.setWinVersion(container, container.getWinVersion());
             container.saveData();
-
-            JSONArray shortcutsArray = containerData.optJSONArray("shortcuts");
-            if (shortcutsArray != null) {
-                for (int i = 0; i < shortcutsArray.length(); i++) {
-                    createShortcut(container, shortcutsArray.getJSONObject(i), null);
-                }
-            }
         }
         catch (JSONException e) {
             e.printStackTrace();
@@ -335,6 +326,7 @@ public class ContainerManager {
                 try {
                     JSONObject containerData = containersArray.getJSONObject(i);
                     containerData.remove("id");
+                    containerData.remove("shortcuts");
                     createContainer(containerData);
                 }
                 catch (JSONException e) {}
@@ -358,11 +350,6 @@ public class ContainerManager {
                 JSONObject containerData = container.getData();
                 if (containerData != null) {
                     removeUniqueVariables(containerData);
-                    JSONArray shortcutsArray = new JSONArray();
-                    for (Shortcut shortcut : getShortcuts(container)) {
-                        shortcutsArray.put(shortcut.getData());
-                    }
-                    containerData.put("shortcuts", shortcutsArray);
                     containersArray.put(containerData);
                 }
             }

@@ -733,7 +733,7 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
                             if (cacheDir != null) {
                                 File tempFile = new File(cacheDir, "export.json");
                                 manager.exportShortcutConfigAsync(shortcut, tempFile, () -> {
-                                    try (ParcelFileDescriptor pfd = context.getContentResolver().openFileDescriptor(uri, "w");
+                                    try (ParcelFileDescriptor pfd = context.getContentResolver().openFileDescriptor(uri, "wt");
                                          FileOutputStream fos = new FileOutputStream(pfd.getFileDescriptor());
                                          FileInputStream fis = new FileInputStream(tempFile)) {
                                         byte[] buffer = new byte[4096];

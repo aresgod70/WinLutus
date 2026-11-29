@@ -271,7 +271,7 @@ public class ContainerDetailFragment extends Fragment {
                                 File tempFile = new File(cacheDir, "export.json");
                                 updateContainerFromUI(container, getView());
                                 manager.exportConfigAsync(container, tempFile, () -> {
-                                    try (ParcelFileDescriptor pfd = getContext().getContentResolver().openFileDescriptor(uri, "w");
+                                    try (ParcelFileDescriptor pfd = getContext().getContentResolver().openFileDescriptor(uri, "wt");
                                          FileOutputStream fos = new FileOutputStream(pfd.getFileDescriptor());
                                          FileInputStream fis = new FileInputStream(tempFile)) {
                                         byte[] buffer = new byte[4096];
