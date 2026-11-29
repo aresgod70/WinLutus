@@ -16,9 +16,12 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class WineInfo implements Parcelable {
-    public static final WineInfo WINE_X86_64 = new WineInfo("10.10", null, "x86_64", "/opt/x86_64-wine");
-    public static final WineInfo WINE_ARM64EC = new WineInfo("10.14", null, "arm64ec", "/opt/arm64ec-wine");
+    public static final WineInfo WINE_X86_64 = new WineInfo("11.6", null, "x86_64", "/opt/x86_64-wine");
     public static final WineInfo MAIN_WINE_VERSION = WINE_X86_64;
+    /* the built-in Wines of older rootfs versions: 10.10 x86_64 now means the built-in Wine,
+     * 10.14 arm64ec is shipped as a .wcp (versionName 10.14-arm64ec, versionCode 0) */
+    private static final String LEGACY_X86_64 = "Wine-10.10-x86_64";
+    private static final String LEGACY_ARM64EC = "Wine-10.14-arm64ec";
     private static final Pattern pattern = Pattern.compile("^wine\\-([0-9\\.]+)\\-?(?:(.+)\\-)?(x86_64|arm64ec)$", Pattern.CASE_INSENSITIVE);
     public final String version;
     public final String subversion;
@@ -65,12 +68,11 @@ public class WineInfo implements Parcelable {
     }
 
     public boolean isDefaultWine() {
-        return (this == WINE_X86_64) || (this == WINE_ARM64EC) || (path != null && (path.equals("/opt/x86_64-wine") || path.equals("/opt/arm64ec-wine")));
+        return (this == WINE_X86_64) || (path != null && path.equals("/opt/x86_64-wine"));
     }
 
     public String identifier() {
-        if (this == WINE_X86_64) return "Wine-10.10-x86_64";
-        if (this == WINE_ARM64EC) return "Wine-10.14-arm64ec";
+        if (this == WINE_X86_64) return "Wine-"+version+"-x86_64";
         return "wine-"+fullVersion()+"-"+arch;
     }
 
@@ -111,8 +113,8 @@ public class WineInfo implements Parcelable {
     public static WineInfo fromIdentifier(Context context, String identifier) {
         if (identifier == null) return MAIN_WINE_VERSION;
 
-        if (identifier.equalsIgnoreCase(WINE_X86_64.identifier())) return WINE_X86_64;
-        if (identifier.equalsIgnoreCase(WINE_ARM64EC.identifier())) return WINE_ARM64EC;
+        if (identifier.equalsIgnoreCase(WINE_X86_64.identifier()) || identifier.equalsIgnoreCase(LEGACY_X86_64)) return WINE_X86_64;
+        if (identifier.equalsIgnoreCase(LEGACY_ARM64EC)) identifier = LEGACY_ARM64EC + "-0";
 
         ContentsManager contentsManager = new ContentsManager(context);
         contentsManager.syncContents();
@@ -165,7 +167,7 @@ public class WineInfo implements Parcelable {
     }
 
     public static boolean isMainWineVersion(String wineVersion) {
-        return wineVersion == null || wineVersion.equalsIgnoreCase(WINE_X86_64.identifier()) || wineVersion.equalsIgnoreCase(WINE_ARM64EC.identifier());
+        return wineVersion == null || wineVersion.equalsIgnoreCase(WINE_X86_64.identifier()) || wineVersion.equalsIgnoreCase(LEGACY_X86_64);
     }
 
     public boolean isVersionAtLeast(int targetMajor, int targetMinor) {

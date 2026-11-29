@@ -546,7 +546,7 @@ public class ContainerManager {
         if (WineInfo.isMainWineVersion(wineVersion)) {
             WineInfo wineInfo = WineInfo.fromIdentifier(context, wineVersion);
             String arch = wineInfo.getArch();
-            String patternFile = arch.equals("arm64ec") ? "arm64ec-container_pattern.tzst" : "x86_64-container_pattern.tzst";
+            String patternFile = "x86_64-container_pattern.tzst"; // the built-in Wine is x86_64 only
 
             boolean result = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, patternFile, containerDir);
 
