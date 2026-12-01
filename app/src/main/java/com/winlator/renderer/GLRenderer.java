@@ -498,6 +498,14 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     }
 
     private void updateWindowPosition(Window window) {
+        try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER)) {
+            updateWindowTreePosition(window);
+        }
+    }
+
+    /* the window and its children move together: the image of a Direct3D/Vulkan/OpenGL program
+     * is a child window of its Wine window, which stayed behind when only the parent was updated */
+    private void updateWindowTreePosition(Window window) {
         for (RenderableWindow renderableWindow : renderableWindows) {
             if (renderableWindow.content == window.getContent()) {
                 renderableWindow.rootX = window.getRootX();
@@ -505,6 +513,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
                 break;
             }
         }
+        for (Window child : window.getChildren()) updateWindowTreePosition(child);
     }
 
     public void setCursorVisible(boolean cursorVisible) {
