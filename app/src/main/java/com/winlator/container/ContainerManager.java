@@ -108,11 +108,7 @@ public class ContainerManager {
 
             File systemRegFile = new File(containerDir, ".wine/system.reg");
             try (WineRegistryEditor registryEditor = new WineRegistryEditor(systemRegFile)) {
-                registryEditor.setStringValue("Software\\Classes\\.iso", null, "WineDiscImage");
-                registryEditor.setStringValue("Software\\Classes\\.cue", null, "WineDiscImage");
-                registryEditor.setStringValue("Software\\Classes\\.ccd", null, "WineDiscImage");
-                registryEditor.setStringValue("Software\\Classes\\WineDiscImage", null, "Disc Image");
-                registryEditor.setStringValue("Software\\Classes\\WineDiscImage\\DefaultIcon", null, "C:\\windows\\system32\\winecdrom.ico");
+                com.winlator.core.WineUtils.registerDiscImageTypes(registryEditor);
             }
 
             com.winlator.win32.WinVersions.WinVersion[] winVersions = com.winlator.win32.WinVersions.getWinVersions();

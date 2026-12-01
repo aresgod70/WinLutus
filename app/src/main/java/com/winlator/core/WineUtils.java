@@ -92,6 +92,17 @@ public abstract class WineUtils {
         userRegistry.removeValue("Control Panel\\Desktop\\WindowMetrics", "StatusFont");
     }
 
+    /* disc image files the virtual CD/DVD drive can mount (dlls/mcicda/parser.c in Wine);
+     * .bin and .img are only the data of a .cue or .ccd */
+    public static final String[] DISC_IMAGE_EXTENSIONS = {"iso", "cue", "ccd", "mds", "mdf", "cdi"};
+
+    public static void registerDiscImageTypes(WineRegistryEditor registryEditor) {
+        for (String extension : DISC_IMAGE_EXTENSIONS)
+            registryEditor.setStringValue("Software\\Classes\\."+extension, null, "WineDiscImage");
+        registryEditor.setStringValue("Software\\Classes\\WineDiscImage", null, "Disc Image");
+        registryEditor.setStringValue("Software\\Classes\\WineDiscImage\\DefaultIcon", null, "C:\\windows\\system32\\winecdrom.ico");
+    }
+
     public static void applySystemTweaks(Context context, WineInfo wineInfo) {
         File rootDir = RootFS.find(context).getRootDir();
 
@@ -114,11 +125,7 @@ public abstract class WineUtils {
             registryEditor.setStringValue("Software\\Classes\\lnkfile\\DefaultIcon", null, "shell32.dll,-30");
             registryEditor.setStringValue("Software\\Classes\\inifile\\DefaultIcon", null, "shell32.dll,-151");
 
-            registryEditor.setStringValue("Software\\Classes\\.iso", null, "WineDiscImage");
-            registryEditor.setStringValue("Software\\Classes\\.cue", null, "WineDiscImage");
-            registryEditor.setStringValue("Software\\Classes\\.ccd", null, "WineDiscImage");
-            registryEditor.setStringValue("Software\\Classes\\WineDiscImage", null, "Disc Image");
-            registryEditor.setStringValue("Software\\Classes\\WineDiscImage\\DefaultIcon", null, "C:\\windows\\system32\\winecdrom.ico");
+            registerDiscImageTypes(registryEditor);
 
             // SDL can't reach Android input devices; gamepads go through winhandler instead
             String controlSetPath = registryEditor.getSymlinkValue("System\\CurrentControlSet", "SymbolicLinkValue");
