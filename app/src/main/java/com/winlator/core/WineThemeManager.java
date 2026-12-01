@@ -27,7 +27,7 @@ public abstract class WineThemeManager {
     /* Winlator's dark scheme only suits the programs that draw everything with the system colors;
      * installers and games mix them with colors of their own (black text on a dark face), so
      * like on Windows the classic colors stay light for every other program */
-    public static final String[] DARK_MODE_PROGRAMS = {"wfm.exe", "explorer.exe", "AkelPad.exe", "regedit.exe", "winecfg.exe", "taskmgr.exe", "notepad.exe"};
+    public static final String[] DARK_MODE_PROGRAMS = {"wfm.exe", "explorer.exe", "AkelPad.exe", "regedit.exe", "winecfg.exe", "taskmgr.exe", "notepad.exe", "iexplore.exe"};
 
     private static final String[][] LIGHT_COLORS = {
         {"ActiveBorder", "245 245 245"},
