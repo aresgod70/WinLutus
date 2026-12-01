@@ -29,6 +29,10 @@ public abstract class WineThemeManager {
      * like on Windows the classic colors stay light for every other program */
     public static final String[] DARK_MODE_PROGRAMS = {"wfm.exe", "explorer.exe", "AkelPad.exe", "regedit.exe", "winecfg.exe", "taskmgr.exe", "notepad.exe", "iexplore.exe"};
 
+    /* web pages in Internet Explorer: Wine's Gecko (Firefox 47) has no dark mode for sites, so its
+     * own page colors are forced to the system ones (read by the custom Wine from GeckoPrefs) */
+    public static final String[] DARK_PAGE_PROGRAMS = {"iexplore.exe"};
+
     private static final String[][] LIGHT_COLORS = {
         {"ActiveBorder", "245 245 245"},
         {"ActiveTitle", "96 125 139"},
@@ -147,6 +151,17 @@ public abstract class WineThemeManager {
                     registryEditor.setStringValue(colorsKey, "Background", background);
                 }
                 else registryEditor.removeKey(colorsKey);
+            }
+
+            for (String program : DARK_PAGE_PROGRAMS) {
+                String prefsKey = "Software\\Wine\\AppDefaults\\"+program+"\\MSHTML\\GeckoPrefs";
+                if (dark) {
+                    registryEditor.setStringValue(prefsKey, "browser.display.use_system_colors", "true");
+                    registryEditor.setDwordValue(prefsKey, "browser.display.document_color_use", 2);
+                    registryEditor.setStringValue(prefsKey, "browser.anchor_color", "#8ab4f8");
+                    registryEditor.setStringValue(prefsKey, "browser.visited_color", "#c58af9");
+                }
+                else registryEditor.removeKey(prefsKey);
             }
         }
     }
