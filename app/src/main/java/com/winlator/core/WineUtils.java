@@ -113,6 +113,17 @@ public abstract class WineUtils {
         registryEditor.setStringValue("Software\\Classes\\WineArchive\\DefaultIcon", null, "C:\\windows\\system32\\compressed.ico");
     }
 
+    /* videos open in mpv (Z:\opt\apps\mpv, from mpv.tzst) */
+    public static final String[] VIDEO_EXTENSIONS = {"mp4", "m4v", "mkv", "webm", "avi", "wmv", "asf", "mpg", "mpeg", "mov", "flv", "3gp", "ogv", "ts", "m2ts", "vob"};
+
+    public static void registerVideoTypes(WineRegistryEditor registryEditor) {
+        for (String extension : VIDEO_EXTENSIONS)
+            registryEditor.setStringValue("Software\\Classes\\."+extension, null, "WineVideo");
+        registryEditor.setStringValue("Software\\Classes\\WineVideo", null, "Video");
+        registryEditor.setStringValue("Software\\Classes\\WineVideo\\DefaultIcon", null, "Z:\\opt\\apps\\mpv\\mpv.exe,0");
+        registryEditor.setStringValue("Software\\Classes\\WineVideo\\shell\\open\\command", null, "\"Z:\\opt\\apps\\mpv\\mpv.exe\" \"%1\"");
+    }
+
     public static void applySystemTweaks(Context context, WineInfo wineInfo) {
         File rootDir = RootFS.find(context).getRootDir();
 
@@ -137,6 +148,7 @@ public abstract class WineUtils {
 
             registerDiscImageTypes(registryEditor);
             registerArchiveTypes(registryEditor);
+            registerVideoTypes(registryEditor);
 
             // SDL can't reach Android input devices; gamepads go through winhandler instead
             String controlSetPath = registryEditor.getSymlinkValue("System\\CurrentControlSet", "SymbolicLinkValue");

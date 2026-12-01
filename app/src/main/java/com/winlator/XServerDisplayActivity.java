@@ -229,6 +229,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if(needPatchUpdate){
                 Log.d("rootfs_patch", "update patch");
                 TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "rootfs_patches.tzst", rootFS.getRootDir());
+                TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "mpv.tzst", rootFS.getRootDir());
                 container.putExtra("needPatchUpdate", null);
                 container.saveData();
             }
@@ -1421,6 +1422,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         File rootDir = rootFS.getRootDir();
         FileUtils.delete(new File(rootDir, "/opt/apps"));
         TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "rootfs_patches.tzst", rootDir);
+        /* the video player, apart from the patches because of its size: Z:\opt\apps\mpv */
+        TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "mpv.tzst", rootDir);
         TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "pulseaudio.tzst", new File(getFilesDir(), "pulseaudio"));
         WineUtils.applySystemTweaks(this, wineInfo);
         container.putExtra("graphicsDriver", null);

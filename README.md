@@ -24,6 +24,7 @@ separate processes. Each keeps its own license; they are redistributed unmodifie
 |---|---|---|---|
 | otvdm / winevdm (otya128), includes Wine code | `opt/apps/otvdm` | GPL-2.0 (Wine parts LGPL-2.1-or-later) | https://github.com/otya128/winevdm |
 | 7-Zip (Igor Pavlov) | `opt/apps/7-Zip` | GNU LGPL-2.1-or-later, BSD-3-Clause parts, unRAR restriction | https://www.7-zip.org/license.txt |
+| mpv (mpv contributors), includes FFmpeg | `opt/apps/mpv` (from `mpv.tzst`) | GPL-2.0-or-later | https://mpv.io/ |
 | AkelPad | `opt/apps/AkelPad.exe`, `opt/apps/AkelFiles` | BSD | https://akelpad.sourceforge.net/ |
 | cnc-ddraw (FunkyFr3sh) | `opt/apps/d7d8tod9/cncddraw.7z`, `ra2.7z` | MIT | https://github.com/FunkyFr3sh/cnc-ddraw |
 | libretro glsl-shaders (in cnc-ddraw `Shaders`) | `opt/apps/d7d8tod9/cncddraw.7z`, `ra2.7z` | per shader, see the shader headers | https://github.com/libretro/glsl-shaders |
@@ -35,7 +36,7 @@ separate processes. Each keeps its own license; they are redistributed unmodifie
 | DMZ cursor theme | `usr/share/icons/dmz` | CC-BY-SA-3.0 | https://packages.debian.org/sid/dmz-cursor-theme |
 
 When redistributing, keep each component's license file next to it; for the GPL/LGPL components
-(otvdm, 7-Zip) the source of the shipped version is available at the links above.
+(otvdm, 7-Zip, mpv) the source of the shipped version is available at the links above.
 
 # Acknowledgements
 

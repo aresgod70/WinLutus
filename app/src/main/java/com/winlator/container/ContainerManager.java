@@ -110,6 +110,7 @@ public class ContainerManager {
             try (WineRegistryEditor registryEditor = new WineRegistryEditor(systemRegFile)) {
                 com.winlator.core.WineUtils.registerDiscImageTypes(registryEditor);
                 com.winlator.core.WineUtils.registerArchiveTypes(registryEditor);
+                com.winlator.core.WineUtils.registerVideoTypes(registryEditor);
             }
 
             com.winlator.win32.WinVersions.WinVersion[] winVersions = com.winlator.win32.WinVersions.getWinVersions();
