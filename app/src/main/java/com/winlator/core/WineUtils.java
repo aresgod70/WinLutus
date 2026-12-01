@@ -103,6 +103,16 @@ public abstract class WineUtils {
         registryEditor.setStringValue("Software\\Classes\\WineDiscImage\\DefaultIcon", null, "C:\\windows\\system32\\winecdrom.ico");
     }
 
+    /* archives get the compressed folder icon (compressed.ico comes with rootfs_patches.tzst) */
+    public static final String[] ARCHIVE_EXTENSIONS = {"zip", "rar", "7z"};
+
+    public static void registerArchiveTypes(WineRegistryEditor registryEditor) {
+        for (String extension : ARCHIVE_EXTENSIONS)
+            registryEditor.setStringValue("Software\\Classes\\."+extension, null, "WineArchive");
+        registryEditor.setStringValue("Software\\Classes\\WineArchive", null, "Compressed Archive");
+        registryEditor.setStringValue("Software\\Classes\\WineArchive\\DefaultIcon", null, "C:\\windows\\system32\\compressed.ico");
+    }
+
     public static void applySystemTweaks(Context context, WineInfo wineInfo) {
         File rootDir = RootFS.find(context).getRootDir();
 
@@ -126,6 +136,7 @@ public abstract class WineUtils {
             registryEditor.setStringValue("Software\\Classes\\inifile\\DefaultIcon", null, "shell32.dll,-151");
 
             registerDiscImageTypes(registryEditor);
+            registerArchiveTypes(registryEditor);
 
             // SDL can't reach Android input devices; gamepads go through winhandler instead
             String controlSetPath = registryEditor.getSymlinkValue("System\\CurrentControlSet", "SymbolicLinkValue");
