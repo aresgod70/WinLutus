@@ -124,6 +124,19 @@ public abstract class WineUtils {
         registryEditor.setStringValue("Software\\Classes\\WineVideo\\shell\\open\\command", null, "\"Z:\\opt\\apps\\mpv\\mpv.exe\" \"%1\"");
     }
 
+    /* images open in Minimal Image Viewer (Z:\opt\apps\MinimalImageViewer, from imageviewer.tzst)
+     * instead of Internet Explorer */
+    public static final String[] IMAGE_EXTENSIONS = {"jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "dib", "tif", "tiff", "webp",
+                                                     "tga", "psd", "qoi", "hdr", "svg", "ppm", "pgm", "pbm", "pnm"};
+
+    public static void registerImageTypes(WineRegistryEditor registryEditor) {
+        for (String extension : IMAGE_EXTENSIONS)
+            registryEditor.setStringValue("Software\\Classes\\."+extension, null, "WineImage");
+        registryEditor.setStringValue("Software\\Classes\\WineImage", null, "Image");
+        registryEditor.setStringValue("Software\\Classes\\WineImage\\DefaultIcon", null, "Z:\\opt\\apps\\MinimalImageViewer\\MinimalImageViewer.exe,0");
+        registryEditor.setStringValue("Software\\Classes\\WineImage\\shell\\open\\command", null, "\"Z:\\opt\\apps\\MinimalImageViewer\\MinimalImageViewer.exe\" \"%1\"");
+    }
+
     public static void applySystemTweaks(Context context, WineInfo wineInfo) {
         File rootDir = RootFS.find(context).getRootDir();
 
@@ -149,6 +162,7 @@ public abstract class WineUtils {
             registerDiscImageTypes(registryEditor);
             registerArchiveTypes(registryEditor);
             registerVideoTypes(registryEditor);
+            registerImageTypes(registryEditor);
 
             // SDL can't reach Android input devices; gamepads go through winhandler instead
             String controlSetPath = registryEditor.getSymlinkValue("System\\CurrentControlSet", "SymbolicLinkValue");

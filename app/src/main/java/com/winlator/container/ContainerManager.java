@@ -111,6 +111,7 @@ public class ContainerManager {
                 com.winlator.core.WineUtils.registerDiscImageTypes(registryEditor);
                 com.winlator.core.WineUtils.registerArchiveTypes(registryEditor);
                 com.winlator.core.WineUtils.registerVideoTypes(registryEditor);
+                com.winlator.core.WineUtils.registerImageTypes(registryEditor);
             }
 
             com.winlator.win32.WinVersions.WinVersion[] winVersions = com.winlator.win32.WinVersions.getWinVersions();
