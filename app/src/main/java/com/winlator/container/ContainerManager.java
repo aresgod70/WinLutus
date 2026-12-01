@@ -75,18 +75,6 @@ public class ContainerManager {
         FileUtils.symlink(RootFS.USER+"-"+container.id, file.getPath());
     }
 
-    /* Wine Gecko and Mono installers, one asset each (GitHub refuses files over 100 MB): Wine
-     * finds them in the container's download cache (~/.cache/wine, as ~ is the container
-     * folder) and installs them without downloading */
-    private static final String[] WINE_ADDON_ASSETS = {"wine_gecko_x86.tzst", "wine_gecko_x86_64.tzst", "wine_mono.tzst"};
-
-    private void extractWineAddons(File containerDir) {
-        for (String asset : WINE_ADDON_ASSETS) {
-            if (!TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, asset, containerDir))
-                Log.w("ContainerManager", "can't extract "+asset);
-        }
-    }
-
     private Container createContainer(JSONObject data) {
         try {
             int id = maxContainerId + 1;
@@ -106,7 +94,6 @@ public class ContainerManager {
                 FileUtils.delete(containerDir);
                 return null;
             }
-            extractWineAddons(containerDir);
 
             container.saveData();
 
@@ -114,6 +101,7 @@ public class ContainerManager {
             File userRegFile = new File(containerDir, ".wine/user.reg");
             try (WineRegistryEditor registryEditor = new WineRegistryEditor(userRegFile)) {
                 registryEditor.setDwordValue("Control Panel\\Desktop", "LogPixels", container.getLogPixels());
+                WineUtils.setupWineAddons(context, registryEditor);
                 registryEditor.setStringValue("Software\\Wine\\DirectInput", "MouseWarpOverride", container.getMouseWarpOverride());
                 registryEditor.setStringValue("Software\\Wine\\Direct3D", "shader_backend", "glsl");
                 registryEditor.setStringValue("Software\\Wine\\Direct3D", "UseGLSL", "enabled");

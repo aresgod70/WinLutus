@@ -137,6 +137,26 @@ public abstract class WineUtils {
         registryEditor.setStringValue("Software\\Classes\\WineImage\\shell\\open\\command", null, "\"Z:\\opt\\apps\\MinimalImageViewer\\MinimalImageViewer.exe\" \"%1\"");
     }
 
+    /* Wine Gecko and Mono installers, one asset each (GitHub refuses files over 100 MB), unpacked
+     * once for all containers; Wine looks in GeckoCabDir/MonoCabDir before downloading them */
+    public static final String WINE_ADDONS_PATH = "/opt/wine-addons";
+    private static final String[][] WINE_ADDONS = {
+        {"wine_gecko_x86.tzst", "wine-gecko-2.47.4-x86.msi"},
+        {"wine_gecko_x86_64.tzst", "wine-gecko-2.47.4-x86_64.msi"},
+        {"wine_mono.tzst", "wine-mono-11.0.0-x86.msi"}
+    };
+
+    public static void setupWineAddons(Context context, WineRegistryEditor userRegistryEditor) {
+        File addonsDir = new File(RootFS.find(context).getRootDir(), WINE_ADDONS_PATH);
+        if (!addonsDir.isDirectory()) addonsDir.mkdirs();
+        for (String[] addon : WINE_ADDONS) {
+            if (!new File(addonsDir, addon[1]).isFile())
+                TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, addon[0], addonsDir);
+        }
+        userRegistryEditor.setStringValue("Software\\Wine\\MSHTML", "GeckoCabDir", addonsDir.getPath());
+        userRegistryEditor.setStringValue("Software\\Wine\\Dotnet", "MonoCabDir", addonsDir.getPath());
+    }
+
     public static void applySystemTweaks(Context context, WineInfo wineInfo) {
         File rootDir = RootFS.find(context).getRootDir();
 
@@ -202,6 +222,7 @@ public abstract class WineUtils {
         File containerSysWoW64Dir = new File(rootDir, RootFS.WINEPREFIX+"/drive_c/windows/syswow64");
 
         try (WineRegistryEditor registryEditor = new WineRegistryEditor(userRegFile)) {
+            setupWineAddons(context, registryEditor);
             for (String name : direct3dLibs) registryEditor.setStringValue(dllOverridesKey, name, "native,builtin");
             for (String name : inputLibs) {
                 if (!isMainWineVersion) {
