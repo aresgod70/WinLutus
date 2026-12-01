@@ -237,6 +237,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             String wineVersion = container.getWineVersion();
             wineInfo = WineInfo.fromIdentifier(this, wineVersion);
+            /* the patches come with registry defaults (file type icons...), which are otherwise
+             * only written when the app version changes */
+            if (needPatchUpdate) WineUtils.applySystemTweaks(this, wineInfo);
 
             // 始终设置 winePath，包括默认 Wine
             if (wineInfo.path != null) {
