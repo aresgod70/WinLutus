@@ -135,6 +135,12 @@ public abstract class WineUtils {
         registryEditor.setStringValue("Software\\Classes\\WineImage", null, "Image");
         registryEditor.setStringValue("Software\\Classes\\WineImage\\DefaultIcon", null, "Z:\\opt\\apps\\MinimalImageViewer\\MinimalImageViewer.exe,0");
         registryEditor.setStringValue("Software\\Classes\\WineImage\\shell\\open\\command", null, "\"Z:\\opt\\apps\\MinimalImageViewer\\MinimalImageViewer.exe\" \"%1\"");
+
+        /* icons show themselves (DefaultIcon %1, like Windows' icofile) and open in the viewer too */
+        registryEditor.setStringValue("Software\\Classes\\.ico", null, "icofile");
+        registryEditor.setStringValue("Software\\Classes\\icofile", null, "Icon");
+        registryEditor.setStringValue("Software\\Classes\\icofile\\DefaultIcon", null, "%1");
+        registryEditor.setStringValue("Software\\Classes\\icofile\\shell\\open\\command", null, "\"Z:\\opt\\apps\\MinimalImageViewer\\MinimalImageViewer.exe\" \"%1\"");
     }
 
     /* Wine Gecko and Mono installers, one asset each (GitHub refuses files over 100 MB), unpacked
