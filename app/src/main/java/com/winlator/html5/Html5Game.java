@@ -32,6 +32,11 @@ public class Html5Game {
     /** optional icon, relative to gameDir */
     public String icon;
     public String orientation = "landscape";
+    /** on-screen controls profile id, 0 = none chosen yet */
+    public int controlsProfile = 0;
+    public boolean showControls = false;
+    /** stretch the game to fill the screen instead of keeping its aspect ratio */
+    public boolean stretch = false;
 
     private Bitmap iconBitmap;
     private boolean iconLoaded;
@@ -130,6 +135,9 @@ public class Html5Game {
             data.put("engine", engine.name());
             if (icon != null) data.put("icon", icon);
             data.put("orientation", orientation);
+            data.put("controlsProfile", controlsProfile);
+            data.put("showControls", showControls);
+            data.put("stretch", stretch);
             FileUtils.writeString(getFile(context), data.toString(2));
         }
         catch (JSONException e) {}
@@ -151,6 +159,9 @@ public class Html5Game {
             game.engine = Html5Engine.valueOf(data.optString("engine", Html5Engine.NWJS.name()));
             game.icon = data.has("icon") ? data.getString("icon") : null;
             game.orientation = data.optString("orientation", "landscape");
+            game.controlsProfile = data.optInt("controlsProfile", 0);
+            game.showControls = data.optBoolean("showControls", false);
+            game.stretch = data.optBoolean("stretch", false);
             return game;
         }
         catch (Exception e) {

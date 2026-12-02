@@ -7,6 +7,8 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.Gravity;
+import android.view.Menu;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
@@ -16,20 +18,29 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.PopupMenu;
 
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.preference.PreferenceManager;
 
 import com.winlator.R;
 import com.winlator.contentdialog.ContentDialog;
 import com.winlator.core.AppUtils;
+import com.winlator.core.UnitUtils;
+import com.winlator.inputcontrols.ControlsProfile;
+import com.winlator.inputcontrols.InputControlsManager;
+import com.winlator.widget.InputControlsView;
 import com.winlator.widget.LogView;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.PrintStream;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
 
@@ -40,6 +51,12 @@ import java.util.Locale;
  */
 public class Html5GameActivity extends AppCompatActivity {
     public static final String EXTRA_GAME_ID = "game_id";
+    private static final int MENU_CONTROLS = 1;
+    private static final int MENU_CONTROLS_PROFILE = 2;
+    private static final int MENU_STRETCH = 3;
+    private static final int MENU_EXIT = 4;
+    private InputControlsView inputControlsView;
+    private InputControlsManager inputControlsManager;
     private WebView webView;
     private Html5Game game;
     private PrintStream logStream;
@@ -74,9 +91,25 @@ public class Html5GameActivity extends AppCompatActivity {
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
+        FrameLayout rootView = new FrameLayout(this);
+        rootView.setBackgroundColor(0xff000000);
+        setContentView(rootView);
+
         webView = new WebView(this);
         webView.setBackgroundColor(0xff000000);
-        setContentView(webView);
+        rootView.addView(webView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        inputControlsManager = new InputControlsManager(this);
+        inputControlsView = new InputControlsView(this);
+        inputControlsView.setOverlayOpacity(PreferenceManager.getDefaultSharedPreferences(this).getFloat("overlay_opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY));
+        inputControlsView.setInputTarget(new Html5GameInput(webView));
+        // keys from a physical keyboard or controller keep going to the game
+        inputControlsView.setFocusable(false);
+        inputControlsView.setFocusableInTouchMode(false);
+        inputControlsView.setVisibility(View.GONE);
+        rootView.addView(inputControlsView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        rootView.addView(createMenuButton());
         hideSystemUI();
 
         WebSettings settings = webView.getSettings();
@@ -98,6 +131,11 @@ public class Html5GameActivity extends AppCompatActivity {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 return server.handle(request);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if (game.stretch) applyStretch();
             }
 
             @Override
@@ -123,6 +161,115 @@ public class Html5GameActivity extends AppCompatActivity {
         });
 
         webView.loadUrl(server.getEntryUrl());
+        webView.requestFocus();
+        if (game.showControls) showControls(inputControlsManager.getProfile(game.controlsProfile));
+    }
+
+    private View createMenuButton() {
+        int size = (int)UnitUtils.dpToPx(40);
+        int margin = (int)UnitUtils.dpToPx(8);
+        ImageView button = new ImageView(this);
+        button.setImageResource(R.drawable.icon_list_item_menu_white);
+        button.setBackgroundResource(R.drawable.html5_floating_button_background);
+        button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        button.setPadding(margin, margin, margin, margin);
+        button.setAlpha(0.6f);
+        button.setFocusable(false);
+        button.setContentDescription(getString(R.string.menu_button));
+        button.setOnClickListener(this::showGameMenu);
+
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.END);
+        params.setMargins(margin, margin, margin, margin);
+        button.setLayoutParams(params);
+        return button;
+    }
+
+    private void showGameMenu(View anchor) {
+        PopupMenu popupMenu = new PopupMenu(this, anchor);
+        Menu menu = popupMenu.getMenu();
+        boolean controlsVisible = inputControlsView.getVisibility() == View.VISIBLE;
+        menu.add(0, MENU_CONTROLS, 0, controlsVisible ? R.string.html5_hide_gamepad : R.string.html5_show_gamepad);
+        menu.add(0, MENU_CONTROLS_PROFILE, 0, R.string.html5_gamepad_profile);
+        menu.add(0, MENU_STRETCH, 0, R.string.html5_fullscreen).setCheckable(true).setChecked(game.stretch);
+        menu.add(0, MENU_EXIT, 0, R.string.exit);
+
+        popupMenu.setOnMenuItemClickListener((item) -> {
+            switch (item.getItemId()) {
+                case MENU_CONTROLS:
+                    if (controlsVisible) {
+                        hideControls();
+                    }
+                    else {
+                        ControlsProfile profile = inputControlsManager.getProfile(game.controlsProfile);
+                        if (profile != null) {
+                            showControls(profile);
+                        }
+                        else showProfileDialog();
+                    }
+                    break;
+                case MENU_CONTROLS_PROFILE:
+                    showProfileDialog();
+                    break;
+                case MENU_STRETCH:
+                    game.stretch = !game.stretch;
+                    game.save(this);
+                    applyStretch();
+                    break;
+                case MENU_EXIT:
+                    finish();
+                    break;
+            }
+            return true;
+        });
+        popupMenu.setOnDismissListener((m) -> hideSystemUI());
+        popupMenu.show();
+    }
+
+    private void showProfileDialog() {
+        final ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles();
+        if (profiles.isEmpty()) {
+            AppUtils.showToast(this, R.string.html5_no_gamepad_profiles);
+            return;
+        }
+
+        String[] names = new String[profiles.size()];
+        int selected = -1;
+        for (int i = 0; i < profiles.size(); i++) {
+            names[i] = profiles.get(i).getName();
+            if (profiles.get(i).id == game.controlsProfile) selected = i;
+        }
+
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.html5_gamepad_profile)
+            .setSingleChoiceItems(names, selected, (dialog, which) -> {
+                dialog.dismiss();
+                showControls(profiles.get(which));
+            })
+            .setOnDismissListener((d) -> hideSystemUI())
+            .show();
+    }
+
+    private void showControls(ControlsProfile profile) {
+        if (profile == null) return;
+        inputControlsView.setProfile(profile);
+        inputControlsView.setVisibility(View.VISIBLE);
+        inputControlsView.invalidate();
+        if (game.controlsProfile != profile.id || !game.showControls) {
+            game.controlsProfile = profile.id;
+            game.showControls = true;
+            game.save(this);
+        }
+    }
+
+    private void hideControls() {
+        inputControlsView.setVisibility(View.GONE);
+        inputControlsView.setProfile(null);
+        game.showControls = false;
+        game.save(this);
+    }
+
+    private void applyStretch() {
+        webView.evaluateJavascript("window.__winlatorStretch&&__winlatorStretch(" + game.stretch + ")", null);
     }
 
     private void hideSystemUI() {

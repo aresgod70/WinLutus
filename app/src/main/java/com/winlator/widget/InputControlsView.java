@@ -58,6 +58,26 @@ public class InputControlsView extends View {
     private float overlayOpacity = DEFAULT_OVERLAY_OPACITY;
     private TouchpadView touchpadView;
     private XServer xServer;
+    private InputTarget inputTarget;
+
+    /**
+     * Receives the controls' input instead of the X server, for screens that
+     * are not a Wine session (the HTML5 game runtime).
+     */
+    public interface InputTarget {
+        /** a keyboard or mouse button binding was pressed or released */
+        void onKey(Binding binding, boolean pressed);
+
+        /** the virtual gamepad changed */
+        void onGamepadState(GamepadState state);
+
+        /** a touch that did not land on a control */
+        void onTouch(MotionEvent event);
+    }
+
+    public void setInputTarget(InputTarget inputTarget) {
+        this.inputTarget = inputTarget;
+    }
     private final Bitmap[] icons = new Bitmap[18];
     private Timer mouseMoveTimer;
     private final PointF mouseMoveOffset = new PointF();
@@ -392,7 +412,7 @@ public class InputControlsView extends View {
                     float x = event.getX(actionIndex);
                     float y = event.getY(actionIndex);
 
-                    touchpadView.setPointerButtonLeftEnabled(true);
+                    if (touchpadView != null) touchpadView.setPointerButtonLeftEnabled(true);
                     for (ControlElement element : profile.getElements()) {
                         if (element.handleTouchDown(pointerId, x, y)) handled = true;
                         //可能为了防误触，以后鼠标触摸扩展需要关掉这个
@@ -401,7 +421,7 @@ public class InputControlsView extends View {
                         //}
                     }
                     if (handled) controlPointers.put(pointerId, true);
-                    else touchpadView.onTouchEvent(event);
+                    else forwardTouch(event);
                     break;
                 }
                 case MotionEvent.ACTION_MOVE: {
@@ -421,7 +441,7 @@ public class InputControlsView extends View {
                             if (!isPointerCaptured(movePointerId)) pressSwipeTargetAt(movePointerId, x, y);
                             handled = true;
                         }
-                        if (!handled) touchpadView.onTouchEvent(event);
+                        if (!handled) forwardTouch(event);
                     }
                     break;
                 }
@@ -435,12 +455,19 @@ public class InputControlsView extends View {
                     if (controlPointers.get(pointerId)) handled = true;
                     controlPointers.delete(pointerId);
                     if (actionMasked == MotionEvent.ACTION_CANCEL) controlPointers.clear();
-                    if (!handled) touchpadView.onTouchEvent(event);
+                    if (!handled) forwardTouch(event);
                     break;
                 }
             }
         }
         return true;
+    }
+
+    private void forwardTouch(MotionEvent event) {
+        if (inputTarget != null) {
+            inputTarget.onTouch(event);
+        }
+        else if (touchpadView != null) touchpadView.onTouchEvent(event);
     }
 
     private boolean isPointerCaptured(int pointerId) {
@@ -526,7 +553,14 @@ public class InputControlsView extends View {
                 state.dpad[binding.ordinal() - Binding.GAMEPAD_DPAD_UP.ordinal()] = isActionDown;
             }
 
-            if (winHandler != null) winHandler.gamepadHandler.sendGamepadState(profile);
+            if (inputTarget != null) {
+                inputTarget.onGamepadState(state);
+            }
+            else if (winHandler != null) winHandler.gamepadHandler.sendGamepadState(profile);
+        }
+        else if (inputTarget != null) {
+            // mouse movement has no meaning outside a Wine session
+            if (!binding.isMouseMove()) inputTarget.onKey(binding, isActionDown);
         }
         else {
             if (binding == Binding.MOUSE_MOVE_LEFT || binding == Binding.MOUSE_MOVE_RIGHT) {

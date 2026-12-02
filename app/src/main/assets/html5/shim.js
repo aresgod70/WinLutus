@@ -486,6 +486,98 @@
     require.cache = {};
     require.main = process.mainModule;
 
+    /* ---------- on-screen gamepad ---------- */
+
+    // the app's on-screen controls appear as a standard gamepad next to real ones
+    var virtualPad = null;
+    var realGetGamepads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : function () { return []; };
+
+    Object.defineProperty(navigator, "getGamepads", {
+        configurable: true,
+        value: function () {
+            var pads = Array.prototype.slice.call(realGetGamepads() || []);
+            if (virtualPad) {
+                if (pads[virtualPad.index] && pads[virtualPad.index] !== virtualPad) {
+                    var free = 0;
+                    while (pads[free]) free++;
+                    virtualPad.index = free;
+                }
+                while (pads.length < virtualPad.index) pads.push(null);
+                pads[virtualPad.index] = virtualPad;
+            }
+            return pads;
+        }
+    });
+
+    window.__winlatorPad = function (buttons, axes) {
+        if (!virtualPad) {
+            var pads = Array.prototype.slice.call(realGetGamepads() || []), index = 0;
+            while (pads[index]) index++;
+            virtualPad = {
+                id: "Winlator on-screen gamepad (STANDARD GAMEPAD)",
+                index: index, connected: true, mapping: "standard", timestamp: 0,
+                buttons: buttons.map(function () { return {pressed: false, touched: false, value: 0}; }),
+                axes: [0, 0, 0, 0], vibrationActuator: null
+            };
+            var event = new Event("gamepadconnected");
+            event.gamepad = virtualPad;
+            window.dispatchEvent(event);
+        }
+        for (var i = 0; i < buttons.length; i++) {
+            var button = virtualPad.buttons[i];
+            button.value = buttons[i];
+            button.pressed = button.touched = buttons[i] > 0.5;
+        }
+        for (var j = 0; j < axes.length; j++) virtualPad.axes[j] = axes[j];
+        virtualPad.timestamp = performance.now();
+    };
+
+    /* ---------- fullscreen (stretch to the screen) ---------- */
+
+    // RPG Maker maps touches with offsetLeft and one scale for both axes; once
+    // stretched, that is off. Map with the canvas' real rectangle instead.
+    function patchGraphics() {
+        var G = window.Graphics;
+        if (!G || typeof G.pageToCanvasX !== "function" || !("_canvas" in G)) return false;
+        if (G.__winlatorPatched) return true;
+        G.__winlatorPatched = true;
+        G.pageToCanvasX = function (x) {
+            var canvas = this._canvas;
+            if (!canvas) return 0;
+            var rect = canvas.getBoundingClientRect();
+            return rect.width ? Math.round((x - rect.left) * this._width / rect.width) : 0;
+        };
+        G.pageToCanvasY = function (y) {
+            var canvas = this._canvas;
+            if (!canvas) return 0;
+            var rect = canvas.getBoundingClientRect();
+            return rect.height ? Math.round((y - rect.top) * this._height / rect.height) : 0;
+        };
+        return true;
+    }
+
+    var stretchCss = "canvas, video { position: absolute !important; left: 0 !important; top: 0 !important;" +
+        " right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important;" +
+        " max-width: none !important; max-height: none !important; margin: 0 !important; }";
+
+    window.__winlatorStretch = function (on) {
+        var style = document.getElementById("__winlatorStretch");
+        if (on && !style) {
+            style = document.createElement("style");
+            style.id = "__winlatorStretch";
+            style.textContent = stretchCss;
+            (document.head || document.documentElement).appendChild(style);
+        }
+        else if (!on && style) style.remove();
+        window.dispatchEvent(new Event("resize"));
+    };
+
+    // the engine is loaded after this shim; patch it as soon as it exists
+    var patchTries = 0;
+    var patchTimer = setInterval(function () {
+        if (patchGraphics() || ++patchTries > 120) clearInterval(patchTimer);
+    }, 500);
+
     /* ---------- install ---------- */
 
     window.global = window;
