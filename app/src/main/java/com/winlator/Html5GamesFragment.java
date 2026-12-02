@@ -38,6 +38,10 @@ import java.util.concurrent.Executors;
 /** Games run by the HTML5 runtime (RPG Maker MV/MZ, NW.js); separate from containers and Wine. */
 public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
     private final ExecutorService iconLoader = Executors.newSingleThreadExecutor();
+    /** ids of the selected games (entries are reloaded on every refresh) */
+    private final HashSet<String> selectedIds = new HashSet<>();
+    private List<Html5Game> games = new ArrayList<>();
+    private View selectionOptions;
 
     @Override
     public void onDestroy() {
@@ -54,17 +58,50 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
-        View selectionOptions = view.findViewById(R.id.LLSelectionOptions);
-        if (selectionOptions != null) selectionOptions.setVisibility(View.GONE);
+        selectionOptions = view.findViewById(R.id.LLSelectionOptions);
         View filter = view.findViewById(R.id.LLFilter);
         if (filter != null) filter.setVisibility(View.GONE);
+        View exportAll = view.findViewById(R.id.BTExportAll);
+        if (exportAll != null) exportAll.setVisibility(View.GONE);
+
+        view.findViewById(R.id.BTCancelSelection).setOnClickListener((v) -> {
+            selectedIds.clear();
+            updateSelection();
+        });
+
+        view.findViewById(R.id.BTSelectAll).setOnClickListener((v) -> {
+            boolean allSelected = true;
+            for (Html5Game game : games) if (!selectedIds.contains(game.id)) allSelected = false;
+            if (allSelected) {
+                selectedIds.clear();
+            }
+            else for (Html5Game game : games) selectedIds.add(game.id);
+            updateSelection();
+        });
+
+        view.findViewById(R.id.BTRemoveSelected).setOnClickListener((v) -> {
+            if (selectedIds.isEmpty()) return;
+            final Context context = getContext();
+            ContentDialog.confirm(context, R.string.html5_remove_selected_games, () -> {
+                for (Html5Game game : games) {
+                    if (selectedIds.contains(game.id)) game.remove(context);
+                }
+                selectedIds.clear();
+                refreshContent();
+            });
+        });
+        updateSelectionBar();
     }
 
     @Override
     public void refreshContent() {
         super.refreshContent();
-        ArrayList<Html5Game> games = Html5Game.loadAll(getContext());
+        games = Html5Game.loadAll(getContext());
+        HashSet<String> ids = new HashSet<>();
+        for (Html5Game game : games) ids.add(game.id);
+        selectedIds.retainAll(ids);
         recyclerView.setAdapter(new GamesAdapter(games));
+        updateSelectionBar();
         emptyTextView.setText(R.string.html5_no_games);
         emptyTextView.setVisibility(games.isEmpty() ? View.VISIBLE : View.GONE);
     }
@@ -89,6 +126,21 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
             return true;
         }
         return super.onOptionsItemSelected(menuItem);
+    }
+
+    private void toggleSelection(Html5Game game) {
+        if (!selectedIds.remove(game.id)) selectedIds.add(game.id);
+        updateSelection();
+    }
+
+    private void updateSelection() {
+        RecyclerView.Adapter<?> adapter = recyclerView.getAdapter();
+        if (adapter != null) adapter.notifyDataSetChanged();
+        updateSelectionBar();
+    }
+
+    private void updateSelectionBar() {
+        if (selectionOptions != null) selectionOptions.setVisibility(selectedIds.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private void pickFolderToScan() {
@@ -277,7 +329,8 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
             holder.runButton.setOnClickListener((v) -> runGame(data.get(holder.getBindingAdapterPosition())));
             holder.menuButton.setOnClickListener((v) -> showListItemMenu(v, data.get(holder.getBindingAdapterPosition())));
             if (holder.item != null) {
-                holder.item.setOnClickListener((v) -> runGame(data.get(holder.getBindingAdapterPosition())));
+                holder.item.setSelected(selectedIds.contains(game.id));
+                holder.item.setOnClickListener((v) -> toggleSelection(data.get(holder.getBindingAdapterPosition())));
                 holder.item.setOnLongClickListener((v) -> {
                     showListItemMenu(holder.menuButton, data.get(holder.getBindingAdapterPosition()));
                     return true;

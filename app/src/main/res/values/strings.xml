@@ -459,6 +459,7 @@
     <string name="html5_folder_not_readable">This folder can\'t be read</string>
     <string name="html5_game_not_found">The game\'s folder was moved or deleted</string>
     <string name="html5_missing">Missing</string>
+    <string name="html5_remove_selected_games">Remove the selected games from the list? Their files are not deleted.</string>
     <string name="html5_remove_game">Remove this game from the list? Its files are not deleted.</string>
     <string name="html5_exit_game">Do you want to exit the game?</string>
     <string name="html5_orientation">Screen orientation</string>
