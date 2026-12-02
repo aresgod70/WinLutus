@@ -45,6 +45,12 @@
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|density|navigation|uiMode|fontScale|locale|layoutDirection|touchscreen|colorMode|mcc|mnc"
             android:screenOrientation="unspecified" />
 
+        <activity android:name="com.winlator.html5.Html5GameActivity"
+            android:exported="false"
+            android:theme="@style/AppThemeFullscreenDark"
+            android:process=":html5"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|density|navigation|uiMode|fontScale|locale|layoutDirection|touchscreen|colorMode|mcc|mnc" />
+
         <activity android:name="com.winlator.ControlsEditorActivity"
             android:exported="false"
             android:theme="@style/AppThemeFullscreenDark"

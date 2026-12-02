@@ -1,0 +1,501 @@
+/*
+ * Winlator HTML5 runtime shim.
+ * Gives games written for NW.js the desktop pieces they expect (require, fs,
+ * path, os, process, Buffer, nw). File access goes through WinlatorFS, which
+ * only reaches the game's own folder: "/" is the game folder.
+ */
+(function () {
+    "use strict";
+    if (window.__winlatorShim) return;
+    window.__winlatorShim = true;
+
+    var bridge = window.WinlatorFS;
+    var entryPath = decodeURIComponent(location.pathname);
+    var noop = function () {};
+
+    /* ---------- Buffer (just enough for fs) ---------- */
+
+    function bytesToBase64(bytes) {
+        var chunks = [];
+        for (var i = 0; i < bytes.length; i += 0x8000) {
+            chunks.push(String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)));
+        }
+        return btoa(chunks.join(""));
+    }
+
+    function base64ToBytes(text) {
+        var binary = atob(text);
+        var bytes = new Uint8Array(binary.length);
+        for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        return bytes;
+    }
+
+    class Buffer extends Uint8Array {
+        static from(value, encoding) {
+            if (typeof value === "string") {
+                if (encoding === "base64") return Buffer._wrap(base64ToBytes(value));
+                if (encoding === "hex") {
+                    var hex = new Uint8Array(value.length >> 1);
+                    for (var i = 0; i < hex.length; i++) hex[i] = parseInt(value.substr(i * 2, 2), 16);
+                    return Buffer._wrap(hex);
+                }
+                if (encoding === "latin1" || encoding === "binary") {
+                    var latin = new Uint8Array(value.length);
+                    for (var j = 0; j < value.length; j++) latin[j] = value.charCodeAt(j) & 0xff;
+                    return Buffer._wrap(latin);
+                }
+                return Buffer._wrap(new TextEncoder().encode(value));
+            }
+            if (value instanceof ArrayBuffer) return Buffer._wrap(new Uint8Array(value));
+            if (ArrayBuffer.isView(value)) return Buffer._wrap(new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice());
+            if (Array.isArray(value)) return Buffer._wrap(Uint8Array.from(value));
+            throw new TypeError("Buffer.from: unsupported value");
+        }
+        static _wrap(bytes) {
+            return new Buffer(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        }
+        static alloc(size, fill) {
+            var buffer = new Buffer(size);
+            if (fill !== undefined) buffer.fill(typeof fill === "string" ? fill.charCodeAt(0) : fill);
+            return buffer;
+        }
+        static allocUnsafe(size) { return new Buffer(size); }
+        static isBuffer(value) { return value instanceof Buffer; }
+        static byteLength(value, encoding) {
+            return typeof value === "string" ? Buffer.from(value, encoding).length : value.byteLength;
+        }
+        static concat(list, total) {
+            if (total === undefined) total = list.reduce(function (n, b) { return n + b.length; }, 0);
+            var result = new Buffer(total), offset = 0;
+            list.forEach(function (b) { result.set(b.subarray(0, total - offset), offset); offset += b.length; });
+            return result;
+        }
+        toString(encoding, start, end) {
+            var bytes = this.subarray(start || 0, end === undefined ? this.length : end);
+            if (encoding === "base64") return bytesToBase64(bytes);
+            if (encoding === "hex") return Array.prototype.map.call(bytes, function (b) { return (b < 16 ? "0" : "") + b.toString(16); }).join("");
+            if (encoding === "latin1" || encoding === "binary" || encoding === "ascii") {
+                var s = "";
+                for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+                return s;
+            }
+            return new TextDecoder("utf-8").decode(bytes);
+        }
+        toJSON() { return {type: "Buffer", data: Array.from(this)}; }
+        equals(other) {
+            if (this.length !== other.length) return false;
+            for (var i = 0; i < this.length; i++) if (this[i] !== other[i]) return false;
+            return true;
+        }
+        slice(start, end) { return Buffer._wrap(this.subarray(start, end)); }
+    }
+
+    /* ---------- path (posix style, accepts backslashes) ---------- */
+
+    function normalizeSlashes(p) { return String(p).replace(/\\/g, "/"); }
+
+    var path = {
+        sep: "/",
+        delimiter: ";",
+        normalize: function (p) {
+            p = normalizeSlashes(p);
+            var absolute = p.charAt(0) === "/";
+            var trailing = p.length > 1 && p.charAt(p.length - 1) === "/";
+            var parts = [];
+            p.split("/").forEach(function (part) {
+                if (!part || part === ".") return;
+                if (part === "..") { if (parts.length && parts[parts.length - 1] !== "..") parts.pop(); else if (!absolute) parts.push(".."); }
+                else parts.push(part);
+            });
+            var result = (absolute ? "/" : "") + parts.join("/");
+            if (trailing && parts.length) result += "/";
+            return result || (absolute ? "/" : ".");
+        },
+        join: function () {
+            var parts = Array.prototype.filter.call(arguments, function (a) { return a !== ""; });
+            return parts.length ? path.normalize(parts.join("/")) : ".";
+        },
+        resolve: function () {
+            var result = "";
+            for (var i = arguments.length - 1; i >= 0 && result.charAt(0) !== "/"; i--) {
+                var a = normalizeSlashes(arguments[i]);
+                if (a) result = a + (result ? "/" + result : "");
+            }
+            if (result.charAt(0) !== "/") result = "/" + result;
+            result = path.normalize(result);
+            return result.length > 1 ? result.replace(/\/$/, "") : result;
+        },
+        dirname: function (p) {
+            p = normalizeSlashes(p).replace(/\/+$/, "");
+            var i = p.lastIndexOf("/");
+            if (i < 0) return ".";
+            return i === 0 ? "/" : p.substring(0, i);
+        },
+        basename: function (p, ext) {
+            var base = normalizeSlashes(p).replace(/\/+$/, "");
+            base = base.substring(base.lastIndexOf("/") + 1);
+            if (ext && base.slice(-ext.length) === ext) base = base.slice(0, -ext.length);
+            return base;
+        },
+        extname: function (p) {
+            var base = path.basename(p);
+            var i = base.lastIndexOf(".");
+            return i > 0 ? base.substring(i) : "";
+        },
+        isAbsolute: function (p) { return normalizeSlashes(p).charAt(0) === "/"; },
+        relative: function (from, to) {
+            var a = path.resolve(from).split("/").filter(Boolean), b = path.resolve(to).split("/").filter(Boolean);
+            while (a.length && b.length && a[0] === b[0]) { a.shift(); b.shift(); }
+            return a.map(function () { return ".."; }).concat(b).join("/");
+        },
+        parse: function (p) {
+            var base = path.basename(p), ext = path.extname(p);
+            return {root: path.isAbsolute(p) ? "/" : "", dir: path.dirname(p), base: base, ext: ext, name: ext ? base.slice(0, -ext.length) : base};
+        },
+        format: function (o) { return (o.dir ? o.dir + "/" : o.root || "") + (o.base || (o.name || "") + (o.ext || "")); }
+    };
+    path.posix = path;
+    path.win32 = path;
+
+    /* ---------- fs ---------- */
+
+    function toPath(p) {
+        if (p && typeof p === "object" && p.href) p = p.pathname;
+        p = normalizeSlashes(p);
+        return path.resolve(p);
+    }
+
+    function fsError(code, syscall, p) {
+        var messages = {ENOENT: "no such file or directory", EEXIST: "file already exists", EIO: "i/o error", ENOTDIR: "not a directory"};
+        var error = new Error(code + ": " + (messages[code] || "error") + ", " + syscall + " '" + p + "'");
+        error.code = code;
+        error.errno = code === "ENOENT" ? -2 : -5;
+        error.syscall = syscall;
+        error.path = p;
+        return error;
+    }
+
+    function encodingOf(options) {
+        if (typeof options === "string") return options;
+        return options && options.encoding ? options.encoding : null;
+    }
+
+    function makeStats(info) {
+        var mtime = new Date(info.mtime);
+        return {
+            size: info.size, mtime: mtime, mtimeMs: info.mtime, ctime: mtime, atime: mtime, birthtime: mtime, mode: info.dir ? 0o40755 : 0o100644,
+            isFile: function () { return !info.dir; },
+            isDirectory: function () { return info.dir; },
+            isSymbolicLink: function () { return false; }
+        };
+    }
+
+    var fs = {
+        constants: {F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1},
+
+        existsSync: function (p) { return bridge.stat(toPath(p)) != null; },
+
+        statSync: function (p, options) {
+            var info = bridge.stat(toPath(p));
+            if (info == null) {
+                if (options && options.throwIfNoEntry === false) return undefined;
+                throw fsError("ENOENT", "stat", p);
+            }
+            return makeStats(JSON.parse(info));
+        },
+
+        accessSync: function (p) {
+            if (bridge.stat(toPath(p)) == null) throw fsError("ENOENT", "access", p);
+        },
+
+        readFileSync: function (p, options) {
+            var encoding = encodingOf(options);
+            var file = toPath(p);
+            if (encoding === "utf8" || encoding === "utf-8") {
+                var text = bridge.readText(file);
+                if (text == null) throw fsError("ENOENT", "open", p);
+                return text;
+            }
+            var data = bridge.readBase64(file);
+            if (data == null) throw fsError("ENOENT", "open", p);
+            if (encoding === "base64") return data;
+            var buffer = Buffer._wrap(base64ToBytes(data));
+            return encoding ? buffer.toString(encoding) : buffer;
+        },
+
+        writeFileSync: function (p, data, options) {
+            fs._write(p, data, options, false);
+        },
+
+        appendFileSync: function (p, data, options) {
+            fs._write(p, data, options, true);
+        },
+
+        _write: function (p, data, options, append) {
+            var file = toPath(p), ok;
+            var encoding = encodingOf(options);
+            if (options && options.flag && options.flag.charAt(0) === "a") append = true;
+            if (typeof data === "string") {
+                ok = encoding === "base64" ? bridge.writeBase64(file, data, append) : bridge.writeText(file, data, append);
+            }
+            else {
+                var bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+                ok = bridge.writeBase64(file, bytesToBase64(bytes), append);
+            }
+            if (!ok) throw fsError("ENOENT", "open", p);
+        },
+
+        mkdirSync: function (p, options) {
+            var recursive = !!(options && typeof options === "object" && options.recursive);
+            var file = toPath(p);
+            if (!bridge.mkdir(file, recursive)) {
+                throw fsError(bridge.stat(file) != null ? "EEXIST" : "ENOENT", "mkdir", p);
+            }
+        },
+
+        readdirSync: function (p, options) {
+            var names = bridge.readdir(toPath(p));
+            if (names == null) throw fsError("ENOENT", "scandir", p);
+            names = JSON.parse(names);
+            if (options && options.withFileTypes) {
+                return names.map(function (name) {
+                    var stats = fs.statSync(path.join(toPath(p), name));
+                    return {name: name, isFile: stats.isFile, isDirectory: stats.isDirectory, isSymbolicLink: stats.isSymbolicLink};
+                });
+            }
+            return names;
+        },
+
+        unlinkSync: function (p) {
+            if (!bridge.unlink(toPath(p))) throw fsError("ENOENT", "unlink", p);
+        },
+
+        rmdirSync: function (p) {
+            if (!bridge.rmdir(toPath(p))) throw fsError("ENOENT", "rmdir", p);
+        },
+
+        rmSync: function (p, options) {
+            var file = toPath(p), info = bridge.stat(file);
+            if (info == null) {
+                if (options && options.force) return;
+                throw fsError("ENOENT", "rm", p);
+            }
+            if (JSON.parse(info).dir) {
+                if (options && options.recursive) fs.readdirSync(file).forEach(function (name) { fs.rmSync(path.join(file, name), options); });
+                fs.rmdirSync(file);
+            }
+            else fs.unlinkSync(file);
+        },
+
+        renameSync: function (from, to) {
+            if (!bridge.rename(toPath(from), toPath(to))) throw fsError("ENOENT", "rename", from);
+        },
+
+        copyFileSync: function (from, to) {
+            fs.writeFileSync(to, fs.readFileSync(from));
+        },
+
+        watch: function () { return {close: noop, on: noop}; },
+        watchFile: noop,
+        unwatchFile: noop
+    };
+    fs.lstatSync = fs.statSync;
+    fs.realpathSync = function (p) { return toPath(p); };
+
+    // callback versions run the sync call on the next tick
+    function callbackVersion(syncName, hasResult) {
+        return function () {
+            var args = Array.prototype.slice.call(arguments);
+            var callback = typeof args[args.length - 1] === "function" ? args.pop() : noop;
+            setTimeout(function () {
+                var result;
+                try { result = fs[syncName].apply(fs, args); }
+                catch (error) { callback(error); return; }
+                if (hasResult) callback(null, result); else callback(null);
+            }, 0);
+        };
+    }
+
+    [["readFile", "readFileSync", true], ["writeFile", "writeFileSync", false], ["appendFile", "appendFileSync", false],
+     ["mkdir", "mkdirSync", false], ["readdir", "readdirSync", true], ["unlink", "unlinkSync", false],
+     ["rmdir", "rmdirSync", false], ["rm", "rmSync", false], ["rename", "renameSync", false], ["stat", "statSync", true],
+     ["lstat", "statSync", true], ["access", "accessSync", false], ["copyFile", "copyFileSync", false],
+     ["realpath", "realpathSync", true]].forEach(function (names) {
+        fs[names[0]] = callbackVersion(names[1], names[2]);
+    });
+
+    fs.exists = function (p, callback) {
+        var result = fs.existsSync(p);
+        setTimeout(function () { if (callback) callback(result); }, 0);
+    };
+
+    fs.promises = {};
+    ["readFile", "writeFile", "appendFile", "mkdir", "readdir", "unlink", "rmdir", "rm", "rename", "stat", "lstat", "access", "copyFile", "realpath"].forEach(function (name) {
+        fs.promises[name] = function () {
+            var args = Array.prototype.slice.call(arguments);
+            return new Promise(function (resolve, reject) {
+                fs[name].apply(fs, args.concat([function (error, result) { if (error) reject(error); else resolve(result); }]));
+            });
+        };
+    });
+
+    /* ---------- os, process, events ---------- */
+
+    var os = {
+        EOL: "\r\n",
+        platform: function () { return "win32"; },
+        type: function () { return "Windows_NT"; },
+        release: function () { return "10.0.19045"; },
+        arch: function () { return "x64"; },
+        homedir: function () { return "/"; },
+        tmpdir: function () { return "/"; },
+        hostname: function () { return "winlator"; },
+        cpus: function () { return []; },
+        totalmem: function () { return 4 * 1024 * 1024 * 1024; },
+        freemem: function () { return 2 * 1024 * 1024 * 1024; },
+        userInfo: function () { return {username: "xuser", homedir: "/"}; },
+        networkInterfaces: function () { return {}; }
+    };
+
+    function EventEmitter() { this._events = {}; }
+    EventEmitter.prototype.on = function (name, listener) { (this._events[name] = this._events[name] || []).push(listener); return this; };
+    EventEmitter.prototype.addListener = EventEmitter.prototype.on;
+    EventEmitter.prototype.once = function (name, listener) {
+        var self = this;
+        function wrapper() { self.off(name, wrapper); listener.apply(self, arguments); }
+        return this.on(name, wrapper);
+    };
+    EventEmitter.prototype.off = function (name, listener) {
+        var list = this._events[name];
+        if (list) this._events[name] = list.filter(function (l) { return l !== listener; });
+        return this;
+    };
+    EventEmitter.prototype.removeListener = EventEmitter.prototype.off;
+    EventEmitter.prototype.removeAllListeners = function (name) { if (name) delete this._events[name]; else this._events = {}; return this; };
+    EventEmitter.prototype.emit = function (name) {
+        var args = Array.prototype.slice.call(arguments, 1), list = this._events[name];
+        if (!list) return false;
+        list.slice().forEach(function (l) { l.apply(this, args); }, this);
+        return true;
+    };
+    EventEmitter.EventEmitter = EventEmitter;
+
+    var process = new EventEmitter();
+    process.platform = "win32";
+    process.arch = "x64";
+    process.env = {USERNAME: "xuser", USERPROFILE: "/", APPDATA: "/", LOCALAPPDATA: "/", TEMP: "/", TMP: "/"};
+    process.argv = ["/nw.exe", entryPath];
+    process.execPath = "/nw.exe";
+    process.pid = 1;
+    process.version = "v12.0.0";
+    process.versions = {node: "12.0.0", nw: "0.44.0", chromium: (navigator.userAgent.match(/Chrome\/([\d.]+)/) || [])[1] || ""};
+    process.mainModule = {filename: entryPath};
+    process.cwd = function () { return "/"; };
+    process.exit = function () { bridge.exit(); };
+    process.nextTick = function (callback) {
+        var args = Array.prototype.slice.call(arguments, 1);
+        Promise.resolve().then(function () { callback.apply(null, args); });
+    };
+    process.hrtime = function (previous) {
+        var now = performance.now(), seconds = Math.floor(now / 1000), nanos = Math.floor((now % 1000) * 1e6);
+        if (previous) { seconds -= previous[0]; nanos -= previous[1]; if (nanos < 0) { seconds--; nanos += 1e9; } }
+        return [seconds, nanos];
+    };
+    process.memoryUsage = function () { return {rss: 0, heapTotal: 0, heapUsed: 0, external: 0}; };
+    process.stdout = {write: function (s) { console.log(s); }};
+    process.stderr = {write: function (s) { console.error(s); }};
+
+    /* ---------- nw ---------- */
+
+    // anything a game asks of the window that has no meaning here does nothing
+    function stubObject(base) {
+        return new Proxy(base, {
+            get: function (target, name) {
+                if (name in target) return target[name];
+                if (typeof name === "symbol" || name === "then" || name === "toJSON") return undefined;
+                return function () { return proxy; };
+            }
+        });
+    }
+
+    var nwWindow = new EventEmitter();
+    nwWindow.x = 0; nwWindow.y = 0;
+    Object.defineProperty(nwWindow, "width", {get: function () { return window.innerWidth; }});
+    Object.defineProperty(nwWindow, "height", {get: function () { return window.innerHeight; }});
+    nwWindow.title = document.title;
+    nwWindow.isFullscreen = true;
+    nwWindow.isKioskMode = false;
+    nwWindow.window = window;
+    nwWindow.menu = null;
+    nwWindow.close = function () { bridge.exit(); };
+    nwWindow.get = function () { return proxy; };
+    var proxy = stubObject(nwWindow);
+
+    var nw = {
+        Window: {get: function () { return proxy; }, open: noop},
+        App: {
+            argv: [], fullArgv: [], dataPath: "/", manifest: {},
+            quit: function () { bridge.exit(); },
+            closeAllWindows: function () { bridge.exit(); },
+            on: noop, clearCache: noop, setCrashDumpDir: noop
+        },
+        Shell: {
+            openExternal: function (url) { window.open(url, "_blank"); },
+            openItem: noop, showItemInFolder: noop
+        },
+        Screen: {Init: noop, screens: [], on: noop},
+        Menu: function () { return stubObject({items: [], append: noop, insert: noop, createMacBuiltin: noop}); },
+        MenuItem: function (options) { return stubObject(options || {}); },
+        Clipboard: {get: function () { return stubObject({get: function () { return ""; }, set: noop, clear: noop}); }},
+        Tray: function () { return stubObject({}); }
+    };
+
+    try {
+        var manifest = bridge.readText("/package.json");
+        if (manifest) nw.App.manifest = JSON.parse(manifest.replace(/^﻿/, ""));
+    }
+    catch (e) {}
+
+    /* ---------- require ---------- */
+
+    var modules = {
+        fs: fs, path: path, os: os, events: EventEmitter, buffer: {Buffer: Buffer},
+        "nw.gui": nw,
+        util: {
+            inherits: function (ctor, superCtor) { Object.setPrototypeOf(ctor.prototype, superCtor.prototype); },
+            format: function () { return Array.prototype.join.call(arguments, " "); },
+            promisify: function (f) { return function () { var args = Array.prototype.slice.call(arguments); return new Promise(function (res, rej) { f.apply(null, args.concat([function (e, r) { if (e) rej(e); else res(r); }])); }); }; },
+            TextEncoder: TextEncoder, TextDecoder: TextDecoder
+        },
+        child_process: {
+            exec: function () { var cb = arguments[arguments.length - 1]; if (typeof cb === "function") setTimeout(function () { cb(new Error("not supported")); }, 0); },
+            execSync: function () { throw new Error("child_process is not supported"); },
+            spawn: function () { return stubObject(new EventEmitter()); }
+        }
+    };
+    modules["fs/promises"] = fs.promises;
+    modules["node:fs"] = fs; modules["node:path"] = path; modules["node:os"] = os;
+
+    function require(name) {
+        if (Object.prototype.hasOwnProperty.call(modules, name)) return modules[name];
+        var error = new Error("Cannot find module '" + name + "'");
+        error.code = "MODULE_NOT_FOUND";
+        throw error;
+    }
+    require.resolve = function (name) { return name; };
+    require.cache = {};
+    require.main = process.mainModule;
+
+    /* ---------- install ---------- */
+
+    window.global = window;
+    window.require = require;
+    window.process = process;
+    window.Buffer = Buffer;
+    window.nw = nw;
+    window.close = function () { bridge.exit(); };
+    if (!window.chrome) window.chrome = {};
+    if (!window.chrome.runtime) window.chrome.runtime = {reload: function () { location.reload(); }};
+
+    console.log("Winlator HTML5 runtime: " + entryPath);
+})();

@@ -449,4 +449,20 @@
     <string name="foreground_service_notification_content_container_p">Container session is paused in the background</string>
     <string name="foreground_service_notification_content_container_r">There is a container session running in the background</string>
     <string name="foreground_service_notification_content_else">Winlator is running in the background</string>
+    <string name="html5_games">HTML5 Games</string>
+    <string name="html5_add_games">Add games</string>
+    <string name="html5_no_games">No HTML5 games yet. Tap + and choose a folder to scan for RPG Maker MV/MZ and NW.js games.</string>
+    <string name="html5_scanning">Scanning for games…</string>
+    <string name="html5_games_found">Games found</string>
+    <string name="html5_no_games_found">No supported games found in this folder</string>
+    <string name="html5_games_already_added">All games in this folder are already added</string>
+    <string name="html5_folder_not_readable">This folder can\'t be read</string>
+    <string name="html5_game_not_found">The game\'s folder was moved or deleted</string>
+    <string name="html5_missing">Missing</string>
+    <string name="html5_remove_game">Remove this game from the list? Its files are not deleted.</string>
+    <string name="html5_exit_game">Do you want to exit the game?</string>
+    <string name="html5_orientation">Screen orientation</string>
+    <string name="html5_landscape">Landscape</string>
+    <string name="html5_portrait">Portrait</string>
+    <string name="html5_auto">Automatic</string>
 </resources>

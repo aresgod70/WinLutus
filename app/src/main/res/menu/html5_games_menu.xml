@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <item
+        android:icon="@drawable/icon_action_bar_add"
+        android:id="@+id/menu_item_add_html5_games"
+        android:title="@string/html5_add_games"
+        app:showAsAction="ifRoom" />
+
+    <item
+        android:icon="@drawable/icon_action_bar_list"
+        android:id="@+id/menu_item_view_style"
+        android:title="@string/view_style"
+        app:showAsAction="ifRoom" />
+</menu>
