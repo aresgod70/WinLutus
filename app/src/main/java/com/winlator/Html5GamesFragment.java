@@ -224,6 +224,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
             private final TextView title;
             private final TextView subtitle;
             private final TextView extra;
+            private final View item;
 
             private ViewHolder(View view) {
                 super(view);
@@ -233,8 +234,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
                 extra = view.findViewById(R.id.TVWineVersion);
                 runButton = view.findViewById(R.id.BTRun);
                 menuButton = view.findViewById(R.id.BTMenu);
-                View selectItem = view.findViewById(R.id.item_select);
-                if (selectItem != null) selectItem.setVisibility(View.GONE);
+                item = view.findViewById(R.id.item_select);
             }
         }
 
@@ -276,6 +276,13 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
             holder.imageView.setOnClickListener((v) -> runGame(data.get(holder.getBindingAdapterPosition())));
             holder.runButton.setOnClickListener((v) -> runGame(data.get(holder.getBindingAdapterPosition())));
             holder.menuButton.setOnClickListener((v) -> showListItemMenu(v, data.get(holder.getBindingAdapterPosition())));
+            if (holder.item != null) {
+                holder.item.setOnClickListener((v) -> runGame(data.get(holder.getBindingAdapterPosition())));
+                holder.item.setOnLongClickListener((v) -> {
+                    showListItemMenu(holder.menuButton, data.get(holder.getBindingAdapterPosition()));
+                    return true;
+                });
+            }
         }
 
         @Override
