@@ -257,7 +257,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
             final Html5Game game = data.get(position);
-            holder.imageView.setImageResource(R.drawable.icon_html5_game);
+            holder.imageView.setImageResource(R.drawable.icon_html5_game_default);
             holder.imageView.setTag(game.id);
             final Context context = holder.imageView.getContext().getApplicationContext();
             iconLoader.execute(() -> {
