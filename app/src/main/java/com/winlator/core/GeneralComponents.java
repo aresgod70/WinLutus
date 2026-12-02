@@ -143,7 +143,7 @@ public abstract class GeneralComponents {
                 items = new String[]{DefaultVersion.SOUNDFONT};
                 break;
             case ADRENOTOOLS_DRIVER:
-                items = new String[]{"System"};
+                items = new String[]{"System", "mainline-turnip-sync-V32"};
                 break;
         }
 
