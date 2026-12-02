@@ -1,0 +1,320 @@
+package com.winlator.html5;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.RandomAccessFile;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.zip.Inflater;
+import java.util.zip.InflaterInputStream;
+
+/**
+ * Read-only view of a game packed as a zip: package.nw / app.nw, or a zip
+ * appended to the game's .exe (how NW.js games are often shipped). The zip
+ * may start anywhere in the file; offsets are corrected for the data in
+ * front of it. Only "stored" and "deflate" entries are supported.
+ */
+public class Html5Archive {
+    private static final int EOCD_SIGNATURE = 0x06054b50;
+    private static final int CENTRAL_SIGNATURE = 0x02014b50;
+    private static final int LOCAL_SIGNATURE = 0x04034b50;
+    private static final int MAX_COMMENT = 0xffff;
+
+    public static class Entry {
+        public final String name;
+        final int method;
+        final long compressedSize;
+        public final long size;
+        final long localHeaderOffset;
+        public final long time;
+
+        Entry(String name, int method, long compressedSize, long size, long localHeaderOffset, long time) {
+            this.name = name;
+            this.method = method;
+            this.compressedSize = compressedSize;
+            this.size = size;
+            this.localHeaderOffset = localHeaderOffset;
+            this.time = time;
+        }
+    }
+
+    private static final HashMap<String, Html5Archive> cache = new HashMap<>();
+
+    public final File file;
+    private final long fileLength;
+    private final long fileTime;
+    private final HashMap<String, Entry> entries = new HashMap<>();
+    private final HashMap<String, Entry> entriesByLowerName = new HashMap<>();
+    private final HashMap<String, Set<String>> directories = new HashMap<>();
+
+    private Html5Archive(File file) {
+        this.file = file;
+        this.fileLength = file.length();
+        this.fileTime = file.lastModified();
+    }
+
+    /** the archive in file, or null when the file holds no readable zip */
+    public static Html5Archive open(File file) {
+        if (file == null || !file.isFile()) return null;
+        String key = file.getAbsolutePath();
+        synchronized (cache) {
+            Html5Archive archive = cache.get(key);
+            if (archive != null && archive.fileLength == file.length() && archive.fileTime == file.lastModified()) return archive;
+            archive = new Html5Archive(file);
+            try {
+                if (!archive.readIndex()) archive = null;
+            }
+            catch (IOException | RuntimeException e) {
+                archive = null;
+            }
+            if (archive != null) cache.put(key, archive);
+            else cache.remove(key);
+            return archive;
+        }
+    }
+
+    private boolean readIndex() throws IOException {
+        try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            long length = raf.length();
+            if (length < 22) return false;
+
+            int tailSize = (int)Math.min(length, 22 + MAX_COMMENT);
+            byte[] tail = new byte[tailSize];
+            raf.seek(length - tailSize);
+            raf.readFully(tail);
+
+            int eocd = -1;
+            for (int i = tailSize - 22; i >= 0; i--) {
+                if (getInt(tail, i) == EOCD_SIGNATURE && i + 22 + getShort(tail, i + 20) <= tailSize) {
+                    eocd = i;
+                    break;
+                }
+            }
+            if (eocd < 0) return false;
+
+            int count = getShort(tail, eocd + 10);
+            long centralSize = getInt(tail, eocd + 12) & 0xffffffffL;
+            long centralOffset = getInt(tail, eocd + 16) & 0xffffffffL;
+            if (count == 0xffff || centralSize == 0xffffffffL || centralOffset == 0xffffffffL) return false; // zip64
+
+            long eocdPosition = length - tailSize + eocd;
+            long centralStart = eocdPosition - centralSize;
+            if (centralStart < 0 || centralSize > Integer.MAX_VALUE) return false;
+            // bytes in front of the zip (an .exe) shift every offset
+            long shift = centralStart - centralOffset;
+            if (shift < 0) return false;
+
+            byte[] central = new byte[(int)centralSize];
+            raf.seek(centralStart);
+            raf.readFully(central);
+
+            Charset cp437 = Charset.forName("IBM437");
+            int position = 0;
+            for (int i = 0; i < count; i++) {
+                if (position + 46 > central.length || getInt(central, position) != CENTRAL_SIGNATURE) return false;
+                int flags = getShort(central, position + 8);
+                int method = getShort(central, position + 10);
+                int dosTime = getInt(central, position + 12);
+                long compressedSize = getInt(central, position + 20) & 0xffffffffL;
+                long size = getInt(central, position + 24) & 0xffffffffL;
+                int nameLength = getShort(central, position + 28);
+                int extraLength = getShort(central, position + 30);
+                int commentLength = getShort(central, position + 32);
+                long localOffset = getInt(central, position + 42) & 0xffffffffL;
+                if (position + 46 + nameLength > central.length) return false;
+
+                Charset charset = (flags & 0x800) != 0 ? StandardCharsets.UTF_8 : cp437;
+                String name = new String(central, position + 46, nameLength, charset).replace('\\', '/');
+                // names written by Windows tools are often UTF-8 without the flag
+                if (charset == cp437 && !isAscii(central, position + 46, nameLength)) {
+                    name = new String(central, position + 46, nameLength, StandardCharsets.UTF_8).replace('\\', '/');
+                }
+                position += 46 + nameLength + extraLength + commentLength;
+
+                while (name.startsWith("/")) name = name.substring(1);
+                if (name.isEmpty() || name.contains("../")) continue;
+                if (name.endsWith("/")) {
+                    addDirectory(name.substring(0, name.length() - 1));
+                    continue;
+                }
+                if ((flags & 1) != 0) continue; // encrypted
+                Entry entry = new Entry(name, method, compressedSize, size, localOffset + shift, dosToJavaTime(dosTime));
+                entries.put(name, entry);
+                entriesByLowerName.put(name.toLowerCase(Locale.ENGLISH), entry);
+                addDirectory(parentOf(name));
+                directories.get(parentOf(name)).add(baseName(name));
+            }
+        }
+        return !entries.isEmpty();
+    }
+
+    private void addDirectory(String dir) {
+        if (directories.containsKey(dir)) return;
+        directories.put(dir, new LinkedHashSet<>());
+        if (dir.isEmpty()) return;
+        String parent = parentOf(dir);
+        addDirectory(parent);
+        directories.get(parent).add(baseName(dir));
+    }
+
+    private static String parentOf(String name) {
+        int slash = name.lastIndexOf('/');
+        return slash >= 0 ? name.substring(0, slash) : "";
+    }
+
+    private static String baseName(String name) {
+        return name.substring(name.lastIndexOf('/') + 1);
+    }
+
+    /** "a/b.txt", "/a/b.txt" and "a\\b.txt" all name the same entry */
+    static String normalize(String path) {
+        if (path == null) return null;
+        path = path.replace('\\', '/');
+        ArrayList<String> parts = new ArrayList<>();
+        for (String part : path.split("/")) {
+            if (part.isEmpty() || part.equals(".")) continue;
+            if (part.equals("..")) {
+                if (parts.isEmpty()) return null;
+                parts.remove(parts.size() - 1);
+            }
+            else parts.add(part);
+        }
+        return String.join("/", parts);
+    }
+
+    public Entry getEntry(String path) {
+        String name = normalize(path);
+        if (name == null) return null;
+        Entry entry = entries.get(name);
+        // Windows paths are case-insensitive and games rely on it
+        if (entry == null) entry = entriesByLowerName.get(name.toLowerCase(Locale.ENGLISH));
+        return entry;
+    }
+
+    public boolean isDirectory(String path) {
+        String name = normalize(path);
+        return name != null && directories.containsKey(name);
+    }
+
+    /** names in a directory of the archive, or null if there is no such directory */
+    public List<String> list(String path) {
+        String name = normalize(path);
+        Set<String> names = name != null ? directories.get(name) : null;
+        return names != null ? new ArrayList<>(names) : null;
+    }
+
+    public InputStream openStream(Entry entry) throws IOException {
+        RandomAccessFile raf = new RandomAccessFile(file, "r");
+        try {
+            raf.seek(entry.localHeaderOffset);
+            byte[] header = new byte[30];
+            raf.readFully(header);
+            if (getInt(header, 0) != LOCAL_SIGNATURE) throw new IOException("bad local header: " + entry.name);
+            long dataStart = entry.localHeaderOffset + 30 + getShort(header, 26) + getShort(header, 28);
+            raf.seek(dataStart);
+        }
+        catch (IOException e) {
+            raf.close();
+            throw e;
+        }
+
+        InputStream raw = new BoundedInputStream(raf, entry.compressedSize);
+        if (entry.method == 0) return raw;
+        if (entry.method == 8) {
+            final Inflater inflater = new Inflater(true);
+            return new InflaterInputStream(raw, inflater, 64 * 1024) {
+                private boolean closed;
+
+                @Override
+                public void close() throws IOException {
+                    if (closed) return;
+                    closed = true;
+                    super.close();
+                    inflater.end();
+                }
+            };
+        }
+        raw.close();
+        throw new IOException("unsupported compression " + entry.method + ": " + entry.name);
+    }
+
+    public byte[] read(Entry entry) throws IOException {
+        try (InputStream input = openStream(entry)) {
+            ByteArrayOutputStream output = new ByteArrayOutputStream((int)Math.min(entry.size, 64 * 1024 * 1024));
+            byte[] buffer = new byte[64 * 1024];
+            int n;
+            while ((n = input.read(buffer)) > 0) output.write(buffer, 0, n);
+            return output.toByteArray();
+        }
+    }
+
+    private static boolean isAscii(byte[] data, int offset, int length) {
+        for (int i = 0; i < length; i++) if (data[offset + i] < 0) return false;
+        return true;
+    }
+
+    private static int getShort(byte[] data, int offset) {
+        return (data[offset] & 0xff) | (data[offset + 1] & 0xff) << 8;
+    }
+
+    private static int getInt(byte[] data, int offset) {
+        return (data[offset] & 0xff) | (data[offset + 1] & 0xff) << 8 | (data[offset + 2] & 0xff) << 16 | (data[offset + 3] & 0xff) << 24;
+    }
+
+    private static long dosToJavaTime(int dosTime) {
+        java.util.Calendar calendar = java.util.Calendar.getInstance();
+        calendar.set(((dosTime >> 25) & 0x7f) + 1980, ((dosTime >> 21) & 0x0f) - 1, (dosTime >> 16) & 0x1f,
+                     (dosTime >> 11) & 0x1f, (dosTime >> 5) & 0x3f, (dosTime << 1) & 0x3e);
+        calendar.set(java.util.Calendar.MILLISECOND, 0);
+        return calendar.getTimeInMillis();
+    }
+
+    /** reads at most count bytes from an already positioned file, then closes it */
+    private static class BoundedInputStream extends InputStream {
+        private final RandomAccessFile file;
+        private long remaining;
+
+        BoundedInputStream(RandomAccessFile file, long count) {
+            this.file = file;
+            this.remaining = count;
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (remaining <= 0) return -1;
+            int b = file.read();
+            if (b >= 0) remaining--;
+            return b;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (remaining <= 0) return -1;
+            int n = file.read(buffer, offset, (int)Math.min(length, remaining));
+            if (n > 0) remaining -= n;
+            return n;
+        }
+
+        @Override
+        public long skip(long n) throws IOException {
+            long count = Math.min(n, remaining);
+            if (count <= 0) return 0;
+            file.seek(file.getFilePointer() + count);
+            remaining -= count;
+            return count;
+        }
+
+        @Override
+        public void close() throws IOException {
+            file.close();
+        }
+    }
+}

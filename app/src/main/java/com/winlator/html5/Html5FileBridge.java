@@ -15,15 +15,19 @@ import java.nio.charset.StandardCharsets;
 /**
  * File access for the shim's fs module. Paths are game paths: "/" is the
  * game's folder, so "/www/save/file1.rpgsave" is <gameDir>/www/save/file1.rpgsave.
- * Nothing outside the game's folder can be reached.
+ * Nothing outside the game's folder can be reached. For a packed game, the
+ * files of its zip show through wherever the folder has no file of that name;
+ * they can be read but not changed (writes go to the folder).
  */
 class Html5FileBridge {
     private final Html5GameActivity activity;
     private final File rootDir;
+    private final Html5Archive archive;
 
     Html5FileBridge(Html5GameActivity activity, Html5Game game) {
         this.activity = activity;
         this.rootDir = canonical(game.gameDir);
+        this.archive = game.getArchive();
     }
 
     static File canonical(File file) {
@@ -57,15 +61,55 @@ class Html5FileBridge {
         return resolve(rootDir, path);
     }
 
+    /** the zip entry for a game path, when the game is packed and the folder has no such file */
+    private Html5Archive.Entry archiveEntry(String path, File file) {
+        if (archive == null || (file != null && file.exists())) return null;
+        return archive.getEntry(gamePath(path));
+    }
+
+    private boolean isArchiveDirectory(String path, File file) {
+        return archive != null && (file == null || !file.exists()) && archive.isDirectory(gamePath(path));
+    }
+
+    /** a path inside the game, without a scheme or drive */
+    private static String gamePath(String path) {
+        if (path == null) return null;
+        path = path.replace('\\', '/');
+        int scheme = path.indexOf("://");
+        if (scheme >= 0) {
+            int slash = path.indexOf('/', scheme + 3);
+            path = slash >= 0 ? path.substring(slash) : "/";
+        }
+        return path;
+    }
+
     @JavascriptInterface
     public String stat(String path) {
         File file = resolve(path);
-        if (file == null || !file.exists()) return null;
+        if (file == null || !file.exists()) return archiveStat(path, file);
         try {
             JSONObject result = new JSONObject();
             result.put("dir", file.isDirectory());
             result.put("size", file.isFile() ? file.length() : 0);
             result.put("mtime", file.lastModified());
+            return result.toString();
+        }
+        catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String archiveStat(String path, File file) {
+        // paths outside the game folder never reach the zip either
+        if (file == null) return null;
+        Html5Archive.Entry entry = archiveEntry(path, file);
+        boolean dir = entry == null && isArchiveDirectory(path, file);
+        if (entry == null && !dir) return null;
+        try {
+            JSONObject result = new JSONObject();
+            result.put("dir", dir);
+            result.put("size", entry != null ? entry.size : 0);
+            result.put("mtime", entry != null ? entry.time : archive.file.lastModified());
             return result.toString();
         }
         catch (Exception e) {
@@ -87,7 +131,16 @@ class Html5FileBridge {
 
     private byte[] readBytes(String path) {
         File file = resolve(path);
-        if (file == null || !file.isFile()) return null;
+        if (file == null || !file.isFile()) {
+            Html5Archive.Entry entry = file != null ? archiveEntry(path, file) : null;
+            if (entry == null) return null;
+            try {
+                return archive.read(entry);
+            }
+            catch (IOException e) {
+                return null;
+            }
+        }
         try {
             return Html5GameServer.readAll(new FileInputStream(file));
         }
@@ -136,8 +189,13 @@ class Html5FileBridge {
     @JavascriptInterface
     public String readdir(String path) {
         File file = resolve(path);
-        String[] names = file != null ? file.list() : null;
-        if (names == null) return null;
+        if (file == null) return null;
+        java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
+        String[] files = file.list();
+        if (files != null) java.util.Collections.addAll(names, files);
+        java.util.List<String> packed = archive != null ? archive.list(gamePath(path)) : null;
+        if (packed != null) names.addAll(packed);
+        if (files == null && packed == null) return null;
         JSONArray result = new JSONArray();
         for (String name : names) result.put(name);
         return result.toString();

@@ -162,7 +162,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
         final File root = new File(path);
         final FragmentActivity activity = getActivity();
         final HashSet<String> existing = new HashSet<>();
-        for (Html5Game game : Html5Game.loadAll(activity)) existing.add(new File(game.gameDir, game.entry).getAbsolutePath());
+        for (Html5Game game : Html5Game.loadAll(activity)) existing.add(game.getKey());
 
         preloaderDialog.show(R.string.html5_scanning);
         Executors.newSingleThreadExecutor().execute(() -> {

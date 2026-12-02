@@ -23,6 +23,17 @@ class Html5GameInput implements InputControlsView.InputTarget {
     private int forwardedPointerId = -1;
     private long forwardedDownTime;
     private long lastMoveTime = -1;
+    private boolean sending;
+    // a quick tap with two fingers is a right click, as on a touchpad
+    private static final long TWO_FINGER_TAP_TIME = 400;
+    private static final float TWO_FINGER_TAP_SLOP = 40;
+    private boolean twoFingers;
+    private boolean twoFingerTap;
+    private int fingerCount;
+    private long twoFingerDownTime;
+    private float tapX, tapY;
+    private final int[] tapPointerIds = new int[2];
+    private final float[] tapStartX = new float[2], tapStartY = new float[2];
 
     Html5GameInput(WebView webView) {
         this.webView = webView;
@@ -73,6 +84,8 @@ class Html5GameInput implements InputControlsView.InputTarget {
         int action = event.getActionMasked();
         int index = event.getActionIndex();
 
+        if (handleTwoFingers(event, action, index)) return;
+
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN:
@@ -103,10 +116,76 @@ class Html5GameInput implements InputControlsView.InputTarget {
         }
     }
 
+    /** true when the event belongs to a two-finger gesture and must not reach the game as a touch */
+    private boolean handleTwoFingers(MotionEvent event, int action, int index) {
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+                fingerCount = 1;
+                return false;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                fingerCount++;
+                if (twoFingers || forwardedPointerId == -1 || fingerCount != 2) return twoFingers;
+                // the first finger is not a tap any more
+                int first = event.findPointerIndex(forwardedPointerId);
+                send(MotionEvent.ACTION_CANCEL, first >= 0 ? event.getX(first) : 0, first >= 0 ? event.getY(first) : 0, event.getEventTime());
+                tapX = first >= 0 ? event.getX(first) : event.getX(index);
+                tapY = first >= 0 ? event.getY(first) : event.getY(index);
+                tapPointerIds[0] = forwardedPointerId;
+                tapStartX[0] = tapX;
+                tapStartY[0] = tapY;
+                tapPointerIds[1] = event.getPointerId(index);
+                tapStartX[1] = event.getX(index);
+                tapStartY[1] = event.getY(index);
+                forwardedPointerId = -1;
+                twoFingers = true;
+                twoFingerTap = event.getEventTime() - forwardedDownTime < TWO_FINGER_TAP_TIME;
+                twoFingerDownTime = forwardedDownTime;
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (!twoFingers) return false;
+                // fingers that slide make a gesture, not a tap
+                for (int i = 0; i < 2 && twoFingerTap; i++) {
+                    int pointerIndex = event.findPointerIndex(tapPointerIds[i]);
+                    if (pointerIndex >= 0 && Math.hypot(event.getX(pointerIndex) - tapStartX[i], event.getY(pointerIndex) - tapStartY[i]) > TWO_FINGER_TAP_SLOP) {
+                        twoFingerTap = false;
+                    }
+                }
+                return true;
+            case MotionEvent.ACTION_POINTER_UP:
+                fingerCount = Math.max(0, fingerCount - 1);
+                return twoFingers;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                fingerCount = 0;
+                if (!twoFingers) return false;
+                twoFingers = false;
+                if (action == MotionEvent.ACTION_UP && twoFingerTap && event.getEventTime() - twoFingerDownTime < TWO_FINGER_TAP_TIME * 2) rightClick(tapX, tapY);
+                return true;
+        }
+        return false;
+    }
+
+    private void rightClick(float x, float y) {
+        if (webView.getWidth() <= 0 || webView.getHeight() <= 0) return;
+        webView.evaluateJavascript(String.format(Locale.ENGLISH, "window.__winlatorRightClick&&__winlatorRightClick(%.4f,%.4f)",
+            x / webView.getWidth(), y / webView.getHeight()), null);
+    }
+
     private void send(int action, float x, float y, long eventTime) {
         MotionEvent event = MotionEvent.obtain(forwardedDownTime, eventTime, action, x, y, 0);
-        webView.dispatchTouchEvent(event);
-        event.recycle();
+        sending = true;
+        try {
+            webView.dispatchTouchEvent(event);
+        }
+        finally {
+            sending = false;
+            event.recycle();
+        }
+    }
+
+    /** true while a touch made here is on its way to the WebView */
+    boolean isSending() {
+        return sending;
     }
 
     static int toAndroidKeyCode(Binding binding) {

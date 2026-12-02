@@ -103,9 +103,17 @@ public class Html5GameActivity extends AppCompatActivity {
         inputControlsManager = new InputControlsManager(this);
         inputControlsView = new InputControlsView(this);
         inputControlsView.setOverlayOpacity(PreferenceManager.getDefaultSharedPreferences(this).getFloat("overlay_opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY));
-        inputControlsView.setInputTarget(new Html5GameInput(webView));
-        // with touch input off the game gets no touches, from the screen or passed on by the controls
-        webView.setOnTouchListener((v, event) -> !game.touchInput);
+        final Html5GameInput gameInput = new Html5GameInput(webView);
+        inputControlsView.setInputTarget(gameInput);
+        // with touch input off the game gets no touches, from the screen or passed on by the controls.
+        // Touches on the bare screen take the same way as those the controls pass on, so a
+        // two-finger tap is a right click with or without the controls
+        webView.setOnTouchListener((v, event) -> {
+            if (!game.touchInput) return true;
+            if (gameInput.isSending()) return false;
+            gameInput.onTouch(event);
+            return true;
+        });
         // keys from a physical keyboard or controller keep going to the game
         inputControlsView.setFocusable(false);
         inputControlsView.setFocusableInTouchMode(false);
@@ -126,6 +134,14 @@ public class Html5GameActivity extends AppCompatActivity {
         settings.setUseWideViewPort(true);
         settings.setSupportZoom(false);
         settings.setBuiltInZoomControls(false);
+        if (game.engine == Html5Engine.TYRANOSCRIPT) {
+            // TyranoScript switches to its phone mode when it sees Android:
+            // taps replace clicks and miss when the finger moves. Look like
+            // the Windows build, which takes plain mouse clicks.
+            settings.setUserAgentString(settings.getUserAgentString()
+                .replaceFirst("\\([^)]*Android[^)]*\\)", "(Windows NT 10.0; Win64; x64)")
+                .replace("Version/4.0 ", "").replace(" Mobile ", " "));
+        }
 
         final Html5GameServer server = new Html5GameServer(this, game, this::log);
         webView.addJavascriptInterface(new Html5FileBridge(this, game), "WinlatorFS");

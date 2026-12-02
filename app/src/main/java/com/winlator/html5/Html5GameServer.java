@@ -22,11 +22,13 @@ import java.util.regex.Pattern;
 /**
  * Serves a game's folder to the WebView under a made-up https origin, one per
  * game so their localStorage/IndexedDB stay apart. Files are read in place;
- * nothing is copied or changed on disk. The entry page gets our shim injected.
+ * nothing is copied or changed on disk. A packed game is served from its zip,
+ * with the folder behind it. The entry page gets our shim injected.
  */
 class Html5GameServer {
     static final String SHIM_PATH = "/__winlator/shim.js";
     private static final Pattern RANGE_RE = Pattern.compile("bytes=(\\d*)-(\\d*)");
+    private static final Pattern HEAD_RE = Pattern.compile("<head(\\s[^>]*)?>", Pattern.CASE_INSENSITIVE);
     private static final Map<String, String> MIME_TYPES = new HashMap<>();
     private static final Map<String, String> ALTERNATE_EXTENSIONS = new HashMap<>();
 
@@ -55,6 +57,7 @@ class Html5GameServer {
     private final Html5Game game;
     private final String host;
     private final File rootDir;
+    private final Html5Archive archive;
     private final Consumer<String> logger;
 
     Html5GameServer(Context context, Html5Game game, Consumer<String> logger) {
@@ -62,6 +65,7 @@ class Html5GameServer {
         this.game = game;
         this.host = game.id + ".game.winlator";
         this.rootDir = Html5FileBridge.canonical(game.gameDir);
+        this.archive = game.getArchive();
         this.logger = logger;
     }
 
@@ -82,6 +86,20 @@ class Html5GameServer {
 
         if (path.equals(SHIM_PATH)) return serveAsset("html5/shim.js", "text/javascript");
 
+        if (archive != null) {
+            Html5Archive.Entry entry = findArchiveEntry(path);
+            if (entry != null) {
+                try {
+                    if (isHtml(path)) return serveHtml(path, archive.read(entry));
+                    return serveArchiveEntry(entry, request.getRequestHeaders());
+                }
+                catch (IOException e) {
+                    logger.accept("read error: " + path + ": " + e);
+                    return error(500, "Internal Error");
+                }
+            }
+        }
+
         File file = Html5FileBridge.resolve(rootDir, path);
         if (file != null && !file.isFile()) {
             File alternate = findAlternate(file);
@@ -93,13 +111,28 @@ class Html5GameServer {
         }
 
         try {
-            if (path.equals("/" + game.entry)) return serveEntry(file);
+            if (isHtml(path)) return serveHtml(path, readAll(new FileInputStream(file)));
             return serveFile(file, request.getRequestHeaders());
         }
         catch (IOException e) {
             logger.accept("read error: " + path + ": " + e);
             return error(500, "Internal Error");
         }
+    }
+
+    private static boolean isHtml(String path) {
+        String lower = path.toLowerCase(Locale.ENGLISH);
+        return lower.endsWith(".html") || lower.endsWith(".htm");
+    }
+
+    private Html5Archive.Entry findArchiveEntry(String path) {
+        Html5Archive.Entry entry = archive.getEntry(path);
+        if (entry != null) return entry;
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        int dot = name.lastIndexOf('.');
+        if (dot < 0) return null;
+        String other = ALTERNATE_EXTENSIONS.get(name.substring(dot + 1).toLowerCase(Locale.ENGLISH));
+        return other != null ? archive.getEntry(path.substring(0, path.length() - name.length() + dot + 1) + other) : null;
     }
 
     /**
@@ -118,14 +151,20 @@ class Html5GameServer {
         return alternate.isFile() ? alternate : null;
     }
 
-    private WebResourceResponse serveEntry(File file) throws IOException {
-        String html = new String(readAll(new FileInputStream(file)), StandardCharsets.UTF_8);
+    /**
+     * Pages get the shim: the entry page, and any other full document, such as
+     * a game page a loader page opens in an iframe. Html fragments the game
+     * loads into its page (no <head>) are left as they are.
+     */
+    private WebResourceResponse serveHtml(String path, byte[] data) {
+        String html = new String(data, StandardCharsets.UTF_8);
         String shimTag = "<script src=\"" + SHIM_PATH + "\"></script>";
-        Matcher head = Pattern.compile("<head[^>]*>", Pattern.CASE_INSENSITIVE).matcher(html);
+        Matcher head = HEAD_RE.matcher(html);
         if (head.find()) {
             html = html.substring(0, head.end()) + shimTag + html.substring(head.end());
         }
-        else html = shimTag + html;
+        else if (path.equals("/" + game.entry)) html = shimTag + html;
+        else return response(200, "OK", "text/html", "UTF-8", new ByteArrayInputStream(data), null);
         return response(200, "OK", "text/html", "UTF-8", new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)), null);
     }
 
@@ -133,44 +172,67 @@ class Html5GameServer {
         String mimeType = getMimeType(file.getName());
         long length = file.length();
 
-        String range = null;
-        if (requestHeaders != null) {
-            for (Map.Entry<String, String> header : requestHeaders.entrySet()) {
-                if (header.getKey().equalsIgnoreCase("Range")) range = header.getValue();
-            }
-        }
-
+        long[] range = parseRange(requestHeaders, length);
         if (range != null) {
-            Matcher matcher = RANGE_RE.matcher(range.trim());
-            if (matcher.matches() && length > 0) {
-                long start, end;
-                if (matcher.group(1).isEmpty()) {
-                    long suffix = Long.parseLong(matcher.group(2));
-                    start = Math.max(0, length - suffix);
-                    end = length - 1;
-                }
-                else {
-                    start = Long.parseLong(matcher.group(1));
-                    end = matcher.group(2).isEmpty() ? length - 1 : Math.min(Long.parseLong(matcher.group(2)), length - 1);
-                }
-
-                if (start <= end && start < length) {
-                    RandomAccessFile raf = new RandomAccessFile(file, "r");
-                    raf.seek(start);
-                    final long count = end - start + 1;
-                    InputStream input = new RangeInputStream(raf, count);
-                    Map<String, String> headers = new HashMap<>();
-                    headers.put("Content-Range", "bytes " + start + "-" + end + "/" + length);
-                    headers.put("Content-Length", String.valueOf(count));
-                    return response(206, "Partial Content", mimeType, null, input, headers);
-                }
-            }
+            // WebView skips to the start of the range itself; give it the
+            // file from byte 0, ending where the range ends
+            InputStream input = new RangeInputStream(new RandomAccessFile(file, "r"), range[1] + 1);
+            long count = range[1] - range[0] + 1;
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Range", "bytes " + range[0] + "-" + range[1] + "/" + length);
+            headers.put("Content-Length", String.valueOf(count));
+            return response(206, "Partial Content", mimeType, null, input, headers);
         }
 
         Map<String, String> headers = new HashMap<>();
         headers.put("Content-Length", String.valueOf(length));
         headers.put("Accept-Ranges", "bytes");
         return response(200, "OK", mimeType, null, new FileInputStream(file), headers);
+    }
+
+    private WebResourceResponse serveArchiveEntry(Html5Archive.Entry entry, Map<String, String> requestHeaders) throws IOException {
+        String mimeType = getMimeType(entry.name);
+        long length = entry.size;
+        long[] range = parseRange(requestHeaders, length);
+        if (range != null) {
+            // as in serveFile: WebView skips to the start of the range itself
+            InputStream input = new LimitedInputStream(archive.openStream(entry), range[1] + 1);
+            long count = range[1] - range[0] + 1;
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Range", "bytes " + range[0] + "-" + range[1] + "/" + length);
+            headers.put("Content-Length", String.valueOf(count));
+            return response(206, "Partial Content", mimeType, null, input, headers);
+        }
+
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Content-Length", String.valueOf(length));
+        headers.put("Accept-Ranges", "bytes");
+        return response(200, "OK", mimeType, null, archive.openStream(entry), headers);
+    }
+
+    /** the first and last byte a Range header asks for, or null for the whole file */
+    private static long[] parseRange(Map<String, String> requestHeaders, long length) {
+        String range = null;
+        if (requestHeaders != null) {
+            for (Map.Entry<String, String> header : requestHeaders.entrySet()) {
+                if (header.getKey().equalsIgnoreCase("Range")) range = header.getValue();
+            }
+        }
+        if (range == null || length <= 0) return null;
+
+        Matcher matcher = RANGE_RE.matcher(range.trim());
+        if (!matcher.matches()) return null;
+        long start, end;
+        if (matcher.group(1).isEmpty()) {
+            if (matcher.group(2).isEmpty()) return null;
+            start = Math.max(0, length - Long.parseLong(matcher.group(2)));
+            end = length - 1;
+        }
+        else {
+            start = Long.parseLong(matcher.group(1));
+            end = matcher.group(2).isEmpty() ? length - 1 : Math.min(Long.parseLong(matcher.group(2)), length - 1);
+        }
+        return start <= end && start < length ? new long[]{start, end} : null;
     }
 
     private WebResourceResponse serveAsset(String assetPath, String mimeType) {
@@ -211,6 +273,55 @@ class Html5GameServer {
         }
     }
 
+    /** passes on at most count bytes of another stream */
+    private static class LimitedInputStream extends InputStream {
+        private final InputStream input;
+        private long remaining;
+
+        LimitedInputStream(InputStream input, long count) {
+            this.input = input;
+            this.remaining = count;
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (remaining <= 0) return -1;
+            int b = input.read();
+            if (b >= 0) remaining--;
+            return b;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            if (remaining <= 0) return -1;
+            int n = input.read(buffer, offset, (int)Math.min(length, remaining));
+            if (n > 0) remaining -= n;
+            return n;
+        }
+
+        @Override
+        public long skip(long n) throws IOException {
+            long skipped = 0;
+            while (skipped < n && remaining > 0) {
+                long count = input.skip(Math.min(n - skipped, remaining));
+                if (count <= 0) break;
+                skipped += count;
+                remaining -= count;
+            }
+            return skipped;
+        }
+
+        @Override
+        public int available() {
+            return (int)Math.min(remaining, Integer.MAX_VALUE);
+        }
+
+        @Override
+        public void close() throws IOException {
+            input.close();
+        }
+    }
+
     /** reads at most count bytes from an already positioned file */
     private static class RangeInputStream extends InputStream {
         private final RandomAccessFile file;
@@ -235,6 +346,20 @@ class Html5GameServer {
             int n = file.read(buffer, offset, (int)Math.min(length, remaining));
             if (n > 0) remaining -= n;
             return n;
+        }
+
+        @Override
+        public long skip(long n) throws IOException {
+            long count = Math.min(n, remaining);
+            if (count <= 0) return 0;
+            file.seek(file.getFilePointer() + count);
+            remaining -= count;
+            return count;
+        }
+
+        @Override
+        public int available() {
+            return (int)Math.min(remaining, Integer.MAX_VALUE);
         }
 
         @Override

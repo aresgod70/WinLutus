@@ -26,6 +26,11 @@ public class Html5Game {
     public String name;
     /** the game's folder: the root of the served site and of the fs shim */
     public File gameDir;
+    /**
+     * zip the game is packed in (package.nw, or the .exe with the zip appended),
+     * relative to gameDir; null when the game's files are loose in gameDir
+     */
+    public String archive;
     /** the page to open, relative to gameDir (e.g. "www/index.html") */
     public String entry;
     public Html5Engine engine;
@@ -51,6 +56,7 @@ public class Html5Game {
         Html5Game game = new Html5Game(UUID.randomUUID().toString().replace("-", "").substring(0, 12));
         game.name = candidate.name;
         game.gameDir = candidate.gameDir;
+        game.archive = candidate.archive;
         game.entry = candidate.entry;
         game.engine = candidate.engine;
         game.icon = candidate.icon;
@@ -67,8 +73,25 @@ public class Html5Game {
         return new File(getGamesDir(context), id + ".json");
     }
 
+    /** identifies the game's entry page, to notice a game that was already added */
+    public static String makeKey(File gameDir, String archive, String entry) {
+        String dir = gameDir.getAbsolutePath();
+        return archive != null ? dir + "/" + archive + "!/" + entry : dir + "/" + entry;
+    }
+
+    public String getKey() {
+        return makeKey(gameDir, archive, entry);
+    }
+
+    /** the zip the game is packed in, or null for a game with loose files */
+    public Html5Archive getArchive() {
+        return archive != null ? Html5Archive.open(new File(gameDir, archive)) : null;
+    }
+
     public boolean exists() {
-        return new File(gameDir, entry).isFile();
+        if (archive == null) return new File(gameDir, entry).isFile();
+        Html5Archive packed = getArchive();
+        return packed != null && packed.getEntry(entry) != null;
     }
 
     /**
@@ -82,6 +105,17 @@ public class Html5Game {
         if (icon != null) {
             File file = new File(gameDir, icon);
             if (file.isFile()) iconBitmap = BitmapFactory.decodeFile(file.getPath());
+            else {
+                Html5Archive packed = getArchive();
+                Html5Archive.Entry iconEntry = packed != null ? packed.getEntry(icon) : null;
+                if (iconEntry != null && iconEntry.size < 8 * 1024 * 1024) {
+                    try {
+                        byte[] data = packed.read(iconEntry);
+                        iconBitmap = BitmapFactory.decodeByteArray(data, 0, data.length);
+                    }
+                    catch (IOException e) {}
+                }
+            }
             if (iconBitmap != null) return iconBitmap;
         }
 
@@ -133,6 +167,7 @@ public class Html5Game {
             JSONObject data = new JSONObject();
             data.put("name", name);
             data.put("gameDir", gameDir.getPath());
+            if (archive != null) data.put("archive", archive);
             data.put("entry", entry);
             data.put("engine", engine.name());
             if (icon != null) data.put("icon", icon);
@@ -158,6 +193,7 @@ public class Html5Game {
             Html5Game game = new Html5Game(id);
             game.name = data.getString("name");
             game.gameDir = new File(data.getString("gameDir"));
+            game.archive = data.has("archive") ? data.getString("archive") : null;
             game.entry = data.getString("entry");
             game.engine = Html5Engine.valueOf(data.optString("engine", Html5Engine.NWJS.name()));
             game.icon = data.has("icon") ? data.getString("icon") : null;

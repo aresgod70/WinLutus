@@ -10,6 +10,13 @@
     window.__winlatorShim = true;
 
     var bridge = window.WinlatorFS;
+
+    // the app gives TyranoScript a Windows user agent (Html5GameActivity);
+    // newer versions also take Chrome on a Linux platform for Android
+    if (/Windows NT/.test(navigator.userAgent)) {
+        try { Object.defineProperty(navigator, "platform", {configurable: true, get: function () { return "Win32"; }}); }
+        catch (e) {}
+    }
     var entryPath = decodeURIComponent(location.pathname);
     var noop = function () {};
 
@@ -474,10 +481,52 @@
         }
     };
     modules["fs/promises"] = fs.promises;
+
+    // fs-extra: games bundle it in node_modules for update patches, and some
+    // load it at start whether or not there is a patch
+    var fse = Object.create(fs);
+    fse.pathExistsSync = fs.existsSync;
+    fse.ensureDirSync = fse.mkdirsSync = fse.mkdirpSync = function (p) {
+        if (!fs.existsSync(p)) fs.mkdirSync(p, {recursive: true});
+    };
+    fse.removeSync = function (p) {
+        if (fs.existsSync(p)) fs.rmSync(p, {recursive: true, force: true});
+    };
+    fse.emptyDirSync = function (p) {
+        if (!fs.existsSync(p)) return fse.ensureDirSync(p);
+        fs.readdirSync(p).forEach(function (name) { fse.removeSync(path.join(p, name)); });
+    };
+    fse.copySync = function (from, to) {
+        if (fs.statSync(from).isDirectory()) {
+            fse.ensureDirSync(to);
+            fs.readdirSync(from).forEach(function (name) { fse.copySync(path.join(from, name), path.join(to, name)); });
+        }
+        else {
+            fse.ensureDirSync(path.dirname(to));
+            fs.writeFileSync(to, fs.readFileSync(from));
+        }
+    };
+    fse.moveSync = function (from, to) {
+        fse.copySync(from, to);
+        fse.removeSync(from);
+    };
+    fse.outputFileSync = function (p, data, options) {
+        fse.ensureDirSync(path.dirname(p));
+        fs.writeFileSync(p, data, options);
+    };
+    fse.readJsonSync = fse.readJSONSync = function (p) { return JSON.parse(fs.readFileSync(p, "utf8")); };
+    fse.writeJsonSync = fse.writeJSONSync = function (p, data) { fs.writeFileSync(p, JSON.stringify(data)); };
+    fse.outputJsonSync = function (p, data) { fse.outputFileSync(p, JSON.stringify(data)); };
+    modules["fs-extra"] = fse;
+
+    // update patches come as zips; not supported, but loading the module must work
+    modules["adm-zip"] = function () { throw new Error("adm-zip is not supported"); };
     modules["node:fs"] = fs; modules["node:path"] = path; modules["node:os"] = os;
 
     function require(name) {
         if (Object.prototype.hasOwnProperty.call(modules, name)) return modules[name];
+        // UMD plugins ask for the page's jQuery
+        if (name === "jquery" && window.jQuery) return window.jQuery;
         var error = new Error("Cannot find module '" + name + "'");
         error.code = "MODULE_NOT_FOUND";
         throw error;
@@ -509,7 +558,16 @@
         }
     });
 
+    // a game may run in a frame of a loader page; it gets the same input
+    function forEachFrame(callback) {
+        for (var i = 0; i < window.frames.length; i++) {
+            try { callback(window.frames[i]); }
+            catch (e) {}
+        }
+    }
+
     window.__winlatorPad = function (buttons, axes) {
+        forEachFrame(function (frame) { if (frame.__winlatorPad) frame.__winlatorPad(buttons, axes); });
         if (!virtualPad) {
             var pads = Array.prototype.slice.call(realGetGamepads() || []), index = 0;
             while (pads[index]) index++;
@@ -560,7 +618,44 @@
         " right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important;" +
         " max-width: none !important; max-height: none !important; margin: 0 !important; }";
 
+    // old TyranoScript scales its screen to fit but pins it to the top left,
+    // leaving the spare width as a black band on the right: center it, or
+    // fill the screen when stretching
+    var stretched = false;
+
+    function patchTyrano() {
+        var T = window.tyrano;
+        if (!T || !T.base || typeof T.base.fitBaseSize !== "function") return false;
+        if (T.base.__winlatorPatched) return true;
+        T.base.__winlatorPatched = true;
+        // a tap must not turn into a scroll of the page
+        var noScroll = document.createElement("style");
+        noScroll.textContent = "html, body { touch-action: none; overscroll-behavior: none; }";
+        (document.head || document.documentElement).appendChild(noScroll);
+        var fitBaseSize = T.base.fitBaseSize;
+        T.base.fitBaseSize = function () {
+            var config = this.tyrano && this.tyrano.kag && this.tyrano.kag.config;
+            var ratio = config ? config.ScreenRatio : undefined;
+            if (config && stretched) config.ScreenRatio = "fit";
+            var base = document.querySelector(".tyrano_base");
+            if (base) base.style.left = base.style.top = "";
+            var result = fitBaseSize.apply(this, arguments);
+            if (config) config.ScreenRatio = ratio;
+            if (base) {
+                var rect = base.getBoundingClientRect();
+                // newer versions center it themselves
+                if (rect.left < 1 && rect.width < window.innerWidth - 1) base.style.left = Math.floor((window.innerWidth - rect.width) / 2) + "px";
+                if (rect.top < 1 && rect.height < window.innerHeight - 1) base.style.top = Math.floor((window.innerHeight - rect.height) / 2) + "px";
+            }
+            return result;
+        };
+        window.dispatchEvent(new Event("resize"));
+        return true;
+    }
+
     window.__winlatorStretch = function (on) {
+        forEachFrame(function (frame) { if (frame.__winlatorStretch) frame.__winlatorStretch(on); });
+        stretched = !!on;
         var style = document.getElementById("__winlatorStretch");
         if (on && !style) {
             style = document.createElement("style");
@@ -575,8 +670,77 @@
     // the engine is loaded after this shim; patch it as soon as it exists
     var patchTries = 0;
     var patchTimer = setInterval(function () {
-        if (patchGraphics() || ++patchTries > 120) clearInterval(patchTimer);
+        if (patchGraphics() || patchTyrano() || ++patchTries > 120) clearInterval(patchTimer);
     }, 500);
+
+    /* ---------- touch as on a desktop ---------- */
+
+    // TyranoScript calls preventDefault on touchstart over its click layer,
+    // and a touch browser then never turns the tap into a click. The game
+    // was built for NW.js on Windows, which sends it mouse events only:
+    // keep touches away from it and let the browser make the clicks.
+    function isTyrano() {
+        return !!(window.tyrano && window.tyrano.plugin);
+    }
+
+    ["touchstart", "touchmove", "touchend", "touchcancel"].forEach(function (type) {
+        window.addEventListener(type, function (event) {
+            if (isTyrano()) event.stopImmediatePropagation();
+        }, {capture: true, passive: true});
+    });
+
+    /* ---------- right click (two-finger tap) ---------- */
+
+    // x and y are fractions of the view; the click goes to the element
+    // there, inside frames too
+    function rightClickAt(win, x, y) {
+        var element = win.document.elementFromPoint(x, y);
+        if (element && element.tagName === "IFRAME") {
+            try {
+                var rect = element.getBoundingClientRect();
+                if (element.contentWindow && element.contentWindow.document) {
+                    return rightClickAt(element.contentWindow, x - rect.left - element.clientLeft, y - rect.top - element.clientTop);
+                }
+            }
+            catch (e) {}
+        }
+        if (!element) element = win.document.body || win.document.documentElement;
+        var options = {bubbles: true, cancelable: true, view: win, clientX: x, clientY: y, screenX: x, screenY: y, button: 2, buttons: 2};
+        element.dispatchEvent(new win.MouseEvent("mousedown", options));
+        options.buttons = 0;
+        element.dispatchEvent(new win.MouseEvent("mouseup", options));
+        element.dispatchEvent(new win.MouseEvent("contextmenu", options));
+    }
+
+    window.__winlatorRightClick = function (x, y) {
+        rightClickAt(window, x * window.innerWidth, y * window.innerHeight);
+    };
+
+    /* ---------- media errors ---------- */
+
+    // audio and video fail without a word in the console; say why
+    var mediaProto = window.HTMLMediaElement && HTMLMediaElement.prototype;
+    if (mediaProto && mediaProto.play) {
+        var realPlay = mediaProto.play;
+        var reportError = function () {
+            var error = this.error;
+            console.error("media error " + (error ? error.code + " " + (error.message || "") : "?") + ": " + this.currentSrc);
+        };
+        mediaProto.play = function () {
+            if (!this.__winlatorWatched) {
+                this.__winlatorWatched = true;
+                this.addEventListener("error", reportError);
+            }
+            var media = this;
+            var result = realPlay.apply(this, arguments);
+            if (result && result.catch) {
+                result.catch(function (e) {
+                    console.error("media play failed: " + (e && e.name) + " " + (e && e.message) + ": " + (media.currentSrc || media.src));
+                });
+            }
+            return result;
+        };
+    }
 
     /* ---------- install ---------- */
 
