@@ -32,10 +32,19 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** Games run by the HTML5 runtime (RPG Maker MV/MZ, NW.js); separate from containers and Wine. */
 public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
+    private final ExecutorService iconLoader = Executors.newSingleThreadExecutor();
+
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        iconLoader.shutdownNow();
+    }
+
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -248,11 +257,16 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
             final Html5Game game = data.get(position);
-            Bitmap icon = game.getIcon();
-            if (icon != null) {
-                holder.imageView.setImageBitmap(icon);
-            }
-            else holder.imageView.setImageResource(R.drawable.icon_html5_game);
+            holder.imageView.setImageResource(R.drawable.icon_html5_game);
+            holder.imageView.setTag(game.id);
+            final Context context = holder.imageView.getContext().getApplicationContext();
+            iconLoader.execute(() -> {
+                Bitmap icon = game.getIcon(context);
+                if (icon == null) return;
+                holder.imageView.post(() -> {
+                    if (game.id.equals(holder.imageView.getTag())) holder.imageView.setImageBitmap(icon);
+                });
+            });
 
             holder.title.setText(game.name);
             holder.subtitle.setText(game.exists() ? game.engine.title : getString(R.string.html5_missing));

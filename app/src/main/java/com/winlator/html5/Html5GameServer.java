@@ -28,8 +28,16 @@ class Html5GameServer {
     static final String SHIM_PATH = "/__winlator/shim.js";
     private static final Pattern RANGE_RE = Pattern.compile("bytes=(\\d*)-(\\d*)");
     private static final Map<String, String> MIME_TYPES = new HashMap<>();
+    private static final Map<String, String> ALTERNATE_EXTENSIONS = new HashMap<>();
 
     static {
+        // plain and encrypted (MV .rpgmv*, MZ *_) audio, and video
+        String[][] alternates = {{"m4a", "ogg"}, {"rpgmvm", "rpgmvo"}, {"m4a_", "ogg_"}, {"mp4", "webm"}};
+        for (String[] pair : alternates) {
+            ALTERNATE_EXTENSIONS.put(pair[0], pair[1]);
+            ALTERNATE_EXTENSIONS.put(pair[1], pair[0]);
+        }
+
         String[][] types = {
             {"html", "text/html"}, {"htm", "text/html"}, {"js", "text/javascript"}, {"mjs", "text/javascript"},
             {"json", "application/json"}, {"css", "text/css"}, {"txt", "text/plain"}, {"xml", "text/xml"},
@@ -75,6 +83,10 @@ class Html5GameServer {
         if (path.equals(SHIM_PATH)) return serveAsset("html5/shim.js", "text/javascript");
 
         File file = Html5FileBridge.resolve(rootDir, path);
+        if (file != null && !file.isFile()) {
+            File alternate = findAlternate(file);
+            if (alternate != null) file = alternate;
+        }
         if (file == null || !file.isFile()) {
             logger.accept("not found: " + path);
             return error(404, "Not Found");
@@ -88,6 +100,22 @@ class Html5GameServer {
             logger.accept("read error: " + path + ": " + e);
             return error(500, "Internal Error");
         }
+    }
+
+    /**
+     * RPG Maker MV asks for .m4a audio and .mp4 video on phones, but games
+     * built for Windows usually ship only .ogg and .webm (and the reverse can
+     * happen). Serve the other format of the same file when it exists.
+     */
+    private static File findAlternate(File file) {
+        String name = file.getName();
+        int dot = name.lastIndexOf('.');
+        if (dot < 0) return null;
+        String ext = name.substring(dot + 1).toLowerCase(Locale.ENGLISH);
+        String other = ALTERNATE_EXTENSIONS.get(ext);
+        if (other == null) return null;
+        File alternate = new File(file.getParentFile(), name.substring(0, dot + 1) + other);
+        return alternate.isFile() ? alternate : null;
     }
 
     private WebResourceResponse serveEntry(File file) throws IOException {

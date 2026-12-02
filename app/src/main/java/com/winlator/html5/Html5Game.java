@@ -5,12 +5,16 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 
 import com.winlator.core.FileUtils;
+import com.winlator.win32.PEParser;
 
 import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -60,19 +64,61 @@ public class Html5Game {
         return new File(gameDir, entry).isFile();
     }
 
-    public Bitmap getIcon() {
-        if (!iconLoaded) {
-            iconLoaded = true;
-            if (icon != null) {
-                File file = new File(gameDir, icon);
-                if (file.isFile()) {
-                    BitmapFactory.Options options = new BitmapFactory.Options();
-                    options.inSampleSize = 1;
-                    iconBitmap = BitmapFactory.decodeFile(file.getPath(), options);
+    /**
+     * The game's icon: icon.png named by the game, else the icon of its .exe
+     * (extracted once and kept as html5_games/<id>.png).
+     */
+    public Bitmap getIcon(Context context) {
+        if (iconLoaded) return iconBitmap;
+        iconLoaded = true;
+
+        if (icon != null) {
+            File file = new File(gameDir, icon);
+            if (file.isFile()) iconBitmap = BitmapFactory.decodeFile(file.getPath());
+            if (iconBitmap != null) return iconBitmap;
+        }
+
+        File cached = new File(getGamesDir(context), id + ".png");
+        if (cached.isFile()) {
+            iconBitmap = BitmapFactory.decodeFile(cached.getPath());
+            if (iconBitmap != null) return iconBitmap;
+        }
+
+        File exe = findExe();
+        if (exe != null) {
+            try {
+                iconBitmap = PEParser.extractIcon(exe);
+            }
+            catch (Exception e) {
+                iconBitmap = null;
+            }
+            if (iconBitmap != null) {
+                try (FileOutputStream output = new FileOutputStream(cached)) {
+                    iconBitmap.compress(Bitmap.CompressFormat.PNG, 100, output);
                 }
+                catch (IOException e) {}
             }
         }
         return iconBitmap;
+    }
+
+    /** the game's own .exe: Game.exe, else one named like the folder, else the largest */
+    private File findExe() {
+        File[] exes = gameDir.listFiles((dir, name) -> {
+            String lower = name.toLowerCase(Locale.ENGLISH);
+            return lower.endsWith(".exe") && !lower.startsWith("unins") && !lower.startsWith("notification_helper") &&
+                   !lower.startsWith("nwjc") && !lower.startsWith("crash") && !lower.startsWith("payload");
+        });
+        if (exes == null || exes.length == 0) return null;
+
+        String folderName = gameDir.getName().toLowerCase(Locale.ENGLISH);
+        File largest = null;
+        for (File exe : exes) {
+            String baseName = exe.getName().toLowerCase(Locale.ENGLISH).replaceAll("\\.exe$", "");
+            if (baseName.equals("game") || baseName.equals(folderName)) return exe;
+            if (largest == null || exe.length() > largest.length()) largest = exe;
+        }
+        return largest;
     }
 
     public void save(Context context) {
@@ -91,6 +137,7 @@ public class Html5Game {
 
     public void remove(Context context) {
         getFile(context).delete();
+        new File(getGamesDir(context), id + ".png").delete();
     }
 
     public static Html5Game load(File file) {
