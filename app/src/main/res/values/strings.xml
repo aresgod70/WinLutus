@@ -467,6 +467,9 @@
     <string name="html5_gamepad_profile">Gamepad profile…</string>
     <string name="html5_no_gamepad_profiles">There are no input controls profiles. Create one in Input Controls.</string>
     <string name="html5_fullscreen">Fullscreen</string>
+    <string name="html5_touch_input">Touch input</string>
+    <string name="html5_touch_input_on">Touch input on</string>
+    <string name="html5_touch_input_off">Touch input off: only the gamepad controls the game</string>
     <string name="html5_orientation">Screen orientation</string>
     <string name="html5_landscape">Landscape</string>
     <string name="html5_portrait">Portrait</string>

@@ -37,6 +37,8 @@ public class Html5Game {
     public boolean showControls = false;
     /** stretch the game to fill the screen instead of keeping its aspect ratio */
     public boolean stretch = false;
+    /** taps on the screen reach the game (off: only the on-screen gamepad works) */
+    public boolean touchInput = true;
 
     private Bitmap iconBitmap;
     private boolean iconLoaded;
@@ -138,6 +140,7 @@ public class Html5Game {
             data.put("controlsProfile", controlsProfile);
             data.put("showControls", showControls);
             data.put("stretch", stretch);
+            data.put("touchInput", touchInput);
             FileUtils.writeString(getFile(context), data.toString(2));
         }
         catch (JSONException e) {}
@@ -162,6 +165,7 @@ public class Html5Game {
             game.controlsProfile = data.optInt("controlsProfile", 0);
             game.showControls = data.optBoolean("showControls", false);
             game.stretch = data.optBoolean("stretch", false);
+            game.touchInput = data.optBoolean("touchInput", true);
             return game;
         }
         catch (Exception e) {

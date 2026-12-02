@@ -55,6 +55,7 @@ public class Html5GameActivity extends AppCompatActivity {
     private static final int MENU_CONTROLS_PROFILE = 2;
     private static final int MENU_STRETCH = 3;
     private static final int MENU_EXIT = 4;
+    private static final int MENU_TOUCH_INPUT = 5;
     private InputControlsView inputControlsView;
     private InputControlsManager inputControlsManager;
     private WebView webView;
@@ -103,6 +104,8 @@ public class Html5GameActivity extends AppCompatActivity {
         inputControlsView = new InputControlsView(this);
         inputControlsView.setOverlayOpacity(PreferenceManager.getDefaultSharedPreferences(this).getFloat("overlay_opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY));
         inputControlsView.setInputTarget(new Html5GameInput(webView));
+        // with touch input off the game gets no touches, from the screen or passed on by the controls
+        webView.setOnTouchListener((v, event) -> !game.touchInput);
         // keys from a physical keyboard or controller keep going to the game
         inputControlsView.setFocusable(false);
         inputControlsView.setFocusableInTouchMode(false);
@@ -190,6 +193,7 @@ public class Html5GameActivity extends AppCompatActivity {
         boolean controlsVisible = inputControlsView.getVisibility() == View.VISIBLE;
         menu.add(0, MENU_CONTROLS, 0, controlsVisible ? R.string.html5_hide_gamepad : R.string.html5_show_gamepad);
         menu.add(0, MENU_CONTROLS_PROFILE, 0, R.string.html5_gamepad_profile);
+        menu.add(0, MENU_TOUCH_INPUT, 0, R.string.html5_touch_input).setCheckable(true).setChecked(game.touchInput);
         menu.add(0, MENU_STRETCH, 0, R.string.html5_fullscreen).setCheckable(true).setChecked(game.stretch);
         menu.add(0, MENU_EXIT, 0, R.string.exit);
 
@@ -209,6 +213,11 @@ public class Html5GameActivity extends AppCompatActivity {
                     break;
                 case MENU_CONTROLS_PROFILE:
                     showProfileDialog();
+                    break;
+                case MENU_TOUCH_INPUT:
+                    game.touchInput = !game.touchInput;
+                    game.save(this);
+                    AppUtils.showToast(this, game.touchInput ? R.string.html5_touch_input_on : R.string.html5_touch_input_off);
                     break;
                 case MENU_STRETCH:
                     game.stretch = !game.stretch;
