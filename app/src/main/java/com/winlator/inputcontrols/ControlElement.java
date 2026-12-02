@@ -17,6 +17,7 @@ import com.winlator.core.CubicBezierInterpolator;
 import com.winlator.math.Mathf;
 import com.winlator.widget.InputControlsView;
 import com.winlator.widget.TouchpadView;
+import com.winlator.xserver.XServer;
 import com.winlator.winhandler.MIDIHandler;
 import com.winlator.winhandler.WinHandler;
 
@@ -806,13 +807,25 @@ public class ControlElement {
         return !propertyFlags.isSet(FLAG_TOGGLE_SWITCH) && (binding == Binding.GAMEPAD_BUTTON_L3 || binding == Binding.GAMEPAD_BUTTON_R3);
     }
 
+    /* The touchpad and the X server only exist in a Wine session; the HTML5
+     * game runtime has neither, so these do nothing there. */
+    private void mouseMove(float x, float y, int action) {
+        TouchpadView touchpadView = inputControlsView.getTouchpadView();
+        if (touchpadView != null) touchpadView.mouseMove(x, y, action);
+    }
+
+    private WinHandler getWinHandler() {
+        XServer xServer = inputControlsView.getXServer();
+        return xServer != null ? xServer.getWinHandler() : null;
+    }
+
     public boolean handleTouchDown(int pointerId, float x, float y) {
         if (currentPointerId == -1 && containsPoint(x, y)) {
             currentPointerId = pointerId;
             if (type == Type.BUTTON) {
                 if (isKeepButtonPressedAfterMinTime()) touchTime = System.currentTimeMillis();
                 if (!propertyFlags.isSet(FLAG_TOGGLE_SWITCH) || !propertyFlags.isSet(FLAG_SELECTED)) inputControlsView.handleInputEvent(bindings, true);
-                if (propertyFlags.isSet(FLAG_MOUSE_MOVE_MODE)) inputControlsView.getTouchpadView().mouseMove(x, y, MotionEvent.ACTION_DOWN);
+                if (propertyFlags.isSet(FLAG_MOUSE_MOVE_MODE)) mouseMove(x, y, MotionEvent.ACTION_DOWN);
 
                 propertyFlags.set(FLAG_PRESSED);
                 inputControlsView.invalidate();
@@ -825,7 +838,7 @@ public class ControlElement {
                 return true;
             }
             else if (type == Type.MIDI_KEY) {
-                WinHandler winHandler = inputControlsView.getXServer().getWinHandler();
+                WinHandler winHandler = getWinHandler();
                 if (winHandler != null) {
                     byte note = (byte)(12 + MIDIHandler.parseNoteNumber(text));
                     winHandler.getMIDIhandler().sendShortMsg((byte) MIDIHandler.CMD_NOTE_ON, (byte)0, note, Byte.MAX_VALUE);
@@ -864,7 +877,9 @@ public class ControlElement {
 
             if (type == Type.TRACKPAD) {
                 if (currentPosition == null) currentPosition = new PointF();
-                float[] deltaPoint = touchpadView.computeDeltaPoint(currentPosition.x, currentPosition.y, x, y);
+                // without a touchpad (HTML5 games) the raw finger movement is used
+                float[] deltaPoint = touchpadView != null ? touchpadView.computeDeltaPoint(currentPosition.x, currentPosition.y, x, y) :
+                                     new float[]{x - currentPosition.x, y - currentPosition.y};
                 deltaX = deltaPoint[0];
                 deltaY = deltaPoint[1];
                 currentPosition.set(x, y);
@@ -944,7 +959,8 @@ public class ControlElement {
                     }
                 }
 
-                if (cursorDx != 0 || cursorDy != 0) inputControlsView.getXServer().injectPointerMoveDelta(cursorDx, cursorDy);
+                XServer xServer = inputControlsView.getXServer();
+                if (xServer != null && (cursorDx != 0 || cursorDy != 0)) xServer.injectPointerMoveDelta(cursorDx, cursorDy);
             }
             else {
                 final boolean[] states = {deltaY <= -DPAD_DEAD_ZONE, deltaX >= DPAD_DEAD_ZONE, deltaY >= DPAD_DEAD_ZONE, deltaX <= -DPAD_DEAD_ZONE};
@@ -969,7 +985,7 @@ public class ControlElement {
             return true;
         }
         else if (pointerId == currentPointerId && type == Type.BUTTON && propertyFlags.isSet(FLAG_MOUSE_MOVE_MODE)) {
-            inputControlsView.getTouchpadView().mouseMove(x, y, MotionEvent.ACTION_MOVE);
+            mouseMove(x, y, MotionEvent.ACTION_MOVE);
             return true;
         }
         else if (pointerId == currentPointerId && isSwipeTarget()) {
@@ -1004,13 +1020,13 @@ public class ControlElement {
                 }
 
                 if (propertyFlags.isSet(FLAG_TOGGLE_SWITCH)) propertyFlags.set(FLAG_SELECTED, !selected);
-                if (propertyFlags.isSet(FLAG_MOUSE_MOVE_MODE)) inputControlsView.getTouchpadView().mouseMove(0, 0, MotionEvent.ACTION_UP);
+                if (propertyFlags.isSet(FLAG_MOUSE_MOVE_MODE)) mouseMove(0, 0, MotionEvent.ACTION_UP);
 
                 propertyFlags.unset(FLAG_PRESSED);
                 inputControlsView.invalidate();
             }
             else if (type == Type.MIDI_KEY) {
-                WinHandler winHandler = inputControlsView.getXServer().getWinHandler();
+                WinHandler winHandler = getWinHandler();
                 if (winHandler != null) {
                     byte note = (byte)(12 + MIDIHandler.parseNoteNumber(text));
                     winHandler.getMIDIhandler().sendShortMsg((byte) MIDIHandler.CMD_NOTE_OFF, (byte)0, note, Byte.MAX_VALUE);
