@@ -218,6 +218,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         updateSelectionBar();
         emptyTextView.setText(R.string.html5_no_games);
         emptyTextView.setVisibility(games.isEmpty() ? View.VISIBLE : View.GONE);
+        setTitleWithBadge(getHomeTitle(), games.size());
     }
 
     @Override

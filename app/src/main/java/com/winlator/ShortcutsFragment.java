@@ -196,6 +196,7 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
                     adapter.notifyDataSetChanged();
                 }
                 emptyTextView.setVisibility(shortcuts.isEmpty() ? View.VISIBLE : View.GONE);
+                setTitleWithBadge(selectedFolder != null ? selectedFolder.name : getHomeTitle(), shortcuts.size());
                 if (preloaderDialog.isShowing()) preloaderDialog.close();
             });
         });

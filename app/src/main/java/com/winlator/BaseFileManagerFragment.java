@@ -3,7 +3,15 @@ package com.winlator;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.os.Bundle;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ReplacementSpan;
 import android.view.LayoutInflater;
 import android.view.MenuItem;
 import android.view.View;
@@ -204,6 +212,61 @@ public abstract class BaseFileManagerFragment<T> extends Fragment {
 
     public ContainerManager getManager() {
         return manager;
+    }
+
+    protected void setTitleWithBadge(String title, int count) {
+        FragmentActivity activity = getActivity();
+        if (!(activity instanceof AppCompatActivity)) return;
+        ActionBar actionBar = ((AppCompatActivity) activity).getSupportActionBar();
+        if (actionBar == null) return;
+
+        SpannableStringBuilder sb = new SpannableStringBuilder(title);
+        sb.append("  ");
+        int start = sb.length();
+        sb.append(String.valueOf(count));
+        sb.setSpan(new CountBadgeSpan(), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        actionBar.setTitle(sb);
+    }
+
+    private static class CountBadgeSpan extends ReplacementSpan {
+        private final float padH = UnitUtils.dpToPx(7);
+        private final float minWidth = UnitUtils.dpToPx(22);
+        private final float height = UnitUtils.dpToPx(22);
+        private final float textSize = UnitUtils.dpToPx(12);
+        private final Paint badgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        CountBadgeSpan() {
+            badgePaint.setColor(0xFF0288D1);
+            textPaint.setColor(Color.WHITE);
+            textPaint.setTextSize(textSize);
+            textPaint.setTypeface(Typeface.DEFAULT_BOLD);
+            textPaint.setTextAlign(Paint.Align.CENTER);
+        }
+
+        private float measureBadgeWidth(CharSequence text, int start, int end) {
+            return Math.max(minWidth, textPaint.measureText(text, start, end) + padH * 2f);
+        }
+
+        @Override
+        public int getSize(@NonNull Paint paint, CharSequence text, int start, int end, @Nullable Paint.FontMetricsInt fm) {
+            return Math.round(measureBadgeWidth(text, start, end));
+        }
+
+        @Override
+        public void draw(@NonNull Canvas canvas, CharSequence text, int start, int end, float x, int top, int y, int bottom, @NonNull Paint paint) {
+            float width = measureBadgeWidth(text, start, end);
+            Paint.FontMetrics titleFm = paint.getFontMetrics();
+            float centerY = y + (titleFm.ascent + titleFm.descent) * 0.5f;
+            float rectTop = centerY - height * 0.5f;
+            RectF rect = new RectF(x, rectTop, x + width, rectTop + height);
+            float radius = height * 0.5f;
+            canvas.drawRoundRect(rect, radius, radius, badgePaint);
+
+            Paint.FontMetrics badgeFm = textPaint.getFontMetrics();
+            float textY = centerY - (badgeFm.ascent + badgeFm.descent) * 0.5f;
+            canvas.drawText(text, start, end, rect.centerX(), textY, textPaint);
+        }
     }
 
     protected abstract String getHomeTitle();
