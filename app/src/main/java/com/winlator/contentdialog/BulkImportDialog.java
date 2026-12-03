@@ -81,27 +81,26 @@ public class BulkImportDialog extends ContentDialog {
 
             holder.btChangeExe.setOnClickListener(v -> {
                 PopupMenu popupMenu = new PopupMenu(getContext(), v);
-                popupMenu.getMenu().add(candidate.exe.getName());
-                for (File alt : candidate.alternatives) popupMenu.getMenu().add(alt.getName());
+                final List<File> choices = new ArrayList<>();
+                choices.add(candidate.exe);
+                choices.addAll(candidate.alternatives);
+                for (int i = 0; i < choices.size(); i++) {
+                    popupMenu.getMenu().add(0, i, i, choices.get(i).getName());
+                }
 
                 popupMenu.setOnMenuItemClickListener(item -> {
-                    String selectedName = item.getTitle().toString();
-                    if (selectedName.equals(candidate.exe.getName())) return true;
+                    int idx = item.getItemId();
+                    if (idx <= 0 || idx >= choices.size()) return true;
 
-                    File newExe = null;
-                    for (File alt : candidate.alternatives) {
-                        if (alt.getName().equals(selectedName)) {
-                            newExe = alt;
-                            break;
-                        }
-                    }
-
-                    if (newExe != null) {
-                        boolean wasSelected = selectedExes.remove(candidate.exe.getAbsolutePath());
-                        candidate.exe = newExe;
-                        if (wasSelected) selectedExes.add(candidate.exe.getAbsolutePath());
-                        notifyItemChanged(position);
-                    }
+                    File oldExe = candidate.exe;
+                    File newExe = choices.get(idx);
+                    boolean wasSelected = selectedExes.remove(oldExe.getAbsolutePath());
+                    candidate.alternatives.remove(newExe);
+                    candidate.alternatives.add(0, oldExe);
+                    candidate.exe = newExe;
+                    if (wasSelected) selectedExes.add(candidate.exe.getAbsolutePath());
+                    int adapterPos = holder.getBindingAdapterPosition();
+                    if (adapterPos != RecyclerView.NO_POSITION) notifyItemChanged(adapterPos);
                     return true;
                 });
                 popupMenu.show();

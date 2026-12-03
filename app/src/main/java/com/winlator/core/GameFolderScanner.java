@@ -53,25 +53,60 @@ public class GameFolderScanner {
 
     public static List<Candidate> scan(File root, Set<String> existingExePaths) {
         if (!root.isDirectory()) return Collections.emptyList();
-        File[] subDirsArr = root.listFiles(f -> f.isDirectory() && !isSkippedDir(f.getName()));
-        List<File> folders;
-        if (subDirsArr != null && subDirsArr.length > 0) {
-            folders = Arrays.asList(subDirsArr);
-            folders.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
-        } else {
-            folders = Collections.singletonList(root);
+
+        // If the chosen folder directly contains an executable/batch file, treat it as a single game folder
+        // even when it also has subdirectories (e.g., Data/, Engine/, System/).
+        if (hasDirectExecutable(root)) {
+            try {
+                Candidate single = candidateFor(root, existingExePaths);
+                return single != null ? Collections.singletonList(single) : Collections.emptyList();
+            } catch (Exception e) {
+                Log.w(TAG, "scan failed for " + root.getName(), e);
+                return Collections.emptyList();
+            }
         }
 
+        File[] subDirsArr = root.listFiles(f -> f.isDirectory() && !isSkippedDir(f.getName()));
         List<Candidate> results = new ArrayList<>();
-        for (File folder : folders) {
+        if (subDirsArr != null && subDirsArr.length > 0) {
+            List<File> folders = Arrays.asList(subDirsArr);
+            folders.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+            for (File folder : folders) {
+                try {
+                    Candidate candidate = candidateFor(folder, existingExePaths);
+                    if (candidate != null) results.add(candidate);
+                } catch (Exception e) {
+                    Log.w(TAG, "scan failed for " + folder.getName(), e);
+                }
+            }
+        }
+        // Fallback: if no subfolder matched (e.g. a single Unreal game whose exe lives in Binaries/Win64/),
+        // try scanning root itself as a single game folder.
+        if (results.isEmpty()) {
             try {
-                Candidate candidate = candidateFor(folder, existingExePaths);
-                if (candidate != null) results.add(candidate);
+                Candidate single = candidateFor(root, existingExePaths);
+                if (single != null) results.add(single);
             } catch (Exception e) {
-                Log.w(TAG, "scan failed for " + folder.getName(), e);
+                Log.w(TAG, "scan failed for " + root.getName(), e);
             }
         }
         return results;
+    }
+
+    private static boolean hasDirectExecutable(File dir) {
+        File[] entries = dir.listFiles();
+        if (entries == null) return false;
+        for (File entry : entries) {
+            if (isCandidateExecutable(entry)) return true;
+        }
+        return false;
+    }
+
+    private static boolean isCandidateExecutable(File entry) {
+        if (entry == null || !entry.isFile()) return false;
+        String nameLower = entry.getName().toLowerCase();
+        if (!nameLower.endsWith(".exe") && !nameLower.endsWith(".bat")) return false;
+        return !EXCLUDE_EXE.matcher(nameLower).find() && !JUNK_EXE_RE.matcher(FileUtils.getBasename(nameLower)).matches();
     }
 
     private static Candidate candidateFor(File folder, Set<String> existingExePaths) {
@@ -120,12 +155,7 @@ public class GameFolderScanner {
 
         List<File> result = new ArrayList<>();
         for (File entry : entries) {
-            String nameLower = entry.getName().toLowerCase();
-            if (entry.isFile() && nameLower.endsWith(".exe")) {
-                if (EXCLUDE_EXE.matcher(nameLower).find() || JUNK_EXE_RE.matcher(FileUtils.getBasename(
-                        nameLower)).matches()) {
-                    continue;
-                }
+            if (isCandidateExecutable(entry)) {
                 result.add(entry);
             } else if (entry.isDirectory() && !isSkippedDir(entry.getName())) {
                 result.addAll(collectExes(entry, depth + 1));
@@ -152,6 +182,7 @@ public class GameFolderScanner {
 
         if (GameIdentifier.isLauncherExeName(base)) score -= 40;
         if (GameIdentifier.isJunkPeName(base)) score -= 30;
+        if (exe.getName().toLowerCase().endsWith(".bat")) score -= 25;
 
         score -= depthBelow(folder, exe) * 8;
         score += (int)Math.min(exe.length() / (8L * 1024 * 1024), 30);

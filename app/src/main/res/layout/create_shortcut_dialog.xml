@@ -14,18 +14,6 @@
     <Spinner
         style="@style/ComboBox"
         android:id="@+id/SContainer"
-        android:layout_width="300dp"
-        android:layout_marginBottom="16dp"/>
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="Import Method"
-        android:layout_marginBottom="4dp"/>
-
-    <Spinner
-        style="@style/ComboBox"
-        android:id="@+id/SImportMethod"
         android:layout_width="300dp" />
 
 </LinearLayout>

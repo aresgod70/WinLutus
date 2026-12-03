@@ -308,41 +308,22 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         dialog.setTitle(R.string.create_shortcut);
 
         final Spinner sContainer = dialog.findViewById(R.id.SContainer);
-        final Spinner sImportMethod = dialog.findViewById(R.id.SImportMethod);
 
         ArrayList<String> containerNames = new ArrayList<>();
         for (Container container : containers) containerNames.add(container.getName());
         sContainer.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, containerNames));
 
-        String[] importMethods = {"Single EXE", "Scan Folder for Games"};
-        sImportMethod.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, importMethods));
-
         dialog.setOnConfirmCallback(() -> {
             int position = sContainer.getSelectedItemPosition();
             if (position >= 0) {
                 selectedContainerForShortcut = containers.get(position);
-                int method = sImportMethod.getSelectedItemPosition();
-
-                if (method == 0) { // Single EXE
-                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    intent.setType("*/*");
-                    MainActivity activity = (MainActivity)getActivity();
-                    if (activity != null) {
-                        activity.setOpenFileCallback((uri) -> {
-                            if (uri != null) processSelectedExe(selectedContainerForShortcut, uri);
-                        });
-                        activity.startActivityForResult(intent, MainActivity.OPEN_FILE_REQUEST_CODE);
-                    }
-                } else { // Scan Folder
-                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                    MainActivity activity = (MainActivity)getActivity();
-                    if (activity != null) {
-                        activity.setOpenFileCallback((uri) -> {
-                            if (uri != null) scanFolderForGames(selectedContainerForShortcut, uri);
-                        });
-                        activity.startActivityForResult(intent, MainActivity.OPEN_FILE_REQUEST_CODE);
-                    }
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                MainActivity activity = (MainActivity)getActivity();
+                if (activity != null) {
+                    activity.setOpenFileCallback((uri) -> {
+                        if (uri != null) scanFolderForGames(selectedContainerForShortcut, uri);
+                    });
+                    activity.startActivityForResult(intent, MainActivity.OPEN_FILE_REQUEST_CODE);
                 }
             }
         });
@@ -431,7 +412,18 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
 
 
         if (icon == null) {
-            icon = PEParser.extractIcon(exeFile);
+            if (exeFile.getName().toLowerCase(Locale.ENGLISH).endsWith(".exe")) {
+                icon = PEParser.extractIcon(exeFile);
+            }
+            else {
+                File[] siblingExes = gameFolder.listFiles((dir, name) -> name.toLowerCase(Locale.ENGLISH).endsWith(".exe"));
+                if (siblingExes != null) {
+                    for (File sibling : siblingExes) {
+                        icon = PEParser.extractIcon(sibling);
+                        if (icon != null) break;
+                    }
+                }
+            }
         }
 
         if (icon != null) {
