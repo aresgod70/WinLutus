@@ -75,9 +75,10 @@ public class MkxpConfigWriter {
             conf.put("RTP", rtps);
         }
 
-        // CJK font substitutions (mkxp-z format: "FromFamily>ToFamily")
+        // CJK font substitutions (mkxp-z format: "FromFamily>ToFamily").
+        // Skip overriding VL Gothic / bundled fonts when the game ships its own Fonts/ directory.
         String cjkFamily = MkxpRtpManager.getPrimaryCjkFontFamily();
-        if (cjkFamily != null) {
+        if (cjkFamily != null && !hasBundledFonts(game.gameDir)) {
             JSONArray fontSubs = new JSONArray();
             for (String winFont : CJK_SUBSTITUTE_FONTS) {
                 fontSubs.put(winFont + ">" + cjkFamily);
@@ -115,5 +116,25 @@ public class MkxpConfigWriter {
 
         FileUtils.writeString(configFile, conf.toString(2));
         return configFile;
+    }
+
+    private static boolean hasBundledFonts(File gameDir) {
+        if (gameDir == null || !gameDir.isDirectory()) return false;
+        File[] children = gameDir.listFiles();
+        if (children == null) return false;
+        for (File child : children) {
+            if (child.isDirectory() && child.getName().equalsIgnoreCase("Fonts")) {
+                File[] fonts = child.listFiles();
+                if (fonts != null) {
+                    for (File f : fonts) {
+                        String name = f.getName().toLowerCase(java.util.Locale.ENGLISH);
+                        if (f.isFile() && (name.endsWith(".ttf") || name.endsWith(".otf") || name.endsWith(".ttc"))) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
     }
 }

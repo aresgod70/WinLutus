@@ -149,6 +149,14 @@ public class MkxpGameActivity extends SDLActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (mHasMultiWindow && game != null) {
+            resumeNativeThread();
+        }
+    }
+
+    @Override
     protected String[] getLibraries() {
         return new String[] {
             "SDL2",
