@@ -19,6 +19,7 @@ import com.winlator.core.GeneralComponents;
 import com.winlator.core.LocaleHelper;
 import com.winlator.core.ProcessHelper;
 import com.winlator.core.WineInfo;
+import com.winlator.core.WineUtils;
 import com.winlator.widget.LogView;
 import com.winlator.xconnector.UnixSocketConfig;
 import com.winlator.xenvironment.EnvironmentComponent;
@@ -239,6 +240,9 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         envVars.put("LD_LIBRARY_PATH", ldLibraryPath);
         envVars.put("ANDROID_SYSVSHM_SERVER", rootDir.getPath() + UnixSocketConfig.SYSVSHM_SERVER_PATH);
         envVars.put("WINE_HOST_XDG_CURRENT_DESKTOP", "1");//新版wine桌面创建快捷方式需要这个
+        File addonsDir = new File(rootDir, WineUtils.WINE_ADDONS_PATH);
+        if (!addonsDir.isDirectory()) addonsDir.mkdirs();
+        envVars.put("WINE_HOST_XDG_CACHE_HOME", addonsDir.getPath());
         envVars.put("BOX64_ROOT", rootDir.getPath());
         envVars.put("LD_PRELOAD", rootDir.getPath()+"/usr/lib/fake_bind.so");
 

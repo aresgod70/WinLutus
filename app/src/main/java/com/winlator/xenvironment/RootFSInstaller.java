@@ -86,8 +86,9 @@ public abstract class RootFSInstaller {
         File[] files = optDir.listFiles();
         if (files != null) {
             for (File file : files) {
-                // keep installed Wines and the contents (.wcp) installed by the user
-                if (file.getName().equals("installed-wine") || file.getName().equals("contents")) continue;
+                // keep installed Wines, user contents (.wcp), and downloaded Wine addons (Gecko/Mono)
+                String name = file.getName();
+                if (name.equals("installed-wine") || name.equals("contents") || name.equals("wine-addons")) continue;
                 FileUtils.delete(file);
             }
         }

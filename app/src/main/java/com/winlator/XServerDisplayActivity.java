@@ -681,6 +681,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         File userRegFile = new File(rootFS.getRootDir(), RootFS.WINEPREFIX + "/user.reg");
         if (userRegFile.exists()) {
             try (WineRegistryEditor registryEditor = new WineRegistryEditor(userRegFile)) {
+                WineUtils.setupWineAddons(this, registryEditor);
                 registryEditor.setStringValue("Software\\Wine\\Drivers", "Graphics", "x11");
                 String useEGL = shortcut != null && !shortcut.getExtra("useEGL").isEmpty() ? shortcut.getExtra("useEGL") : (container != null ? container.getExtra("useEGL", "y") : "y");
                 boolean isEGL = (useEGL.equalsIgnoreCase("y") || useEGL.equalsIgnoreCase("t") || useEGL.equalsIgnoreCase("1"));
