@@ -56,10 +56,12 @@ public class Html5GameActivity extends AppCompatActivity {
     private static final int MENU_STRETCH = 3;
     private static final int MENU_EXIT = 4;
     private static final int MENU_TOUCH_INPUT = 5;
+    private static final int MENU_RESET = 6;
     private InputControlsView inputControlsView;
     private InputControlsManager inputControlsManager;
     private WebView webView;
     private Html5Game game;
+    private String entryUrl;
     private PrintStream logStream;
 
     public static void start(Context context, Html5Game game) {
@@ -179,7 +181,8 @@ public class Html5GameActivity extends AppCompatActivity {
             }
         });
 
-        webView.loadUrl(server.getEntryUrl());
+        entryUrl = server.getEntryUrl();
+        webView.loadUrl(entryUrl);
         webView.requestFocus();
         if (game.showControls) showControls(inputControlsManager.getProfile(game.controlsProfile));
     }
@@ -211,6 +214,7 @@ public class Html5GameActivity extends AppCompatActivity {
         menu.add(0, MENU_CONTROLS_PROFILE, 0, R.string.html5_gamepad_profile);
         menu.add(0, MENU_TOUCH_INPUT, 0, R.string.html5_touch_input).setCheckable(true).setChecked(game.touchInput);
         menu.add(0, MENU_STRETCH, 0, R.string.html5_fullscreen).setCheckable(true).setChecked(game.stretch);
+        menu.add(0, MENU_RESET, 0, R.string.html5_reset);
         menu.add(0, MENU_EXIT, 0, R.string.exit);
 
         popupMenu.setOnMenuItemClickListener((item) -> {
@@ -239,6 +243,13 @@ public class Html5GameActivity extends AppCompatActivity {
                     game.stretch = !game.stretch;
                     game.save(this);
                     applyStretch();
+                    break;
+                case MENU_RESET:
+                    if (webView != null && entryUrl != null) {
+                        webView.stopLoading();
+                        webView.clearHistory();
+                        webView.loadUrl(entryUrl);
+                    }
                     break;
                 case MENU_EXIT:
                     finish();
