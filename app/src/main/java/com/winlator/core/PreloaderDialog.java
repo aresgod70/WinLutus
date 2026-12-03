@@ -62,6 +62,13 @@ public class PreloaderDialog {
         activity.runOnUiThread(() -> show(textResId));
     }
 
+    public synchronized void setMessage(String text) {
+        if (dialog != null && dialog.isShowing()) {
+            TextView tv = dialog.findViewById(R.id.TextView);
+            if (tv != null) tv.setText(text);
+        }
+    }
+
     public synchronized void close() {
         try {
             if (dialog != null) {

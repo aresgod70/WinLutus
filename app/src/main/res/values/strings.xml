@@ -488,4 +488,6 @@
     <string name="mkxp_rtp_clear">Clear</string>
     <string name="mkxp_rtp_saved">RTP folder saved</string>
     <string name="mkxp_settings">mkxp-z Settings</string>
+    <string name="evb_extracting">Extracting Enigma Virtual Box…</string>
+    <string name="evb_extract_failed">Failed to unpack %1$s</string>
 </resources>

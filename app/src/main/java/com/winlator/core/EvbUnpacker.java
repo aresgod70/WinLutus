@@ -1,0 +1,729 @@
+package com.winlator.core;
+
+import java.io.BufferedOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Pure-Java Enigma Virtual Box (EVB) virtual filesystem reader & unpacker.
+ * Supports modern (v7-v11+ external/PE tree) and legacy (v4-v6 inline PE tree)
+ * archives as well as chunked aPLib-compressed and stored files.
+ */
+public class EvbUnpacker {
+    private static final int MAX_DEPTH = 2;
+    private static final long MIN_EVB_EXE_SIZE = 2 * 1024 * 1024;
+    private static final int NODE_TYPE_MAIN = 0;
+    private static final int NODE_TYPE_FILE = 2;
+    private static final int NODE_TYPE_FOLDER = 3;
+    private static final int OPTIONAL_FILE_SIZE = 53;
+    private static final int OPTIONAL_LEGACY_FILE_SIZE = 49;
+
+    public static class Candidate {
+        public final File gameDir;
+        public final File exeFile;
+        public final String name;
+        public final String engineLabel;
+
+        Candidate(File gameDir, File exeFile, String name, String engineLabel) {
+            this.gameDir = gameDir;
+            this.exeFile = exeFile;
+            this.name = name;
+            this.engineLabel = engineLabel;
+        }
+    }
+
+    public interface ProgressListener {
+        void onProgress(int extractedFiles, int totalFiles, long bytesDone, long totalBytes);
+    }
+
+    public static class FileEntry {
+        public final String path;
+        public final long offset;
+        public final long originalSize;
+        public final long storedSize;
+
+        FileEntry(String path, long offset, long originalSize, long storedSize) {
+            this.path = path;
+            this.offset = offset;
+            this.originalSize = originalSize;
+            this.storedSize = storedSize;
+        }
+    }
+
+    private static class RawNode {
+        final int type;
+        final String name;
+        final int objectsCount;
+        final long originalSize;
+        final long storedSize;
+        final long offset;
+
+        RawNode(int type, String name, int objectsCount, long originalSize, long storedSize, long offset) {
+            this.type = type;
+            this.name = name;
+            this.objectsCount = objectsCount;
+            this.originalSize = originalSize;
+            this.storedSize = storedSize;
+            this.offset = offset;
+        }
+    }
+
+    private static class ParseResult {
+        final int rootObjectsCount;
+        final List<RawNode> nodes;
+
+        ParseResult(int rootObjectsCount, List<RawNode> nodes) {
+            this.rootObjectsCount = rootObjectsCount;
+            this.nodes = nodes;
+        }
+    }
+
+    /**
+     * Scans root (up to MAX_DEPTH) for folders containing an Enigma Virtual Box .exe
+     * that packs a supported Native Game (RPG Maker XP/VX/Ace/MV/MZ, NW.js, TyranoScript, Electron),
+     * skipping any folder in skipDirs (already detected as loose/zip/asar/RGSS).
+     */
+    public static List<Candidate> scan(File root, Set<String> skipDirs) {
+        List<Candidate> results = new ArrayList<>();
+        if (root != null && root.isDirectory()) {
+            scanDir(root, 0, skipDirs, results);
+            results.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
+        }
+        return results;
+    }
+
+    private static void scanDir(File dir, int depth, Set<String> skipDirs, List<Candidate> results) {
+        String abs = dir.getAbsolutePath();
+        if (skipDirs != null && skipDirs.contains(abs)) return;
+
+        Candidate candidate = detect(dir);
+        if (candidate != null) {
+            results.add(candidate);
+            return;
+        }
+        if (depth >= MAX_DEPTH) return;
+
+        File[] subDirs = dir.listFiles(File::isDirectory);
+        if (subDirs == null) return;
+        Arrays.sort(subDirs, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        for (File subDir : subDirs) {
+            if (subDir.getName().startsWith(".")) continue;
+            scanDir(subDir, depth + 1, skipDirs, results);
+        }
+    }
+
+    public static Candidate detect(File dir) {
+        if (dir == null || !dir.isDirectory()) return null;
+        File[] exes = dir.listFiles((parent, name) -> {
+            String lower = name.toLowerCase(Locale.ENGLISH);
+            return lower.endsWith(".exe") && !lower.startsWith("unins") && !lower.startsWith("setup") &&
+                   !lower.startsWith("crash") && !lower.startsWith("nwjc") && !lower.startsWith("notification_helper");
+        });
+        if (exes == null || exes.length == 0) return null;
+
+        Arrays.sort(exes, (a, b) -> Long.compare(b.length(), a.length()));
+        for (File exe : exes) {
+            if (exe.length() < MIN_EVB_EXE_SIZE) continue;
+            String engineLabel = peekGameEngine(exe);
+            if (engineLabel != null) {
+                return new Candidate(dir, exe, dir.getName(), engineLabel + " - Enigma VB");
+            }
+        }
+        return null;
+    }
+
+    /** Fast metadata-only peek inside an EVB .exe to detect if it contains a supported game. */
+    public static String peekGameEngine(File exeFile) {
+        try (RandomAccessFile raf = new RandomAccessFile(exeFile, "r")) {
+            List<FileEntry> entries = readEntries(raf);
+            if (entries == null || entries.isEmpty()) return null;
+
+            Map<String, FileEntry> byLower = new HashMap<>(entries.size());
+            boolean hasRgss3a = false, hasRgss2a = false, hasRgssad = false;
+            for (FileEntry e : entries) {
+                String lower = e.path.toLowerCase(Locale.ENGLISH);
+                byLower.put(lower, e);
+                if (!lower.contains("/")) {
+                    if (lower.endsWith(".rgss3a")) hasRgss3a = true;
+                    else if (lower.endsWith(".rgss2a")) hasRgss2a = true;
+                    else if (lower.endsWith(".rgssad")) hasRgssad = true;
+                }
+            }
+
+            if ((byLower.containsKey("www/js/rpg_core.js") && byLower.containsKey("www/index.html")) ||
+                (byLower.containsKey("js/rpg_core.js") && byLower.containsKey("index.html"))) {
+                return "RPG Maker MV";
+            }
+            if (byLower.containsKey("js/rmmz_core.js") && byLower.containsKey("index.html")) {
+                return "RPG Maker MZ";
+            }
+            if (byLower.containsKey("tyrano/libs.js") || byLower.containsKey("html/tyrano/libs.js")) {
+                return "TyranoScript";
+            }
+            if (byLower.containsKey("resources/app.asar")) {
+                return "Electron";
+            }
+            if (byLower.containsKey("package.json")) {
+                return "NW.js";
+            }
+            if (byLower.containsKey("data/scripts.rvdata2") || hasRgss3a) {
+                return "RPG Maker VX Ace";
+            }
+            if (byLower.containsKey("data/scripts.rvdata") || hasRgss2a) {
+                return "RPG Maker VX";
+            }
+            if (byLower.containsKey("data/scripts.rxdata") || hasRgssad) {
+                return "RPG Maker XP";
+            }
+            FileEntry gameIni = byLower.get("game.ini");
+            if (gameIni != null && gameIni.originalSize > 0 && gameIni.originalSize < 128 * 1024) {
+                byte[] iniBytes = readEntryBytes(raf, gameIni);
+                if (iniBytes != null) {
+                    String ini = new String(iniBytes, StandardCharsets.ISO_8859_1).toLowerCase(Locale.ENGLISH);
+                    if (ini.contains("rgss3") || ini.contains(".rvdata2")) return "RPG Maker VX Ace";
+                    if (ini.contains("rgss2") || ini.contains(".rvdata")) return "RPG Maker VX";
+                    if (ini.contains("rgss1") || ini.contains(".rxdata")) return "RPG Maker XP";
+                }
+            }
+            return null;
+        }
+        catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Extracts all virtual filesystem entries from an Enigma Virtual Box .exe into outDir.
+     * Existing files in outDir are never overwritten (preserving existing save files).
+     */
+    public static int extract(File exeFile, File outDir, ProgressListener listener) throws IOException {
+        try (RandomAccessFile raf = new RandomAccessFile(exeFile, "r")) {
+            List<FileEntry> entries = readEntries(raf);
+            if (entries == null || entries.isEmpty()) {
+                throw new IOException("No Enigma Virtual Box filesystem found in " + exeFile.getName());
+            }
+
+            long totalBytes = 0;
+            for (FileEntry e : entries) totalBytes += e.originalSize;
+
+            String canonicalRoot = outDir.getCanonicalPath();
+            if (!canonicalRoot.endsWith(File.separator)) canonicalRoot += File.separator;
+
+            byte[] ioBuf = new byte[256 * 1024];
+            int extracted = 0;
+            long bytesDone = 0;
+            int totalFiles = entries.size();
+
+            for (FileEntry entry : entries) {
+                File target = new File(outDir, entry.path);
+                String canonicalTarget = target.getCanonicalPath();
+                if (!canonicalTarget.startsWith(canonicalRoot)) {
+                    bytesDone += entry.originalSize;
+                    continue;
+                }
+
+                if (!target.exists()) {
+                    File parent = target.getParentFile();
+                    if (parent != null && !parent.isDirectory()) parent.mkdirs();
+                    extractEntry(raf, entry, target, ioBuf);
+                }
+
+                extracted++;
+                bytesDone += entry.originalSize;
+                if (listener != null) {
+                    listener.onProgress(extracted, totalFiles, bytesDone, totalBytes);
+                }
+            }
+            return extracted;
+        }
+    }
+
+    private static void extractEntry(RandomAccessFile raf, FileEntry entry, File target, byte[] ioBuf) throws IOException {
+        raf.seek(entry.offset);
+        if (entry.storedSize == 0 && entry.originalSize == 0) {
+            try (FileOutputStream fos = new FileOutputStream(target)) {
+                // empty file
+            }
+            return;
+        }
+
+        if (entry.originalSize == entry.storedSize) {
+            try (BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(target), ioBuf.length)) {
+                long remaining = entry.storedSize;
+                while (remaining > 0) {
+                    int n = raf.read(ioBuf, 0, (int) Math.min(ioBuf.length, remaining));
+                    if (n <= 0) throw new IOException("Unexpected EOF extracting " + entry.path);
+                    out.write(ioBuf, 0, n);
+                    remaining -= n;
+                }
+            }
+        }
+        else {
+            // Compressed EVB file: EVB_CHUNK_BLOCK header + chunk table (12-byte tuples, uint32 chunkSize first)
+            long chunkBlockSize = readUInt32LE(raf);
+            raf.skipBytes(4); // padding
+            if (chunkBlockSize < 8 || chunkBlockSize > entry.storedSize) {
+                throw new IOException("Invalid EVB chunk block in " + entry.path);
+            }
+            int tableBytes = (int) (chunkBlockSize - 8);
+            byte[] table = new byte[tableBytes];
+            raf.readFully(table);
+
+            int numInts = tableBytes / 4;
+            List<Integer> chunkSizes = new ArrayList<>();
+            for (int i = 0; i < numInts; i += 3) {
+                int csize = getInt32LE(table, i * 4);
+                if (csize > 0) chunkSizes.add(csize);
+            }
+
+            long remainingCompressed = entry.storedSize - chunkBlockSize;
+            try (BufferedOutputStream out = new BufferedOutputStream(new FileOutputStream(target), 65536)) {
+                for (int csize : chunkSizes) {
+                    if (remainingCompressed <= 0) break;
+                    int toRead = (int) Math.min(csize, remainingCompressed);
+                    byte[] compressed = new byte[toRead];
+                    raf.readFully(compressed);
+                    remainingCompressed -= toRead;
+                    byte[] decompressed = aplibDecompress(compressed);
+                    out.write(decompressed);
+                }
+            }
+        }
+    }
+
+    private static byte[] readEntryBytes(RandomAccessFile raf, FileEntry entry) throws IOException {
+        if (entry.originalSize > 4 * 1024 * 1024) return null;
+        raf.seek(entry.offset);
+        if (entry.originalSize == entry.storedSize) {
+            byte[] data = new byte[(int) entry.storedSize];
+            raf.readFully(data);
+            return data;
+        }
+        long chunkBlockSize = readUInt32LE(raf);
+        raf.skipBytes(4);
+        if (chunkBlockSize < 8 || chunkBlockSize > entry.storedSize) return null;
+        int tableBytes = (int) (chunkBlockSize - 8);
+        byte[] table = new byte[tableBytes];
+        raf.readFully(table);
+        ByteArrayOutputStream out = new ByteArrayOutputStream((int) entry.originalSize);
+        long remaining = entry.storedSize - chunkBlockSize;
+        for (int i = 0; i < tableBytes / 4; i += 3) {
+            int csize = getInt32LE(table, i * 4);
+            if (csize <= 0 || remaining <= 0) break;
+            int toRead = (int) Math.min(csize, remaining);
+            byte[] compressed = new byte[toRead];
+            raf.readFully(compressed);
+            remaining -= toRead;
+            byte[] dec = aplibDecompress(compressed);
+            out.write(dec);
+        }
+        return out.toByteArray();
+    }
+
+    private static List<FileEntry> readEntries(RandomAccessFile raf) throws IOException {
+        long magicOffset = findEvbMagicOffset(raf);
+        if (magicOffset < 0) return null;
+
+        long fileLength = raf.length();
+        ParseResult parsed = parseExternalTree(raf, magicOffset, fileLength);
+        if (parsed == null) {
+            parsed = parseLegacyTree(raf, magicOffset, fileLength);
+        }
+        if (parsed == null || parsed.nodes.isEmpty()) return null;
+
+        List<FileEntry> entries = new ArrayList<>();
+        int[] cursor = {0};
+        for (int i = 0; i < parsed.rootObjectsCount && cursor[0] < parsed.nodes.size(); i++) {
+            collectEntries(parsed.nodes, cursor, "", entries, fileLength);
+        }
+        return entries;
+    }
+
+    private static void collectEntries(List<RawNode> nodes, int[] cursor, String prefix, List<FileEntry> out, long fileLength) {
+        if (cursor[0] >= nodes.size()) return;
+        RawNode node = nodes.get(cursor[0]++);
+        String name = node.name;
+        if (node.type == NODE_TYPE_FOLDER && "%DEFAULT FOLDER%".equalsIgnoreCase(name)) {
+            name = "";
+        }
+        if (name.contains("\\") || name.contains("/") || ".".equals(name) || "..".equals(name)) {
+            if (node.type == NODE_TYPE_FOLDER) {
+                for (int i = 0; i < node.objectsCount; i++) skipNode(nodes, cursor);
+            }
+            return;
+        }
+        String path = name.isEmpty() ? prefix : (prefix.isEmpty() ? name : prefix + "/" + name);
+        if (node.type == NODE_TYPE_FILE) {
+            if (!path.isEmpty() && node.offset >= 0 && node.offset + node.storedSize <= fileLength) {
+                out.add(new FileEntry(path, node.offset, node.originalSize, node.storedSize));
+            }
+        }
+        else if (node.type == NODE_TYPE_FOLDER) {
+            for (int i = 0; i < node.objectsCount && cursor[0] < nodes.size(); i++) {
+                collectEntries(nodes, cursor, path, out, fileLength);
+            }
+        }
+    }
+
+    private static void skipNode(List<RawNode> nodes, int[] cursor) {
+        if (cursor[0] >= nodes.size()) return;
+        RawNode node = nodes.get(cursor[0]++);
+        if (node.type == NODE_TYPE_FOLDER) {
+            for (int i = 0; i < node.objectsCount; i++) skipNode(nodes, cursor);
+        }
+    }
+
+    private static ParseResult parseExternalTree(RandomAccessFile raf, long magicOffset, long fileLength) {
+        try {
+            if (magicOffset + 80 > fileLength) return null;
+            raf.seek(magicOffset + 64); // skip 64-byte EVB_PACK_HEADER
+            long mainSize = readUInt32LE(raf);
+            raf.skipBytes(8);
+            int rootCount = (int) readUInt32LE(raf);
+            if (rootCount <= 0 || rootCount > 100000 || mainSize < 12) return null;
+
+            long absOffset = raf.getFilePointer() + mainSize - 12;
+            if (absOffset < magicOffset || absOffset > fileLength) return null;
+            raf.seek(raf.getFilePointer() - 1);
+
+            List<RawNode> nodes = new ArrayList<>();
+            long maxObjects = 0;
+            long currentObjects = 0;
+            byte[] optBuf = new byte[OPTIONAL_FILE_SIZE];
+
+            while (raf.getFilePointer() + 19 <= fileLength) {
+                long nodeSize = readUInt32LE(raf);
+                raf.skipBytes(8);
+                int objectsCount = (int) readUInt32LE(raf);
+                String name = readUtf16LeNullTerminated(raf);
+                if (name == null) break;
+                int type = raf.read();
+                if (type == NODE_TYPE_FILE) {
+                    if (raf.getFilePointer() + OPTIONAL_FILE_SIZE > fileLength) return null;
+                    raf.readFully(optBuf);
+                    long origSize = getUInt32LE(optBuf, 2);
+                    long storedSize = getUInt32LE(optBuf, 49);
+                    if (absOffset + storedSize > fileLength) return null;
+                    nodes.add(new RawNode(NODE_TYPE_FILE, name, objectsCount, origSize, storedSize, absOffset));
+                    absOffset += storedSize;
+                    currentObjects++;
+                }
+                else if (type == NODE_TYPE_FOLDER) {
+                    if (raf.getFilePointer() + 25 > fileLength) return null;
+                    raf.skipBytes(25);
+                    nodes.add(new RawNode(NODE_TYPE_FOLDER, name, objectsCount, 0, 0, 0));
+                    maxObjects += objectsCount;
+                    currentObjects++;
+                }
+                else {
+                    break;
+                }
+                if (currentObjects > maxObjects && maxObjects > 0) break;
+                if (nodes.size() > 250000) return null;
+            }
+            return nodes.isEmpty() ? null : new ParseResult(rootCount, nodes);
+        }
+        catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static ParseResult parseLegacyTree(RandomAccessFile raf, long magicOffset, long fileLength) {
+        try {
+            if (magicOffset + 80 > fileLength) return null;
+            raf.seek(magicOffset + 64);
+            List<RawNode> nodes = new ArrayList<>();
+            int rootCount = 0;
+            long maxObjects = 0;
+            long currentObjects = 0;
+            byte[] optBuf = new byte[OPTIONAL_LEGACY_FILE_SIZE];
+
+            while (raf.getFilePointer() + 19 <= fileLength) {
+                long seekOrigin = raf.getFilePointer();
+                long nodeSize = readUInt32LE(raf);
+                raf.skipBytes(8);
+                int objectsCount = (int) readUInt32LE(raf);
+                String name = readUtf16LeNullTerminated(raf);
+                if (name == null) break;
+                int type = raf.read();
+                if (type == NODE_TYPE_MAIN) {
+                    rootCount = objectsCount;
+                    raf.seek(seekOrigin + nodeSize + 4);
+                }
+                else if (type == NODE_TYPE_FILE) {
+                    long optPos = seekOrigin + nodeSize + 4 - OPTIONAL_LEGACY_FILE_SIZE;
+                    if (optPos < 0 || optPos + OPTIONAL_LEGACY_FILE_SIZE > fileLength) return null;
+                    raf.seek(optPos);
+                    raf.readFully(optBuf);
+                    long origSize = getUInt32LE(optBuf, 2);
+                    long storedSize = getUInt32LE(optBuf, 41);
+                    long dataOffset = raf.getFilePointer();
+                    if (dataOffset + storedSize > fileLength) return null;
+                    raf.seek(dataOffset + storedSize);
+                    nodes.add(new RawNode(NODE_TYPE_FILE, name, objectsCount, origSize, storedSize, dataOffset));
+                    currentObjects++;
+                }
+                else if (type == NODE_TYPE_FOLDER) {
+                    raf.seek(seekOrigin + nodeSize + 4);
+                    nodes.add(new RawNode(NODE_TYPE_FOLDER, name, objectsCount, 0, 0, 0));
+                    maxObjects += objectsCount;
+                    currentObjects++;
+                }
+                else {
+                    break;
+                }
+                if (currentObjects > maxObjects && maxObjects > 0) break;
+                if (nodes.size() > 250000) return null;
+            }
+            if (rootCount <= 0) rootCount = 1;
+            return nodes.isEmpty() ? null : new ParseResult(rootCount, nodes);
+        }
+        catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * Locates the "EVB\0" signature quickly via PE section headers (.enigma1/.enigma2/overlay)
+     * without scanning hundreds of megabytes of payload data.
+     */
+    private static long findEvbMagicOffset(RandomAccessFile raf) throws IOException {
+        long fileLen = raf.length();
+        if (fileLen < 128) return -1;
+
+        raf.seek(0);
+        byte[] dos = new byte[64];
+        raf.readFully(dos);
+        if (dos[0] != 'M' || dos[1] != 'Z') return -1;
+        long peOff = getUInt32LE(dos, 60);
+        if (peOff <= 0 || peOff + 24 > fileLen) return -1;
+
+        raf.seek(peOff);
+        byte[] coff = new byte[24];
+        raf.readFully(coff);
+        if (coff[0] != 'P' || coff[1] != 'E' || coff[2] != 0 || coff[3] != 0) return -1;
+        int numSections = getUInt16LE(coff, 6);
+        int optHeaderSize = getUInt16LE(coff, 20);
+        long sectionTableOff = peOff + 24 + optHeaderSize;
+        if (numSections <= 0 || numSections > 96 || sectionTableOff + numSections * 40L > fileLen) return -1;
+
+        raf.seek(sectionTableOff);
+        byte[] secTable = new byte[numSections * 40];
+        raf.readFully(secTable);
+
+        long lastSectionEnd = 0;
+        List<long[]> enigmaSections = new ArrayList<>();
+        List<long[]> otherSections = new ArrayList<>();
+
+        for (int i = 0; i < numSections; i++) {
+            int base = i * 40;
+            String name = new String(secTable, base, 8, StandardCharsets.ISO_8859_1).replace("\0", "").toLowerCase(Locale.ENGLISH);
+            long rawSize = getUInt32LE(secTable, base + 16);
+            long rawOffset = getUInt32LE(secTable, base + 20);
+            if (rawOffset + rawSize > lastSectionEnd) lastSectionEnd = rawOffset + rawSize;
+            if (rawSize > 64 && rawOffset < fileLen) {
+                if (name.contains("enigma")) enigmaSections.add(new long[]{rawOffset, rawSize});
+                else otherSections.add(new long[]{rawOffset, rawSize});
+            }
+        }
+
+        // 1. Check .enigma1 / .enigma2 headers first (EVB\0 is typically within first 4 KB)
+        for (long[] sec : enigmaSections) {
+            long found = searchEvbInRange(raf, sec[0], Math.min(sec[1], 256 * 1024));
+            if (found >= 0) return found;
+        }
+        // 2. Check PE overlay (some EVB versions place the pack after the last section)
+        if (lastSectionEnd > 0 && lastSectionEnd + 80 < fileLen) {
+            long found = searchEvbInRange(raf, lastSectionEnd, Math.min(fileLen - lastSectionEnd, 256 * 1024));
+            if (found >= 0) return found;
+        }
+        // 3. Check start of large unnamed/renamed sections
+        for (long[] sec : otherSections) {
+            if (sec[1] >= 1024 * 1024) {
+                long found = searchEvbInRange(raf, sec[0], Math.min(sec[1], 64 * 1024));
+                if (found >= 0) return found;
+            }
+        }
+        return -1;
+    }
+
+    private static long searchEvbInRange(RandomAccessFile raf, long start, long length) throws IOException {
+        if (length < 4) return -1;
+        int len = (int) Math.min(length, 256 * 1024);
+        byte[] buf = new byte[len];
+        raf.seek(start);
+        int read = raf.read(buf);
+        for (int i = 0; i <= read - 4; i++) {
+            if (buf[i] == 'E' && buf[i + 1] == 'V' && buf[i + 2] == 'B' && buf[i + 3] == 0) {
+                return start + i;
+            }
+        }
+        return -1;
+    }
+
+    private static String readUtf16LeNullTerminated(RandomAccessFile raf) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream(64);
+        for (int i = 0; i < 1024; i++) {
+            int b0 = raf.read();
+            int b1 = raf.read();
+            if (b0 < 0 || b1 < 0) return null;
+            if (b0 == 0 && b1 == 0) break;
+            bytes.write(b0);
+            bytes.write(b1);
+        }
+        return new String(bytes.toByteArray(), StandardCharsets.UTF_16LE);
+    }
+
+    /** Pure-Java Joergen Ibsen aPLib decompressor (raw aP_depack stream). */
+    public static byte[] aplibDecompress(byte[] src) throws IOException {
+        if (src == null || src.length == 0) return new byte[0];
+
+        int[] pos = {0};
+        int[] tag = {0};
+        int[] bitCount = {0};
+
+        byte[] out = new byte[Math.max(256, src.length * 2)];
+        int outPos = 0;
+
+        // First byte is always copied verbatim
+        out[outPos++] = src[pos[0]++];
+        int r0 = 0;
+        int lwm = 0;
+        boolean done = false;
+
+        while (!done && pos[0] <= src.length) {
+            if (readBit(src, pos, tag, bitCount) != 0) {
+                if (readBit(src, pos, tag, bitCount) != 0) {
+                    if (readBit(src, pos, tag, bitCount) != 0) {
+                        // 111: 4-bit short back-reference or literal 0
+                        int offs = 0;
+                        for (int i = 0; i < 4; i++) {
+                            offs = (offs << 1) | readBit(src, pos, tag, bitCount);
+                        }
+                        if (outPos >= out.length) out = Arrays.copyOf(out, out.length * 2);
+                        if (offs != 0) {
+                            if (offs > outPos) throw new IOException("Invalid aPLib 4-bit offset");
+                            out[outPos] = out[outPos - offs];
+                            outPos++;
+                        }
+                        else {
+                            out[outPos++] = 0;
+                        }
+                        lwm = 0;
+                    }
+                    else {
+                        // 110: 7-bit short match, 0 = end of stream
+                        if (pos[0] >= src.length) break;
+                        int b = src[pos[0]++] & 0xFF;
+                        int len = 2 + (b & 1);
+                        int offs = b >>> 1;
+                        if (offs == 0) {
+                            done = true;
+                        }
+                        else {
+                            if (offs > outPos) throw new IOException("Invalid aPLib short offset");
+                            while (outPos + len > out.length) out = Arrays.copyOf(out, out.length * 2);
+                            for (int i = 0; i < len; i++) {
+                                out[outPos] = out[outPos - offs];
+                                outPos++;
+                            }
+                            r0 = offs;
+                            lwm = 1;
+                        }
+                    }
+                }
+                else {
+                    // 10: gamma-coded match
+                    int offs = readGamma(src, pos, tag, bitCount);
+                    if (lwm == 0 && offs == 2) {
+                        offs = r0;
+                        int len = readGamma(src, pos, tag, bitCount);
+                        if (offs <= 0 || offs > outPos) throw new IOException("Invalid aPLib repeat offset");
+                        while (outPos + len > out.length) out = Arrays.copyOf(out, out.length * 2);
+                        for (int i = 0; i < len; i++) {
+                            out[outPos] = out[outPos - offs];
+                            outPos++;
+                        }
+                    }
+                    else {
+                        offs = (lwm == 0) ? (offs - 3) : (offs - 2);
+                        if (pos[0] >= src.length) throw new IOException("Truncated aPLib offset byte");
+                        offs = (offs << 8) | (src[pos[0]++] & 0xFF);
+                        int len = readGamma(src, pos, tag, bitCount);
+                        if (offs >= 32000) len++;
+                        if (offs >= 1280) len++;
+                        if (offs < 128) len += 2;
+                        if (offs <= 0 || offs > outPos) throw new IOException("Invalid aPLib match offset");
+                        while (outPos + len > out.length) out = Arrays.copyOf(out, out.length * 2);
+                        for (int i = 0; i < len; i++) {
+                            out[outPos] = out[outPos - offs];
+                            outPos++;
+                        }
+                        r0 = offs;
+                    }
+                    lwm = 1;
+                }
+            }
+            else {
+                // 0: literal byte
+                if (pos[0] >= src.length) break;
+                if (outPos >= out.length) out = Arrays.copyOf(out, out.length * 2);
+                out[outPos++] = src[pos[0]++];
+                lwm = 0;
+            }
+        }
+        return Arrays.copyOf(out, outPos);
+    }
+
+    private static int readBit(byte[] src, int[] pos, int[] tag, int[] bitCount) throws IOException {
+        if (bitCount[0]-- == 0) {
+            if (pos[0] >= src.length) throw new IOException("Unexpected EOF in aPLib bitstream");
+            tag[0] = src[pos[0]++] & 0xFF;
+            bitCount[0] = 7;
+        }
+        int bit = (tag[0] >>> 7) & 1;
+        tag[0] = (tag[0] << 1) & 0xFF;
+        return bit;
+    }
+
+    private static int readGamma(byte[] src, int[] pos, int[] tag, int[] bitCount) throws IOException {
+        int result = 1;
+        do {
+            result = (result << 1) | readBit(src, pos, tag, bitCount);
+        } while (readBit(src, pos, tag, bitCount) != 0);
+        return result;
+    }
+
+    private static long readUInt32LE(RandomAccessFile raf) throws IOException {
+        int b0 = raf.read();
+        int b1 = raf.read();
+        int b2 = raf.read();
+        int b3 = raf.read();
+        if ((b0 | b1 | b2 | b3) < 0) throw new IOException("Unexpected EOF");
+        return (b0 & 0xFFL) | ((b1 & 0xFFL) << 8) | ((b2 & 0xFFL) << 16) | ((b3 & 0xFFL) << 24);
+    }
+
+    private static int getUInt16LE(byte[] b, int off) {
+        return (b[off] & 0xFF) | ((b[off + 1] & 0xFF) << 8);
+    }
+
+    private static int getInt32LE(byte[] b, int off) {
+        return (b[off] & 0xFF) | ((b[off + 1] & 0xFF) << 8) | ((b[off + 2] & 0xFF) << 16) | ((b[off + 3] & 0xFF) << 24);
+    }
+
+    private static long getUInt32LE(byte[] b, int off) {
+        return getInt32LE(b, off) & 0xFFFFFFFFL;
+    }
+}

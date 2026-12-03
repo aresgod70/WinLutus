@@ -23,6 +23,7 @@ import androidx.recyclerview.widget.RecyclerView;
 
 import com.winlator.contentdialog.ContentDialog;
 import com.winlator.core.AppUtils;
+import com.winlator.core.EvbUnpacker;
 import com.winlator.core.FileUtils;
 import com.winlator.html5.Html5Game;
 import com.winlator.html5.Html5GameActivity;
@@ -114,32 +115,48 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
     private static class ScanCandidate {
         final Html5GameScanner.Candidate html5;
         final MkxpGameScanner.Candidate mkxp;
+        final EvbUnpacker.Candidate evb;
 
         ScanCandidate(Html5GameScanner.Candidate html5) {
             this.html5 = html5;
             this.mkxp = null;
+            this.evb = null;
         }
 
         ScanCandidate(MkxpGameScanner.Candidate mkxp) {
             this.html5 = null;
             this.mkxp = mkxp;
+            this.evb = null;
+        }
+
+        ScanCandidate(EvbUnpacker.Candidate evb) {
+            this.html5 = null;
+            this.mkxp = null;
+            this.evb = evb;
         }
 
         String getName() {
+            if (evb != null) return evb.name;
             return mkxp != null ? mkxp.name : html5.name;
         }
 
         String getEngineTitle() {
+            if (evb != null) return evb.engineLabel;
             return mkxp != null ? mkxp.engine.title : html5.engine.title;
         }
 
         boolean isAlreadyAdded() {
+            if (evb != null) return false;
             return mkxp != null ? mkxp.alreadyAdded : html5.alreadyAdded;
+        }
+
+        boolean isEvb() {
+            return evb != null;
         }
 
         void save(Context context) {
             if (mkxp != null) MkxpGame.create(mkxp).save(context);
-            else Html5Game.create(html5).save(context);
+            else if (html5 != null) Html5Game.create(html5).save(context);
         }
     }
 
@@ -291,10 +308,16 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         preloaderDialog.show(R.string.html5_scanning);
         Executors.newSingleThreadExecutor().execute(() -> {
             List<ScanCandidate> candidates = new ArrayList<>();
+            HashSet<String> detectedDirs = new HashSet<>();
             for (Html5GameScanner.Candidate c : Html5GameScanner.scan(root, existingHtml5)) {
                 candidates.add(new ScanCandidate(c));
+                detectedDirs.add(c.gameDir.getAbsolutePath());
             }
             for (MkxpGameScanner.Candidate c : MkxpGameScanner.scan(root, existingMkxp)) {
+                candidates.add(new ScanCandidate(c));
+                detectedDirs.add(c.gameDir.getAbsolutePath());
+            }
+            for (EvbUnpacker.Candidate c : EvbUnpacker.scan(root, detectedDirs)) {
                 candidates.add(new ScanCandidate(c));
             }
             candidates.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
@@ -331,15 +354,83 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             .setMultiChoiceItems(labels, checked, (dialog, which, isChecked) -> checked[which] = isChecked)
             .setPositiveButton(R.string.add, (dialog, which) -> {
                 int added = 0;
+                ArrayList<EvbUnpacker.Candidate> evbToExtract = new ArrayList<>();
                 for (int i = 0; i < checked.length; i++) {
                     if (!checked[i]) continue;
-                    newGames.get(i).save(context);
-                    added++;
+                    ScanCandidate item = newGames.get(i);
+                    if (item.isEvb()) {
+                        evbToExtract.add(item.evb);
+                    }
+                    else {
+                        item.save(context);
+                        added++;
+                    }
                 }
                 if (added > 0) refreshContent();
+                if (!evbToExtract.isEmpty()) extractAndAddEvbGames(evbToExtract);
             })
             .setNegativeButton(android.R.string.cancel, null)
             .show();
+    }
+
+    private void extractAndAddEvbGames(final List<EvbUnpacker.Candidate> evbList) {
+        final FragmentActivity activity = getActivity();
+        if (activity == null) return;
+
+        preloaderDialog.show(R.string.evb_extracting);
+        Executors.newSingleThreadExecutor().execute(() -> {
+            final HashSet<String> existingHtml5 = new HashSet<>();
+            for (Html5Game game : Html5Game.loadAll(activity)) existingHtml5.add(game.getKey());
+            final HashSet<String> existingMkxp = new HashSet<>();
+            for (MkxpGame game : MkxpGame.loadAll(activity)) existingMkxp.add(game.getKey());
+
+            int added = 0;
+            final ArrayList<String> failed = new ArrayList<>();
+
+            for (final EvbUnpacker.Candidate evb : evbList) {
+                final int[] lastPercent = {-1};
+                try {
+                    EvbUnpacker.extract(evb.exeFile, evb.gameDir, (extracted, total, bytesDone, totalBytes) -> {
+                        int percent = totalBytes > 0 ? (int) (bytesDone * 100L / totalBytes) : (total > 0 ? extracted * 100 / total : 0);
+                        if (percent != lastPercent[0]) {
+                            lastPercent[0] = percent;
+                            final String msg = evb.name + " (" + percent + "%)";
+                            activity.runOnUiThread(() -> preloaderDialog.setMessage(msg));
+                        }
+                    });
+
+                    Html5GameScanner.Candidate html5 = Html5GameScanner.detect(evb.gameDir, existingHtml5);
+                    if (html5 != null && !html5.alreadyAdded) {
+                        Html5Game.create(html5).save(activity);
+                        existingHtml5.add(Html5Game.makeKey(html5.gameDir, html5.archive, html5.entry));
+                        added++;
+                    }
+                    else {
+                        MkxpGameScanner.Candidate mkxp = MkxpGameScanner.detect(evb.gameDir, existingMkxp);
+                        if (mkxp != null && !mkxp.alreadyAdded) {
+                            MkxpGame.create(mkxp).save(activity);
+                            existingMkxp.add(MkxpGame.makeKey(mkxp.gameDir));
+                            added++;
+                        }
+                        else {
+                            failed.add(evb.name);
+                        }
+                    }
+                }
+                catch (Exception e) {
+                    failed.add(evb.name);
+                }
+            }
+
+            final int finalAdded = added;
+            activity.runOnUiThread(() -> {
+                preloaderDialog.close();
+                if (finalAdded > 0) refreshContent();
+                for (String name : failed) {
+                    AppUtils.showToast(activity, getString(R.string.evb_extract_failed, name));
+                }
+            });
+        });
     }
 
     private void showRtpFoldersDialog() {
