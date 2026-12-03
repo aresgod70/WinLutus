@@ -70,13 +70,11 @@ public class MkxpGameScanner {
         if (dir == null || !dir.isDirectory()) return null;
 
         MkxpEngine engine = null;
-        String iniTitle = null;
 
         File gameIni = findChildIgnoreCase(dir, "Game.ini");
         if (gameIni != null && gameIni.isFile() && gameIni.length() > 0 && gameIni.length() < 512 * 1024) {
             IniInfo info = parseGameIni(gameIni);
             if (info != null) {
-                iniTitle = info.title;
                 engine = detectFromIni(info);
             }
         }
@@ -94,7 +92,7 @@ public class MkxpGameScanner {
 
         if (engine == null) return null;
 
-        String name = (iniTitle != null && !iniTitle.isEmpty()) ? iniTitle : dir.getName();
+        String name = dir.getName();
         boolean alreadyAdded = existing != null && existing.contains(MkxpGame.makeKey(dir));
         return new Candidate(dir, engine, name, alreadyAdded);
     }

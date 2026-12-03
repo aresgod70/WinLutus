@@ -23,12 +23,8 @@ import java.util.regex.Pattern;
 public class Html5GameScanner {
     private static final int MAX_DEPTH = 2;
     private static final long MIN_PACKED_EXE_SIZE = 1024 * 1024;
-    private static final Pattern TYRANO_TITLE = Pattern.compile("^\\s*;?\\s*System\\.title\\s*=\\s*\"?([^\"\\r\\n]*)\"?\\s*;?\\s*$", Pattern.MULTILINE);
-    // titles engines put there by default, not the game's name
     private static final Pattern HTML_LITERAL = Pattern.compile("['\"`]([^'\"`\\r\\n]+\\.html?)['\"`]", Pattern.CASE_INSENSITIVE);
-    private static final Pattern HTML_TITLE = Pattern.compile("<title>([^<]*)</title>", Pattern.CASE_INSENSITIVE);
     private static final Pattern REQUIRE_ELECTRON = Pattern.compile("require\\(\\s*['\"]electron['\"]\\s*\\)|from\\s+['\"]electron['\"]");
-    private static final String[] PLACEHOLDER_TITLES = {"tyrano system loading", "loading tyranoscript", "ティラノスクリプト", "ティラノスタジオ", "tyranoscript", "now loading ..."};
 
     public static class Candidate {
         public final File gameDir;
@@ -163,25 +159,21 @@ public class Html5GameScanner {
     private static Candidate detect(File dir, String archive, Tree tree, Set<String> existing) {
         Html5Engine engine = null;
         String entry = null;
-        String dataDir = null;
         String icon = null;
 
         if (tree.isFile("www/js/rpg_core.js") && tree.isFile("www/index.html")) {
             engine = Html5Engine.RPGMAKER_MV;
             entry = "www/index.html";
-            dataDir = "www/data";
             icon = "www/icon/icon.png";
         }
         else if (tree.isFile("js/rpg_core.js") && tree.isFile("index.html")) {
             engine = Html5Engine.RPGMAKER_MV;
             entry = "index.html";
-            dataDir = "data";
             icon = "icon/icon.png";
         }
         else if (tree.isFile("js/rmmz_core.js") && tree.isFile("index.html")) {
             engine = Html5Engine.RPGMAKER_MZ;
             entry = "index.html";
-            dataDir = "data";
             icon = "icon/icon.png";
         }
 
@@ -217,56 +209,25 @@ public class Html5GameScanner {
         }
         if (engine == null) return null;
 
-        String tyranoDir = null;
         if (engine == Html5Engine.NWJS || engine == Html5Engine.ELECTRON) {
             String entryDir = entry.contains("/") ? entry.substring(0, entry.lastIndexOf('/') + 1) : "";
             // some games open a small loader page that sends the browser on to html/
             for (String candidate : new String[]{entryDir, "html/"}) {
                 if (tree.isFile(candidate + "tyrano/libs.js")) {
                     engine = Html5Engine.TYRANOSCRIPT;
-                    tyranoDir = candidate;
                     break;
                 }
             }
         }
 
-        List<String> names = new ArrayList<>();
-        if (dataDir != null) {
-            JSONObject system = parseJson(tree.readText(dataDir + "/System.json"));
-            if (system != null) names.add(system.optString("gameTitle", ""));
-        }
-        if (tyranoDir != null) {
-            String config = tree.readText(tyranoDir + "data/system/Config.tjs");
-            Matcher matcher = config != null ? TYRANO_TITLE.matcher(config) : null;
-            if (matcher != null && matcher.find()) names.add(matcher.group(1));
-        }
-        if (engine == Html5Engine.ELECTRON || engine == Html5Engine.WEB) {
-            String page = tree.readText(entry);
-            Matcher matcher = page != null ? HTML_TITLE.matcher(page) : null;
-            String pageTitle = matcher != null && matcher.find() ? android.text.Html.fromHtml(matcher.group(1)).toString() : "";
-            // a launcher's package names the launcher; the page names the game
-            if (engine == Html5Engine.WEB) names.add(pageTitle);
-            names.add(packageJson.optString("productName", ""));
-            names.add(pageTitle);
-        }
         if (packageJson != null) {
-            names.add(packageJson.optString("title", ""));
             JSONObject window = packageJson.optJSONObject("window");
             if (window != null) {
-                names.add(window.optString("title", ""));
                 String windowIcon = cleanPath(window.optString("icon", ""));
                 if (icon == null && !windowIcon.isEmpty()) icon = windowIcon;
             }
-            names.add(packageJson.optString("name", ""));
         }
         String name = dir.getName();
-        for (String candidate : names) {
-            candidate = candidate != null ? candidate.trim() : "";
-            if (!candidate.isEmpty() && !isPlaceholderTitle(candidate)) {
-                name = candidate;
-                break;
-            }
-        }
         if (icon != null && !tree.isFile(icon)) icon = null;
 
         boolean alreadyAdded = existing != null && existing.contains(Html5Game.makeKey(dir, archive, entry));
@@ -296,13 +257,6 @@ public class Html5GameScanner {
             if (tree.isFile(name)) return name;
         }
         return null;
-    }
-
-    private static boolean isPlaceholderTitle(String title) {
-        for (String placeholder : PLACEHOLDER_TITLES) {
-            if (placeholder.equalsIgnoreCase(title)) return true;
-        }
-        return false;
     }
 
     /** "app://./index.html", "./index.html" and "/index.html" all mean "index.html" */
