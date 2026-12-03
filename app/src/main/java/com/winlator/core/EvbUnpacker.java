@@ -120,7 +120,7 @@ public class EvbUnpacker {
         if (subDirs == null) return;
         Arrays.sort(subDirs, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         for (File subDir : subDirs) {
-            if (subDir.getName().startsWith(".")) continue;
+            if (subDir.getName().startsWith(".") || subDir.getName().equalsIgnoreCase("extracted")) continue;
             scanDir(subDir, depth + 1, skipDirs, results);
         }
     }

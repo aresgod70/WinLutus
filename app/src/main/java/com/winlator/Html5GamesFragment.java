@@ -406,11 +406,13 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
                         }
                     });
 
+                    boolean gameAdded = false;
                     Html5GameScanner.Candidate html5 = Html5GameScanner.detect(evb.gameDir, existingHtml5);
                     if (html5 != null && !html5.alreadyAdded) {
                         Html5Game.create(html5).save(activity);
                         existingHtml5.add(Html5Game.makeKey(html5.gameDir, html5.archive, html5.entry));
                         added++;
+                        gameAdded = true;
                     }
                     else {
                         MkxpGameScanner.Candidate mkxp = MkxpGameScanner.detect(evb.gameDir, existingMkxp);
@@ -418,9 +420,22 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
                             MkxpGame.create(mkxp).save(activity);
                             existingMkxp.add(MkxpGame.makeKey(mkxp.gameDir));
                             added++;
+                            gameAdded = true;
                         }
                         else {
                             failed.add(evb.name);
+                        }
+                    }
+
+                    if (gameAdded) {
+                        File extractedDir = new File(evb.gameDir, "extracted");
+                        if (extractedDir.isDirectory() || extractedDir.mkdirs()) {
+                            for (File src : evb.evbFiles) {
+                                if (src != null && src.isFile()) {
+                                    File dst = new File(extractedDir, src.getName());
+                                    if (!dst.exists()) src.renameTo(dst);
+                                }
+                            }
                         }
                     }
                 }
