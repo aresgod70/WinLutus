@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.util.LruCache;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuInflater;
@@ -49,6 +50,11 @@ import java.util.concurrent.Executors;
  * without Wine containers.
  */
 public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragment.NativeGameEntry> {
+    private static final String PAYLOAD_SELECTION = "selection";
+    /** Process-wide icon cache so scrolling and switching tabs never flash back to the default icon. */
+    private static final LruCache<String, Bitmap> ICON_CACHE = new LruCache<>(128);
+    private static final HashSet<String> MISSING_ICONS = new HashSet<>();
+
     private final ExecutorService iconLoader = Executors.newSingleThreadExecutor();
     /** ids of the selected games (prefixed by runtime so HTML5 and mkxp ids never collide) */
     private final HashSet<String> selectedIds = new HashSet<>();
@@ -109,6 +115,9 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         }
 
         void remove(Context context) {
+            String key = getSelectionKey();
+            ICON_CACHE.remove(key);
+            synchronized (MISSING_ICONS) { MISSING_ICONS.remove(key); }
             if (isMkxp()) mkxpGame.remove(context);
             else html5Game.remove(context);
         }
@@ -266,15 +275,18 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         return super.onOptionsItemSelected(menuItem);
     }
 
-    private void toggleSelection(NativeGameEntry game) {
+    private void toggleSelection(int position, NativeGameEntry game) {
         String key = game.getSelectionKey();
         if (!selectedIds.remove(key)) selectedIds.add(key);
-        updateSelection();
+        RecyclerView.Adapter<?> adapter = recyclerView.getAdapter();
+        if (adapter != null && position >= 0) adapter.notifyItemChanged(position, PAYLOAD_SELECTION);
+        else if (adapter != null) adapter.notifyItemRangeChanged(0, games.size(), PAYLOAD_SELECTION);
+        updateSelectionBar();
     }
 
     private void updateSelection() {
         RecyclerView.Adapter<?> adapter = recyclerView.getAdapter();
-        if (adapter != null) adapter.notifyDataSetChanged();
+        if (adapter != null) adapter.notifyItemRangeChanged(0, games.size(), PAYLOAD_SELECTION);
         updateSelectionBar();
     }
 
@@ -683,33 +695,72 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         }
 
         @Override
+        public void onBindViewHolder(@NonNull ViewHolder holder, int position, @NonNull List<Object> payloads) {
+            if (!payloads.isEmpty() && payloads.contains(PAYLOAD_SELECTION)) {
+                if (holder.item != null) {
+                    holder.item.setSelected(selectedIds.contains(data.get(position).getSelectionKey()));
+                }
+                return;
+            }
+            onBindViewHolder(holder, position);
+        }
+
+        @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
             final NativeGameEntry game = data.get(position);
             final String selectionKey = game.getSelectionKey();
-            holder.imageView.setImageResource(R.drawable.icon_html5_game_default);
             holder.imageView.setTag(selectionKey);
-            final Context context = holder.imageView.getContext().getApplicationContext();
-            iconLoader.execute(() -> {
-                Bitmap icon = game.getIcon(context);
-                if (icon == null) return;
-                holder.imageView.post(() -> {
-                    if (selectionKey.equals(holder.imageView.getTag())) holder.imageView.setImageBitmap(icon);
-                });
-            });
+
+            Bitmap cached = ICON_CACHE.get(selectionKey);
+            if (cached != null) {
+                holder.imageView.setImageBitmap(cached);
+            }
+            else {
+                holder.imageView.setImageResource(R.drawable.icon_html5_game_default);
+                boolean knownMissing;
+                synchronized (MISSING_ICONS) { knownMissing = MISSING_ICONS.contains(selectionKey); }
+                if (!knownMissing) {
+                    final Context context = holder.imageView.getContext().getApplicationContext();
+                    iconLoader.execute(() -> {
+                        Bitmap icon = game.getIcon(context);
+                        if (icon == null) {
+                            synchronized (MISSING_ICONS) { MISSING_ICONS.add(selectionKey); }
+                            return;
+                        }
+                        ICON_CACHE.put(selectionKey, icon);
+                        holder.imageView.post(() -> {
+                            if (selectionKey.equals(holder.imageView.getTag())) holder.imageView.setImageBitmap(icon);
+                        });
+                    });
+                }
+            }
 
             holder.title.setText(game.getName());
             holder.subtitle.setText(game.exists() ? game.getEngineTitle() : getString(R.string.html5_missing));
             if (holder.extra != null) holder.extra.setText("");
             holder.runButton.setImageResource(R.drawable.icon_run);
 
-            holder.imageView.setOnClickListener((v) -> runGame(data.get(holder.getBindingAdapterPosition())));
-            holder.runButton.setOnClickListener((v) -> runGame(data.get(holder.getBindingAdapterPosition())));
-            holder.menuButton.setOnClickListener((v) -> showListItemMenu(v, data.get(holder.getBindingAdapterPosition())));
+            holder.imageView.setOnClickListener((v) -> {
+                int pos = holder.getBindingAdapterPosition();
+                if (pos != RecyclerView.NO_POSITION) runGame(data.get(pos));
+            });
+            holder.runButton.setOnClickListener((v) -> {
+                int pos = holder.getBindingAdapterPosition();
+                if (pos != RecyclerView.NO_POSITION) runGame(data.get(pos));
+            });
+            holder.menuButton.setOnClickListener((v) -> {
+                int pos = holder.getBindingAdapterPosition();
+                if (pos != RecyclerView.NO_POSITION) showListItemMenu(v, data.get(pos));
+            });
             if (holder.item != null) {
                 holder.item.setSelected(selectedIds.contains(selectionKey));
-                holder.item.setOnClickListener((v) -> toggleSelection(data.get(holder.getBindingAdapterPosition())));
+                holder.item.setOnClickListener((v) -> {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) toggleSelection(pos, data.get(pos));
+                });
                 holder.item.setOnLongClickListener((v) -> {
-                    showListItemMenu(holder.menuButton, data.get(holder.getBindingAdapterPosition()));
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) showListItemMenu(holder.menuButton, data.get(pos));
                     return true;
                 });
             }
