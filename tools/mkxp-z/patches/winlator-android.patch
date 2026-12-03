@@ -1,0 +1,45 @@
+diff --git a/src/audio/fluid-fun.cpp b/src/audio/fluid-fun.cpp
+--- a/src/audio/fluid-fun.cpp
++++ b/src/audio/fluid-fun.cpp
+@@ -6,7 +6,9 @@
+ 
+ #include "debugwriter.h"
+ 
+-#if __LINUX__ || __ANDROID__
++#if __ANDROID__
++#define FLUID_LIB "libfluidsynth.so"
++#elif __LINUX__
+ #define FLUID_LIB "libfluidsynth.so.3"
+ #elif MKXPZ_BUILD_XCODE
+ #define FLUID_LIB "@rpath/libfluidsynth.dylib"
+diff --git a/binding/android-binding.cpp b/binding/android-binding.cpp
+--- a/binding/android-binding.cpp
++++ b/binding/android-binding.cpp
+@@ -27,6 +27,12 @@
+ Java_com_hatkid_mkxpz_MainActivity_nativeRequestQuit(JNIEnv *, jclass)
+ {
+ 	g_quitRequested = true;
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_com_winlator_mkxp_MkxpGameActivity_nativeRequestQuit(JNIEnv *, jclass)
++{
++	g_quitRequested = true;
+ }
+ 
+ struct BridgeCall
+diff --git a/src/main.cpp b/src/main.cpp
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -219,11 +219,6 @@
+ 	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+ 	SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
+ 
+-#ifdef MKXPZ_BUILD_ANDROID
+-	// Lock orientations to landscape
+-	SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+-#endif
+-
+ #ifdef GLES2_HEADER
+ 	// Use OpenGL ES
+ 	SDL_SetHint(SDL_HINT_OPENGL_ES_DRIVER, "1");

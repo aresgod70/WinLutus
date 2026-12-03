@@ -14,4 +14,9 @@
         android:id="@+id/menu_item_view_style"
         android:title="@string/view_style"
         app:showAsAction="ifRoom" />
+
+    <item
+        android:id="@+id/menu_item_mkxp_rtp"
+        android:title="@string/mkxp_rtp_folders"
+        app:showAsAction="never" />
 </menu>

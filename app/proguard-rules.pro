@@ -57,6 +57,10 @@
 # Keep XServer and its members as it's the core of the app
 -keep class com.winlator.xserver.XServer { *; }
 
+# Keep SDL2 Java glue and mkxp-z JNI callbacks/fields
+-keep class org.libsdl.app.** { *; }
+-keep class com.winlator.mkxp.MkxpGameActivity { *; }
+
 # Prevent obfuscation to make debugging easier
 -dontobfuscate
 

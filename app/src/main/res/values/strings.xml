@@ -449,9 +449,9 @@
     <string name="foreground_service_notification_content_container_p">Container session is paused in the background</string>
     <string name="foreground_service_notification_content_container_r">There is a container session running in the background</string>
     <string name="foreground_service_notification_content_else">Winlator is running in the background</string>
-    <string name="html5_games">HTML5 Games</string>
+    <string name="html5_games">Native Games</string>
     <string name="html5_add_games">Add games</string>
-    <string name="html5_no_games">No HTML5 games yet. Tap + and choose a folder to scan for RPG Maker MV/MZ and NW.js games.</string>
+    <string name="html5_no_games">No native games yet. Tap + and choose a folder to scan for RPG Maker XP/VX/Ace/MV/MZ, NW.js, TyranoScript, and Electron games.</string>
     <string name="html5_scanning">Scanning for games…</string>
     <string name="html5_games_found">Games found</string>
     <string name="html5_no_games_found">No supported games found in this folder</string>
@@ -474,4 +474,17 @@
     <string name="html5_landscape">Landscape</string>
     <string name="html5_portrait">Portrait</string>
     <string name="html5_auto">Automatic</string>
+    <string name="mkxp_smooth_scaling">Smooth scaling</string>
+    <string name="mkxp_vsync">VSync</string>
+    <string name="mkxp_frame_skip">Frame skip</string>
+    <string name="mkxp_compat_shim">Ruby 1.8/1.9 compatibility shim</string>
+    <string name="mkxp_soft_reset">Soft reset (F12)</string>
+    <string name="mkxp_restart_required">Restart the game to apply this setting</string>
+    <string name="mkxp_launch_error">Failed to start mkxp-z runtime. If the game uses custom Windows DLLs or requires missing RTP files, set RTP folders or run it in a Wine container.</string>
+    <string name="mkxp_rtp_folders">RTP Folders…</string>
+    <string name="mkxp_rtp_not_set">Not set</string>
+    <string name="mkxp_rtp_pick">Choose folder…</string>
+    <string name="mkxp_rtp_clear">Clear</string>
+    <string name="mkxp_rtp_saved">RTP folder saved</string>
+    <string name="mkxp_settings">mkxp-z Settings</string>
 </resources>

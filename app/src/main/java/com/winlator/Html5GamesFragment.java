@@ -27,6 +27,11 @@ import com.winlator.core.FileUtils;
 import com.winlator.html5.Html5Game;
 import com.winlator.html5.Html5GameActivity;
 import com.winlator.html5.Html5GameScanner;
+import com.winlator.mkxp.MkxpEngine;
+import com.winlator.mkxp.MkxpGame;
+import com.winlator.mkxp.MkxpGameActivity;
+import com.winlator.mkxp.MkxpGameScanner;
+import com.winlator.mkxp.MkxpRtpManager;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -35,13 +40,108 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Games run by the HTML5 runtime (RPG Maker MV/MZ, NW.js); separate from containers and Wine. */
-public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
+/**
+ * Unified Native Games tab: runs both HTML5/NW.js/Electron/RPG Maker MV & MZ games
+ * (in :html5) and RPG Maker XP / VX / VX Ace games natively via mkxp-z (in :mkxp),
+ * without Wine containers.
+ */
+public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragment.NativeGameEntry> {
     private final ExecutorService iconLoader = Executors.newSingleThreadExecutor();
-    /** ids of the selected games (entries are reloaded on every refresh) */
+    /** ids of the selected games (prefixed by runtime so HTML5 and mkxp ids never collide) */
     private final HashSet<String> selectedIds = new HashSet<>();
-    private List<Html5Game> games = new ArrayList<>();
+    private List<NativeGameEntry> games = new ArrayList<>();
     private View selectionOptions;
+
+    public static class NativeGameEntry {
+        final Html5Game html5Game;
+        final MkxpGame mkxpGame;
+
+        NativeGameEntry(Html5Game html5Game) {
+            this.html5Game = html5Game;
+            this.mkxpGame = null;
+        }
+
+        NativeGameEntry(MkxpGame mkxpGame) {
+            this.html5Game = null;
+            this.mkxpGame = mkxpGame;
+        }
+
+        boolean isMkxp() {
+            return mkxpGame != null;
+        }
+
+        String getSelectionKey() {
+            return isMkxp() ? "mkxp:" + mkxpGame.id : "html5:" + html5Game.id;
+        }
+
+        String getName() {
+            return isMkxp() ? mkxpGame.name : html5Game.name;
+        }
+
+        String getEngineTitle() {
+            return isMkxp() ? mkxpGame.engine.title : html5Game.engine.title;
+        }
+
+        String getOrientation() {
+            return isMkxp() ? mkxpGame.orientation : html5Game.orientation;
+        }
+
+        void setOrientation(Context context, String orientation) {
+            if (isMkxp()) {
+                mkxpGame.orientation = orientation;
+                mkxpGame.save(context);
+            }
+            else {
+                html5Game.orientation = orientation;
+                html5Game.save(context);
+            }
+        }
+
+        boolean exists() {
+            return isMkxp() ? mkxpGame.exists() : html5Game.exists();
+        }
+
+        Bitmap getIcon(Context context) {
+            return isMkxp() ? mkxpGame.getIcon(context) : html5Game.getIcon(context);
+        }
+
+        void remove(Context context) {
+            if (isMkxp()) mkxpGame.remove(context);
+            else html5Game.remove(context);
+        }
+    }
+
+    private static class ScanCandidate {
+        final Html5GameScanner.Candidate html5;
+        final MkxpGameScanner.Candidate mkxp;
+
+        ScanCandidate(Html5GameScanner.Candidate html5) {
+            this.html5 = html5;
+            this.mkxp = null;
+        }
+
+        ScanCandidate(MkxpGameScanner.Candidate mkxp) {
+            this.html5 = null;
+            this.mkxp = mkxp;
+        }
+
+        String getName() {
+            return mkxp != null ? mkxp.name : html5.name;
+        }
+
+        String getEngineTitle() {
+            return mkxp != null ? mkxp.engine.title : html5.engine.title;
+        }
+
+        boolean isAlreadyAdded() {
+            return mkxp != null ? mkxp.alreadyAdded : html5.alreadyAdded;
+        }
+
+        void save(Context context) {
+            if (mkxp != null) MkxpGame.create(mkxp).save(context);
+            else Html5Game.create(html5).save(context);
+        }
+    }
 
     @Override
     public void onDestroy() {
@@ -71,11 +171,15 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
 
         view.findViewById(R.id.BTSelectAll).setOnClickListener((v) -> {
             boolean allSelected = true;
-            for (Html5Game game : games) if (!selectedIds.contains(game.id)) allSelected = false;
+            for (NativeGameEntry game : games) {
+                if (!selectedIds.contains(game.getSelectionKey())) allSelected = false;
+            }
             if (allSelected) {
                 selectedIds.clear();
             }
-            else for (Html5Game game : games) selectedIds.add(game.id);
+            else {
+                for (NativeGameEntry game : games) selectedIds.add(game.getSelectionKey());
+            }
             updateSelection();
         });
 
@@ -83,8 +187,8 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
             if (selectedIds.isEmpty()) return;
             final Context context = getContext();
             ContentDialog.confirm(context, R.string.html5_remove_selected_games, () -> {
-                for (Html5Game game : games) {
-                    if (selectedIds.contains(game.id)) game.remove(context);
+                for (NativeGameEntry game : games) {
+                    if (selectedIds.contains(game.getSelectionKey())) game.remove(context);
                 }
                 selectedIds.clear();
                 refreshContent();
@@ -96,10 +200,20 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
     @Override
     public void refreshContent() {
         super.refreshContent();
-        games = Html5Game.loadAll(getContext());
-        HashSet<String> ids = new HashSet<>();
-        for (Html5Game game : games) ids.add(game.id);
-        selectedIds.retainAll(ids);
+        Context context = getContext();
+        ArrayList<NativeGameEntry> merged = new ArrayList<>();
+        for (Html5Game game : Html5Game.loadAll(context)) {
+            merged.add(new NativeGameEntry(game));
+        }
+        for (MkxpGame game : MkxpGame.loadAll(context)) {
+            merged.add(new NativeGameEntry(game));
+        }
+        merged.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        games = merged;
+
+        HashSet<String> keys = new HashSet<>();
+        for (NativeGameEntry game : games) keys.add(game.getSelectionKey());
+        selectedIds.retainAll(keys);
         recyclerView.setAdapter(new GamesAdapter(games));
         updateSelectionBar();
         emptyTextView.setText(R.string.html5_no_games);
@@ -125,11 +239,16 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
             pickFolderToScan();
             return true;
         }
+        else if (itemId == R.id.menu_item_mkxp_rtp) {
+            showRtpFoldersDialog();
+            return true;
+        }
         return super.onOptionsItemSelected(menuItem);
     }
 
-    private void toggleSelection(Html5Game game) {
-        if (!selectedIds.remove(game.id)) selectedIds.add(game.id);
+    private void toggleSelection(NativeGameEntry game) {
+        String key = game.getSelectionKey();
+        if (!selectedIds.remove(key)) selectedIds.add(key);
         updateSelection();
     }
 
@@ -144,7 +263,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
     }
 
     private void pickFolderToScan() {
-        MainActivity activity = (MainActivity)getActivity();
+        MainActivity activity = (MainActivity) getActivity();
         if (activity == null) return;
         activity.setOpenFileCallback((uri) -> {
             if (uri != null) scanFolder(uri);
@@ -161,12 +280,24 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
 
         final File root = new File(path);
         final FragmentActivity activity = getActivity();
-        final HashSet<String> existing = new HashSet<>();
-        for (Html5Game game : Html5Game.loadAll(activity)) existing.add(game.getKey());
+        if (activity == null) return;
+
+        final HashSet<String> existingHtml5 = new HashSet<>();
+        for (Html5Game game : Html5Game.loadAll(activity)) existingHtml5.add(game.getKey());
+        final HashSet<String> existingMkxp = new HashSet<>();
+        for (MkxpGame game : MkxpGame.loadAll(activity)) existingMkxp.add(game.getKey());
 
         preloaderDialog.show(R.string.html5_scanning);
         Executors.newSingleThreadExecutor().execute(() -> {
-            List<Html5GameScanner.Candidate> candidates = Html5GameScanner.scan(root, existing);
+            List<ScanCandidate> candidates = new ArrayList<>();
+            for (Html5GameScanner.Candidate c : Html5GameScanner.scan(root, existingHtml5)) {
+                candidates.add(new ScanCandidate(c));
+            }
+            for (MkxpGameScanner.Candidate c : MkxpGameScanner.scan(root, existingMkxp)) {
+                candidates.add(new ScanCandidate(c));
+            }
+            candidates.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+
             activity.runOnUiThread(() -> {
                 preloaderDialog.close();
                 showScanResults(candidates);
@@ -174,11 +305,11 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
         });
     }
 
-    private void showScanResults(List<Html5GameScanner.Candidate> candidates) {
+    private void showScanResults(List<ScanCandidate> candidates) {
         final Context context = getContext();
-        final ArrayList<Html5GameScanner.Candidate> newGames = new ArrayList<>();
-        for (Html5GameScanner.Candidate candidate : candidates) {
-            if (!candidate.alreadyAdded) newGames.add(candidate);
+        final ArrayList<ScanCandidate> newGames = new ArrayList<>();
+        for (ScanCandidate candidate : candidates) {
+            if (!candidate.isAlreadyAdded()) newGames.add(candidate);
         }
 
         if (newGames.isEmpty()) {
@@ -189,8 +320,8 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
         String[] labels = new String[newGames.size()];
         final boolean[] checked = new boolean[newGames.size()];
         for (int i = 0; i < labels.length; i++) {
-            Html5GameScanner.Candidate candidate = newGames.get(i);
-            labels[i] = candidate.name + "  (" + candidate.engine.title + ")";
+            ScanCandidate candidate = newGames.get(i);
+            labels[i] = candidate.getName() + "  (" + candidate.getEngineTitle() + ")";
             checked[i] = true;
         }
 
@@ -201,7 +332,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
                 int added = 0;
                 for (int i = 0; i < checked.length; i++) {
                     if (!checked[i]) continue;
-                    Html5Game.create(newGames.get(i)).save(context);
+                    newGames.get(i).save(context);
                     added++;
                 }
                 if (added > 0) refreshContent();
@@ -210,20 +341,88 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
             .show();
     }
 
-    private void runGame(Html5Game game) {
+    private void showRtpFoldersDialog() {
+        final Context context = getContext();
+        if (context == null) return;
+
+        final MkxpEngine[] engines = {
+            MkxpEngine.RPG_MAKER_XP,
+            MkxpEngine.RPG_MAKER_VX,
+            MkxpEngine.RPG_MAKER_VX_ACE
+        };
+        String[] items = new String[engines.length];
+        for (int i = 0; i < engines.length; i++) {
+            String path = MkxpRtpManager.getRtpPath(context, engines[i]);
+            String display = path.isEmpty() ? getString(R.string.mkxp_rtp_not_set) : path;
+            items[i] = engines[i].title + "\n" + display;
+        }
+
+        new AlertDialog.Builder(context)
+            .setTitle(R.string.mkxp_rtp_folders)
+            .setItems(items, (dialog, which) -> showRtpSlotActions(engines[which]))
+            .setNegativeButton(android.R.string.ok, null)
+            .show();
+    }
+
+    private void showRtpSlotActions(final MkxpEngine engine) {
+        final Context context = getContext();
+        if (context == null) return;
+
+        String current = MkxpRtpManager.getRtpPath(context, engine);
+        AlertDialog.Builder builder = new AlertDialog.Builder(context)
+            .setTitle(engine.title + " RTP")
+            .setMessage(current.isEmpty() ? getString(R.string.mkxp_rtp_not_set) : current)
+            .setPositiveButton(R.string.mkxp_rtp_pick, (d, w) -> pickRtpFolder(engine))
+            .setNegativeButton(android.R.string.cancel, null);
+
+        if (!current.isEmpty()) {
+            builder.setNeutralButton(R.string.mkxp_rtp_clear, (d, w) -> {
+                MkxpRtpManager.setRtpPath(context, engine, "");
+                showRtpFoldersDialog();
+            });
+        }
+        builder.show();
+    }
+
+    private void pickRtpFolder(final MkxpEngine engine) {
+        MainActivity activity = (MainActivity) getActivity();
+        if (activity == null) return;
+        activity.setOpenFileCallback((uri) -> {
+            if (uri == null) return;
+            String path = FileUtils.getFilePathFromUri(uri);
+            if (path == null || path.isEmpty()) {
+                AppUtils.showToast(getContext(), R.string.html5_folder_not_readable);
+                return;
+            }
+            MkxpRtpManager.setRtpPath(getContext(), engine, path);
+            AppUtils.showToast(getContext(), R.string.mkxp_rtp_saved);
+            showRtpFoldersDialog();
+        });
+        activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), MainActivity.OPEN_FILE_REQUEST_CODE);
+    }
+
+    private void runGame(NativeGameEntry game) {
         if (!game.exists()) {
             AppUtils.showToast(getContext(), R.string.html5_game_not_found);
             return;
         }
-        Html5GameActivity.start(getContext(), game);
+        if (game.isMkxp()) {
+            MkxpGameActivity.start(getContext(), game.mkxpGame);
+        }
+        else {
+            Html5GameActivity.start(getContext(), game.html5Game);
+        }
     }
 
-    private void showListItemMenu(View anchorView, final Html5Game game) {
+    private void showListItemMenu(View anchorView, final NativeGameEntry game) {
         final Context context = getContext();
         PopupMenu listItemMenu = new PopupMenu(context, anchorView);
         Menu menu = listItemMenu.getMenu();
         menu.add(0, 1, 0, R.string.run);
         menu.add(0, 2, 0, R.string.html5_orientation);
+        if (game.isMkxp()) {
+            menu.add(0, 4, 0, R.string.mkxp_settings);
+        }
         menu.add(0, 3, 0, R.string.remove);
 
         listItemMenu.setOnMenuItemClickListener((menuItem) -> {
@@ -233,6 +432,9 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
             }
             else if (itemId == 2) {
                 showOrientationDialog(game);
+            }
+            else if (itemId == 4 && game.isMkxp()) {
+                showMkxpSettingsDialog(game.mkxpGame);
             }
             else if (itemId == 3) {
                 ContentDialog.confirm(context, R.string.html5_remove_game, () -> {
@@ -245,17 +447,51 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
         listItemMenu.show();
     }
 
-    private void showOrientationDialog(final Html5Game game) {
+    private void showMkxpSettingsDialog(final MkxpGame game) {
+        final Context context = getContext();
+        if (context == null) return;
+
+        String[] labels = {
+            getString(R.string.html5_fullscreen),
+            getString(R.string.mkxp_smooth_scaling),
+            getString(R.string.mkxp_vsync),
+            getString(R.string.mkxp_frame_skip),
+            getString(R.string.mkxp_compat_shim)
+        };
+        final boolean[] checked = {
+            game.stretch,
+            game.smoothScaling,
+            game.vsync,
+            game.frameSkip,
+            game.compatShim
+        };
+
+        new AlertDialog.Builder(context)
+            .setTitle(R.string.mkxp_settings)
+            .setMultiChoiceItems(labels, checked, (dialog, which, isChecked) -> checked[which] = isChecked)
+            .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                game.stretch = checked[0];
+                game.smoothScaling = checked[1];
+                game.vsync = checked[2];
+                game.frameSkip = checked[3];
+                game.compatShim = checked[4];
+                game.save(context);
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private void showOrientationDialog(final NativeGameEntry game) {
         final String[] values = {"landscape", "portrait", "auto"};
         String[] labels = {getString(R.string.html5_landscape), getString(R.string.html5_portrait), getString(R.string.html5_auto)};
         int selected = 0;
-        for (int i = 0; i < values.length; i++) if (values[i].equals(game.orientation)) selected = i;
+        String current = game.getOrientation();
+        for (int i = 0; i < values.length; i++) if (values[i].equals(current)) selected = i;
 
         new AlertDialog.Builder(getContext())
             .setTitle(R.string.html5_orientation)
             .setSingleChoiceItems(labels, selected, (dialog, which) -> {
-                game.orientation = values[which];
-                game.save(getContext());
+                game.setOrientation(getContext(), values[which]);
                 dialog.dismiss();
             })
             .show();
@@ -267,7 +503,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
     }
 
     private class GamesAdapter extends RecyclerView.Adapter<GamesAdapter.ViewHolder> {
-        private final List<Html5Game> data;
+        private final List<NativeGameEntry> data;
 
         private class ViewHolder extends RecyclerView.ViewHolder {
             private final ImageView runButton;
@@ -290,7 +526,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
             }
         }
 
-        GamesAdapter(List<Html5Game> data) {
+        GamesAdapter(List<NativeGameEntry> data) {
             this.data = data;
         }
 
@@ -308,20 +544,21 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
 
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
-            final Html5Game game = data.get(position);
+            final NativeGameEntry game = data.get(position);
+            final String selectionKey = game.getSelectionKey();
             holder.imageView.setImageResource(R.drawable.icon_html5_game_default);
-            holder.imageView.setTag(game.id);
+            holder.imageView.setTag(selectionKey);
             final Context context = holder.imageView.getContext().getApplicationContext();
             iconLoader.execute(() -> {
                 Bitmap icon = game.getIcon(context);
                 if (icon == null) return;
                 holder.imageView.post(() -> {
-                    if (game.id.equals(holder.imageView.getTag())) holder.imageView.setImageBitmap(icon);
+                    if (selectionKey.equals(holder.imageView.getTag())) holder.imageView.setImageBitmap(icon);
                 });
             });
 
-            holder.title.setText(game.name);
-            holder.subtitle.setText(game.exists() ? game.engine.title : getString(R.string.html5_missing));
+            holder.title.setText(game.getName());
+            holder.subtitle.setText(game.exists() ? game.getEngineTitle() : getString(R.string.html5_missing));
             if (holder.extra != null) holder.extra.setText("");
             holder.runButton.setImageResource(R.drawable.icon_run);
 
@@ -329,7 +566,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5Game> {
             holder.runButton.setOnClickListener((v) -> runGame(data.get(holder.getBindingAdapterPosition())));
             holder.menuButton.setOnClickListener((v) -> showListItemMenu(v, data.get(holder.getBindingAdapterPosition())));
             if (holder.item != null) {
-                holder.item.setSelected(selectedIds.contains(game.id));
+                holder.item.setSelected(selectedIds.contains(selectionKey));
                 holder.item.setOnClickListener((v) -> toggleSelection(data.get(holder.getBindingAdapterPosition())));
                 holder.item.setOnLongClickListener((v) -> {
                     showListItemMenu(holder.menuButton, data.get(holder.getBindingAdapterPosition()));
