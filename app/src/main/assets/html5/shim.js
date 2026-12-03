@@ -400,9 +400,10 @@
     var process = new EventEmitter();
     process.platform = "win32";
     process.arch = "x64";
-    process.env = {USERNAME: "xuser", USERPROFILE: "/", APPDATA: "/", LOCALAPPDATA: "/", TEMP: "/", TMP: "/"};
+    process.env = {USERNAME: "xuser", HOME: "/", USERPROFILE: "/", APPDATA: "/", LOCALAPPDATA: "/", TEMP: "/", TMP: "/"};
     process.argv = ["/nw.exe", entryPath];
     process.execPath = "/nw.exe";
+    process.__dirname = "/";
     process.pid = 1;
     process.version = "v12.0.0";
     process.versions = {node: "12.0.0", nw: "0.44.0", chromium: (navigator.userAgent.match(/Chrome\/([\d.]+)/) || [])[1] || ""};
@@ -529,8 +530,11 @@
     fse.outputJsonSync = function (p, data) { fse.outputFileSync(p, JSON.stringify(data)); };
     modules["fs-extra"] = fse;
 
-    // update patches come as zips; not supported, but loading the module must work
+    // update patches / studio packaging modules: not supported, but loading them in preload.js must work
     modules["adm-zip"] = function () { throw new Error("adm-zip is not supported"); };
+    modules["asar"] = looseObject({});
+    modules["csv-parse"] = looseObject({});
+    modules["csv-stringify"] = looseObject({});
     modules["node:fs"] = fs; modules["node:path"] = path; modules["node:os"] = os;
 
     // Minimal electron shim for TyranoScript Ver5 games packaged in Electron
@@ -754,22 +758,23 @@
         // seen first (the game may stop the pointer event), sent after the
         // game's pointer handlers, as a browser does
         window.addEventListener("pointerdown", function (event) {
-            if (event.pointerType === "mouse" || !event.isPrimary) return;
+            if (isTyrano() || event.pointerType === "mouse" || !event.isPrimary) return;
             touchDown = true;
             setTimeout(function () { fakeMouse("mousedown", event, 1); }, 0);
         }, true);
         window.addEventListener("pointermove", function (event) {
-            if (event.pointerType !== "mouse" && event.isPrimary && touchDown) setTimeout(function () { fakeMouse("mousemove", event, 1); }, 0);
+            if (!isTyrano() && event.pointerType !== "mouse" && event.isPrimary && touchDown) setTimeout(function () { fakeMouse("mousemove", event, 1); }, 0);
         }, true);
         ["pointerup", "pointercancel"].forEach(function (type) {
             window.addEventListener(type, function (event) {
-                if (event.pointerType === "mouse" || !event.isPrimary || !touchDown) return;
+                if (isTyrano() || event.pointerType === "mouse" || !event.isPrimary || !touchDown) return;
                 touchDown = false;
                 setTimeout(function () { fakeMouse("mouseup", event, 0); }, 0);
             }, true);
         });
         ["mousedown", "mousemove", "mouseup", "contextmenu"].forEach(function (type) {
             window.addEventListener(type, function (event) {
+                if (isTyrano()) return;
                 var caps = event.sourceCapabilities;
                 if (!event.isTrusted || !caps || !caps.firesTouchEvents) return;
                 event.stopImmediatePropagation();
@@ -952,7 +957,7 @@
         var mainWindow = null;
 
         function loadPage(file) {
-            var target = new URL(String(file).replace(/\\/g, "/").replace(/^file:\/\/\/?[A-Za-z]:/i, "").replace(/^file:\/\//i, ""), location.origin + "/");
+            var target = new URL(String(file).replace(/\\/g, "/").replace(/^file:\/\/\/?[A-Za-z]:/i, "").replace(/^file:\/+/i, "/"), location.origin + "/");
             if (target.origin === location.origin && target.pathname !== location.pathname) location.replace(target.href);
             else if (target.origin !== location.origin) location.href = target.href;
             return Promise.resolve();

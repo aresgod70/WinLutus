@@ -16,7 +16,8 @@
         app:showAsAction="ifRoom" />
 
     <item
+        android:icon="@drawable/icon_action_bar_rtp"
         android:id="@+id/menu_item_mkxp_rtp"
         android:title="@string/mkxp_rtp_folders"
-        app:showAsAction="never" />
+        app:showAsAction="ifRoom" />
 </menu>

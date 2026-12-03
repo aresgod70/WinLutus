@@ -68,8 +68,9 @@ class Html5GameServer {
         this.rootDir = Html5FileBridge.canonical(game.gameDir);
         this.archive = game.getArchive();
         this.logger = logger;
-        // the shim runs an Electron game's main script; it learns which from its url
-        String main = game.engine == Html5Engine.ELECTRON ? readElectronMain() : null;
+        // the shim runs an Electron game's main script (including Electron-packaged TyranoScript);
+        // it learns which script from its url
+        String main = (game.engine == Html5Engine.ELECTRON || game.engine == Html5Engine.TYRANOSCRIPT) ? readElectronMain() : null;
         if (main != null) this.shimUrl = SHIM_PATH + "?electron=" + Uri.encode(main, "/");
         else if (game.engine == Html5Engine.WEB) this.shimUrl = SHIM_PATH + "?node=0";
         else this.shimUrl = SHIM_PATH;
@@ -89,7 +90,11 @@ class Html5GameServer {
             if (text.startsWith("\uFEFF")) text = text.substring(1);
             String main = new org.json.JSONObject(text).optString("main", "index.js").replace('\\', '/');
             while (main.startsWith("./") || main.startsWith("/")) main = main.substring(main.startsWith("./") ? 2 : 1);
-            return main.isEmpty() ? "index.js" : main;
+            if (main.isEmpty()) main = "index.js";
+            // NW.js games point package.json "main" at an .html page, not an Electron JS script
+            if (!main.matches("(?i).*\\.[cm]?js")) return null;
+            boolean exists = archive != null ? archive.getEntry(main) != null : new File(game.gameDir, main).isFile();
+            return exists ? main : null;
         }
         catch (Exception e) {
             logger.accept("package.json: " + e);
