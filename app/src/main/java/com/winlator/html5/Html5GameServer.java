@@ -59,6 +59,7 @@ class Html5GameServer {
     private final File rootDir;
     private final Html5Archive archive;
     private final Consumer<String> logger;
+    private final String shimUrl;
 
     Html5GameServer(Context context, Html5Game game, Consumer<String> logger) {
         this.context = context;
@@ -67,6 +68,33 @@ class Html5GameServer {
         this.rootDir = Html5FileBridge.canonical(game.gameDir);
         this.archive = game.getArchive();
         this.logger = logger;
+        // the shim runs an Electron game's main script; it learns which from its url
+        String main = game.engine == Html5Engine.ELECTRON ? readElectronMain() : null;
+        if (main != null) this.shimUrl = SHIM_PATH + "?electron=" + Uri.encode(main, "/");
+        else if (game.engine == Html5Engine.WEB) this.shimUrl = SHIM_PATH + "?node=0";
+        else this.shimUrl = SHIM_PATH;
+    }
+
+    private String readElectronMain() {
+        try {
+            byte[] data = null;
+            Html5Archive.Entry entry = archive != null ? archive.getEntry("package.json") : null;
+            if (entry != null) data = archive.read(entry);
+            else {
+                File file = new File(game.gameDir, "package.json");
+                if (file.isFile()) data = readAll(new FileInputStream(file));
+            }
+            if (data == null) return null;
+            String text = new String(data, StandardCharsets.UTF_8);
+            if (text.startsWith("\uFEFF")) text = text.substring(1);
+            String main = new org.json.JSONObject(text).optString("main", "index.js").replace('\\', '/');
+            while (main.startsWith("./") || main.startsWith("/")) main = main.substring(main.startsWith("./") ? 2 : 1);
+            return main.isEmpty() ? "index.js" : main;
+        }
+        catch (Exception e) {
+            logger.accept("package.json: " + e);
+            return null;
+        }
     }
 
     String getEntryUrl() {
@@ -158,7 +186,7 @@ class Html5GameServer {
      */
     private WebResourceResponse serveHtml(String path, byte[] data) {
         String html = new String(data, StandardCharsets.UTF_8);
-        String shimTag = "<script src=\"" + SHIM_PATH + "\"></script>";
+        String shimTag = "<script src=\"" + shimUrl + "\"></script>";
         Matcher head = HEAD_RE.matcher(html);
         if (head.find()) {
             html = html.substring(0, head.end()) + shimTag + html.substring(head.end());

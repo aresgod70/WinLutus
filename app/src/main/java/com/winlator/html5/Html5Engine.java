@@ -4,7 +4,10 @@ public enum Html5Engine {
     RPGMAKER_MV("RPG Maker MV"),
     RPGMAKER_MZ("RPG Maker MZ"),
     NWJS("NW.js"),
-    TYRANOSCRIPT("TyranoScript");
+    TYRANOSCRIPT("TyranoScript"),
+    ELECTRON("Electron"),
+    /** a plain web page, such as one an Electron launcher serves from next to the exe */
+    WEB("HTML5");
 
     public final String title;
 

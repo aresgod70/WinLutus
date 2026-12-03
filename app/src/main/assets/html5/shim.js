@@ -18,6 +18,16 @@
         catch (e) {}
     }
     var entryPath = decodeURIComponent(location.pathname);
+    // Electron game: the server names its main script in our url
+    // a plain web page (node=0) has no Node.js either
+    var electronMain = null, withNode = true;
+    try {
+        var shimSrc = document.currentScript ? document.currentScript.src : "";
+        var shimMatch = /[?&]electron=([^&]*)/.exec(shimSrc);
+        if (shimMatch) electronMain = decodeURIComponent(shimMatch[1]);
+        if (electronMain || /[?&]node=0(&|$)/.test(shimSrc)) withNode = false;
+    }
+    catch (e) {}
     var noop = function () {};
 
     /* ---------- Buffer (just enough for fs) ---------- */
@@ -689,6 +699,61 @@
         }, {capture: true, passive: true});
     });
 
+    /* ---------- touch on desktop pages ---------- */
+
+    // Android flashes a highlight over whatever is tapped; desktop browsers don't
+    var noHighlight = document.createElement("style");
+    noHighlight.textContent = "* { -webkit-tap-highlight-color: rgba(0, 0, 0, 0); }";
+    (document.head || document.documentElement).appendChild(noHighlight);
+
+    // A touch makes mousedown and mouseup only after the finger lifts, so a
+    // desktop game that acts while the button is held (fast forward) never
+    // sees it held. For Electron games, send the mouse events as the finger
+    // goes down, moves and lifts, and drop the browser's late ones.
+    function fakeMouse(type, pointer, buttons) {
+        var target = pointer.target && pointer.target.isConnected ? pointer.target : document.elementFromPoint(pointer.clientX, pointer.clientY);
+        if (!target) return;
+        target.dispatchEvent(new MouseEvent(type, {
+            bubbles: true, cancelable: true, view: window, detail: type === "mousemove" ? 0 : 1,
+            clientX: pointer.clientX, clientY: pointer.clientY, screenX: pointer.screenX, screenY: pointer.screenY,
+            button: 0, buttons: buttons
+        }));
+    }
+
+    if (electronMain) {
+        var touchDown = false;
+        // seen first (the game may stop the pointer event), sent after the
+        // game's pointer handlers, as a browser does
+        window.addEventListener("pointerdown", function (event) {
+            if (event.pointerType === "mouse" || !event.isPrimary) return;
+            touchDown = true;
+            setTimeout(function () { fakeMouse("mousedown", event, 1); }, 0);
+        }, true);
+        window.addEventListener("pointermove", function (event) {
+            if (event.pointerType !== "mouse" && event.isPrimary && touchDown) setTimeout(function () { fakeMouse("mousemove", event, 1); }, 0);
+        }, true);
+        ["pointerup", "pointercancel"].forEach(function (type) {
+            window.addEventListener(type, function (event) {
+                if (event.pointerType === "mouse" || !event.isPrimary || !touchDown) return;
+                touchDown = false;
+                setTimeout(function () { fakeMouse("mouseup", event, 0); }, 0);
+            }, true);
+        });
+        ["mousedown", "mousemove", "mouseup", "contextmenu"].forEach(function (type) {
+            window.addEventListener(type, function (event) {
+                var caps = event.sourceCapabilities;
+                if (!event.isTrusted || !caps || !caps.firesTouchEvents) return;
+                event.stopImmediatePropagation();
+                if (type === "contextmenu") event.preventDefault();
+            }, true);
+        });
+        var noCallout = document.createElement("style");
+        // a held finger must not start selecting text: that cancels the touch
+        noCallout.textContent = "html { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }" +
+                                " input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; }";
+        (document.head || document.documentElement).appendChild(noCallout);
+    }
+
     /* ---------- right click (two-finger tap) ---------- */
 
     // x and y are fractions of the view; the click goes to the element
@@ -723,6 +788,8 @@
     if (mediaProto && mediaProto.play) {
         var realPlay = mediaProto.play;
         var reportError = function () {
+            // a game stops a sound by clearing its src; not a failure
+            if (!this.getAttribute("src") && !this.querySelector("source")) return;
             var error = this.error;
             console.error("media error " + (error ? error.code + " " + (error.message || "") : "?") + ": " + this.currentSrc);
         };
@@ -742,16 +809,293 @@
         };
     }
 
+    /* ---------- Electron ---------- */
+
+    // An Electron game is a page plus a main script that opens it in a
+    // window and a preload script that gives the page a few functions. Run
+    // the main script here with a stand-in "electron" module: its window is
+    // this page, its preload runs before the page's scripts and its IPC
+    // stays inside the page.
+    function looseObject(base) {
+        return new Proxy(base, {
+            get: function (target, name) {
+                if (name in target) return target[name];
+                if (typeof name === "symbol" || name === "then" || name === "toJSON") return undefined;
+                return function () {};
+            }
+        });
+    }
+
+    function loadModule(file, cache, builtin) {
+        file = path.resolve(file);
+        var candidates = [file, file + ".js", file + ".cjs", file + ".json", file + "/index.js"];
+        for (var i = 0; i < candidates.length; i++) {
+            var name = candidates[i];
+            if (cache[name]) return cache[name].exports;
+            var info = bridge.stat(name);
+            if (info == null || JSON.parse(info).dir) continue;
+            var text = bridge.readText(name);
+            if (text == null) continue;
+            if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+            var module = {exports: {}, id: name, filename: name, loaded: false};
+            cache[name] = module;
+            if (/\.json$/i.test(name)) {
+                module.exports = JSON.parse(text);
+                return module.exports;
+            }
+            var dirname = path.dirname(name);
+            var localRequire = function (request) {
+                if (/^\.{0,2}\//.test(request)) return loadModule(path.resolve(dirname, request), cache, builtin);
+                return builtin(request);
+            };
+            localRequire.resolve = function (request) { return path.resolve(dirname, request); };
+            var run = new Function("exports", "require", "module", "__filename", "__dirname", "process", "Buffer", "global",
+                                   text.replace(/^#!.*/, "") + "\n//# sourceURL=" + location.origin + name);
+            run.call(module.exports, module.exports, localRequire, module, name, dirname, process, Buffer, window);
+            module.loaded = true;
+            return module.exports;
+        }
+        var error = new Error("Cannot find module '" + file + "'");
+        error.code = "MODULE_NOT_FOUND";
+        throw error;
+    }
+
+    function startElectron(mainScript) {
+        var ipcMain = new EventEmitter();
+        var invokeHandlers = {};
+        var ipcRenderer = new EventEmitter();
+        var zoomFactor = 1;
+        var cssKeys = 0;
+        var packageJson = {};
+        try { packageJson = JSON.parse(bridge.readText("/package.json") || "{}"); } catch (e) {}
+
+        // Electron's zoom makes the page's viewport smaller; CSS zoom only
+        // scales, so the root also gets the size of the zoomed viewport
+        function setZoom(factor) {
+            zoomFactor = factor > 0 ? factor : 1;
+            var style = document.documentElement.style;
+            style.zoom = zoomFactor === 1 ? "" : String(zoomFactor);
+            style.width = zoomFactor === 1 ? "" : (100 / zoomFactor) + "vw";
+            style.height = zoomFactor === 1 ? "" : (100 / zoomFactor) + "vh";
+        }
+
+        function insertCss(css) {
+            var key = "winlator-css-" + (++cssKeys);
+            var style = document.createElement("style");
+            style.id = key;
+            style.textContent = css;
+            (document.head || document.documentElement).appendChild(style);
+            return key;
+        }
+
+        function display() {
+            var size = {width: window.innerWidth, height: window.innerHeight};
+            var bounds = {x: 0, y: 0, width: size.width, height: size.height};
+            return {id: 1, size: size, workAreaSize: size, bounds: bounds, workArea: bounds, scaleFactor: window.devicePixelRatio || 1, rotation: 0};
+        }
+
+        var webContents = new EventEmitter();
+        webContents.id = 1;
+        webContents.session = looseObject({});
+        webContents.executeJavaScript = function (code) {
+            return new Promise(function (resolve) { resolve((0, eval)(code)); });
+        };
+        webContents.insertCSS = function (css) { return Promise.resolve(insertCss(css)); };
+        webContents.removeInsertedCSS = function (key) { var style = document.getElementById(key); if (style) style.remove(); return Promise.resolve(); };
+        webContents.setZoomFactor = setZoom;
+        webContents.getZoomFactor = function () { return zoomFactor; };
+        webContents.setZoomLevel = function (level) { setZoom(Math.pow(1.2, level)); };
+        webContents.getZoomLevel = function () { return Math.log(zoomFactor) / Math.log(1.2); };
+        webContents.getURL = function () { return location.href; };
+        webContents.getTitle = function () { return document.title; };
+        webContents.isLoading = function () { return document.readyState !== "complete"; };
+        webContents.isDestroyed = function () { return false; };
+        webContents.reload = function () { location.reload(); };
+        webContents.send = function (channel) {
+            var args = Array.prototype.slice.call(arguments, 1);
+            ipcRenderer.emit.apply(ipcRenderer, [channel, {sender: ipcRenderer}].concat(args));
+        };
+        webContents = looseObject(webContents);
+
+        var mainWindow = null;
+
+        function loadPage(file) {
+            var target = new URL(String(file).replace(/\\/g, "/").replace(/^file:\/\/\/?[A-Za-z]:/i, "").replace(/^file:\/\//i, ""), location.origin + "/");
+            if (target.origin === location.origin && target.pathname !== location.pathname) location.replace(target.href);
+            else if (target.origin !== location.origin) location.href = target.href;
+            return Promise.resolve();
+        }
+
+        function BrowserWindow(options) {
+            options = options || {};
+            var win = new EventEmitter();
+            win.id = 1;
+            win.webContents = webContents;
+            win.loadFile = function (file) { return loadPage("/" + path.resolve(String(file)).replace(/^\/+/, "")); };
+            win.loadURL = function (url) { return loadPage(url); };
+            win.setTitle = function (title) { document.title = title; };
+            win.getTitle = function () { return document.title; };
+            win.isDestroyed = function () { return false; };
+            win.isVisible = function () { return true; };
+            win.isFullScreen = win.isMaximized = function () { return true; };
+            win.isMinimized = function () { return false; };
+            win.getContentSize = win.getSize = function () { return [window.innerWidth, window.innerHeight]; };
+            win.getBounds = win.getContentBounds = function () { return {x: 0, y: 0, width: window.innerWidth, height: window.innerHeight}; };
+            win.close = win.destroy = function () { bridge.exit(); };
+            mainWindow = looseObject(win);
+
+            var preload = options.webPreferences && options.webPreferences.preload;
+            if (preload) {
+                try { loadModule(preload, {}, rendererRequire); }
+                catch (e) { console.error("Electron preload: " + (e && e.stack || e)); }
+            }
+            if (options.title) document.title = options.title;
+            if (options.webPreferences && options.webPreferences.zoomFactor) setZoom(options.webPreferences.zoomFactor);
+            return mainWindow;
+        }
+        BrowserWindow.getAllWindows = function () { return mainWindow ? [mainWindow] : []; };
+        BrowserWindow.getFocusedWindow = function () { return mainWindow; };
+        BrowserWindow.fromWebContents = BrowserWindow.fromId = function () { return mainWindow; };
+
+        window.addEventListener("DOMContentLoaded", function () { webContents.emit("dom-ready", {}); });
+        window.addEventListener("load", function () {
+            webContents.emit("did-finish-load", {});
+            webContents.emit("did-stop-loading", {});
+            if (mainWindow) {
+                mainWindow.emit("ready-to-show", {});
+                mainWindow.emit("show", {});
+            }
+        });
+        window.addEventListener("resize", function () {
+            if (!mainWindow) return;
+            mainWindow.emit("resize", {});
+            mainWindow.emit("resized", {});
+        });
+
+        var ready = false, readyCallbacks = [];
+        var app = new EventEmitter();
+        app.isPackaged = true;
+        app.commandLine = looseObject({hasSwitch: function () { return false; }, getSwitchValue: function () { return ""; }});
+        app.whenReady = function () {
+            if (ready) return Promise.resolve();
+            return new Promise(function (resolve) { readyCallbacks.push(resolve); });
+        };
+        app.isReady = function () { return ready; };
+        app.getName = function () { return packageJson.productName || packageJson.name || document.title; };
+        app.getVersion = function () { return packageJson.version || "1.0.0"; };
+        app.getAppPath = function () { return "/"; };
+        app.getPath = function (name) { return name === "exe" ? "/game.exe" : "/"; };
+        app.getLocale = app.getSystemLocale = function () { return navigator.language || "en-US"; };
+        app.requestSingleInstanceLock = function () { return true; };
+        app.quit = app.exit = function () { bridge.exit(); };
+        app = looseObject(app);
+
+        var mainElectron = {
+            app: app, BrowserWindow: BrowserWindow, ipcMain: ipcMain,
+            screen: looseObject({
+                getPrimaryDisplay: display, getDisplayNearestPoint: display, getDisplayMatching: display,
+                getAllDisplays: function () { return [display()]; },
+                getCursorScreenPoint: function () { return {x: 0, y: 0}; },
+                on: noop
+            }),
+            shell: looseObject({openExternal: function (url) { window.open(url, "_blank"); return Promise.resolve(); }}),
+            dialog: looseObject({
+                showMessageBox: function () { return Promise.resolve({response: 0, checkboxChecked: false}); },
+                showMessageBoxSync: function () { return 0; },
+                showErrorBox: function (title, content) { console.error(title + ": " + content); }
+            }),
+            Menu: looseObject({buildFromTemplate: function () { return looseObject({}); }}),
+            globalShortcut: looseObject({}), protocol: looseObject({}), nativeTheme: looseObject({}),
+            session: {defaultSession: looseObject({})}, powerSaveBlocker: looseObject({}),
+            nativeImage: looseObject({createFromPath: function () { return looseObject({}); }})
+        };
+        ipcMain.handle = function (channel, handler) { invokeHandlers[channel] = handler; };
+        ipcMain.handleOnce = function (channel, handler) {
+            invokeHandlers[channel] = function () { delete invokeHandlers[channel]; return handler.apply(this, arguments); };
+        };
+        ipcMain.removeHandler = function (channel) { delete invokeHandlers[channel]; };
+
+        function ipcEvent() {
+            return {
+                sender: webContents, senderFrame: looseObject({}), returnValue: undefined,
+                reply: function (channel) { webContents.send.apply(webContents, arguments); }
+            };
+        }
+        ipcRenderer.send = function (channel) {
+            ipcMain.emit.apply(ipcMain, [channel, ipcEvent()].concat(Array.prototype.slice.call(arguments, 1)));
+        };
+        ipcRenderer.sendSync = function (channel) {
+            var event = ipcEvent();
+            ipcMain.emit.apply(ipcMain, [channel, event].concat(Array.prototype.slice.call(arguments, 1)));
+            return event.returnValue;
+        };
+        ipcRenderer.invoke = function (channel) {
+            var args = Array.prototype.slice.call(arguments, 1);
+            var handler = invokeHandlers[channel];
+            if (!handler) return Promise.reject(new Error("No handler registered for '" + channel + "'"));
+            return new Promise(function (resolve) { resolve(handler.apply(null, [ipcEvent()].concat(args))); });
+        };
+
+        var rendererElectron = {
+            ipcRenderer: ipcRenderer,
+            contextBridge: {
+                exposeInMainWorld: function (key, api) { window[key] = api; },
+                exposeInIsolatedWorld: function (worldId, key, api) { window[key] = api; }
+            },
+            webFrame: looseObject({
+                insertCSS: insertCss,
+                removeInsertedCSS: function (key) { var style = document.getElementById(key); if (style) style.remove(); },
+                setZoomFactor: setZoom,
+                getZoomFactor: function () { return zoomFactor; },
+                executeJavaScript: webContents.executeJavaScript
+            }),
+            shell: mainElectron.shell
+        };
+
+        function builtinRequire(modules) {
+            return function (name) {
+                name = String(name).replace(/^node:/, "");
+                if (name === "electron") return modules;
+                if (name.indexOf("electron/") === 0) return modules;
+                try { return require(name); }
+                catch (e) {
+                    // a package bundled with the game
+                    return loadModule("/node_modules/" + name, {}, builtinRequire(modules));
+                }
+            };
+        }
+        var rendererRequire = builtinRequire(rendererElectron);
+
+        process.type = "browser";
+        process.versions.electron = "30.0.0";
+        process.execPath = "/game.exe";
+        process.resourcesPath = "/resources";
+        try {
+            loadModule("/" + mainScript, {}, builtinRequire(mainElectron));
+        }
+        catch (e) {
+            console.error("Electron main script: " + (e && e.stack || e));
+        }
+        // the main script has run; Electron is ready now
+        ready = true;
+        app.emit("ready", {}, {});
+        readyCallbacks.splice(0).forEach(function (resolve) { resolve(); });
+    }
+
     /* ---------- install ---------- */
 
-    window.global = window;
-    window.require = require;
-    window.process = process;
-    window.Buffer = Buffer;
-    window.nw = nw;
+    // an Electron page or a plain web page has no Node.js of its own
+    if (withNode) {
+        window.global = window;
+        window.require = require;
+        window.process = process;
+        window.Buffer = Buffer;
+        window.nw = nw;
+    }
     window.close = function () { bridge.exit(); };
     if (!window.chrome) window.chrome = {};
     if (!window.chrome.runtime) window.chrome.runtime = {reload: function () { location.reload(); }};
 
     console.log("Winlator HTML5 runtime: " + entryPath);
+    if (electronMain && window === window.top) startElectron(electronMain);
 })();

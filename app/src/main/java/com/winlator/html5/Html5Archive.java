@@ -16,11 +16,14 @@ import java.util.Set;
 import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
 
+import org.json.JSONObject;
+
 /**
  * Read-only view of a game packed as a zip: package.nw / app.nw, or a zip
  * appended to the game's .exe (how NW.js games are often shipped). The zip
  * may start anywhere in the file; offsets are corrected for the data in
  * front of it. Only "stored" and "deflate" entries are supported.
+ * Electron's app.asar is read too: a JSON index followed by the files.
  */
 public class Html5Archive {
     private static final int EOCD_SIGNATURE = 0x06054b50;
@@ -34,14 +37,21 @@ public class Html5Archive {
         final long compressedSize;
         public final long size;
         final long localHeaderOffset;
+        /** where the data starts when known up front (asar), otherwise -1 */
+        final long dataOffset;
         public final long time;
 
         Entry(String name, int method, long compressedSize, long size, long localHeaderOffset, long time) {
+            this(name, method, compressedSize, size, localHeaderOffset, -1, time);
+        }
+
+        Entry(String name, int method, long compressedSize, long size, long localHeaderOffset, long dataOffset, long time) {
             this.name = name;
             this.method = method;
             this.compressedSize = compressedSize;
             this.size = size;
             this.localHeaderOffset = localHeaderOffset;
+            this.dataOffset = dataOffset;
             this.time = time;
         }
     }
@@ -82,6 +92,7 @@ public class Html5Archive {
     }
 
     private boolean readIndex() throws IOException {
+        if (file.getName().toLowerCase(Locale.ENGLISH).endsWith(".asar")) return readAsarIndex();
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
             long length = raf.length();
             if (length < 22) return false;
@@ -156,6 +167,61 @@ public class Html5Archive {
         return !entries.isEmpty();
     }
 
+    /**
+     * asar: a pickle holding the size of the header, then a pickle holding the
+     * JSON index; file offsets count from the end of the header.
+     */
+    private boolean readAsarIndex() throws IOException {
+        try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            if (raf.length() < 16) return false;
+            byte[] head = new byte[16];
+            raf.readFully(head);
+            if (getInt(head, 0) != 4) return false;
+            long headerSize = getInt(head, 4) & 0xffffffffL;
+            long jsonLength = getInt(head, 12) & 0xffffffffL;
+            if (jsonLength > headerSize || 8 + headerSize > raf.length() || jsonLength > 64 * 1024 * 1024) return false;
+            byte[] json = new byte[(int)jsonLength];
+            raf.readFully(json);
+            JSONObject root = new JSONObject(new String(json, StandardCharsets.UTF_8));
+            addAsarDirectory(root, "", 8 + headerSize);
+        }
+        catch (org.json.JSONException e) {
+            return false;
+        }
+        return !entries.isEmpty();
+    }
+
+    private void addAsarDirectory(JSONObject node, String dir, long base) {
+        addDirectory(dir);
+        JSONObject files = node.optJSONObject("files");
+        if (files == null) return;
+        java.util.Iterator<String> names = files.keys();
+        while (names.hasNext()) {
+            String name = names.next();
+            JSONObject child = files.optJSONObject(name);
+            if (child == null || name.isEmpty() || name.equals(".") || name.equals("..") || name.contains("/")) continue;
+            String path = dir.isEmpty() ? name : dir + "/" + name;
+            if (child.has("files")) {
+                addAsarDirectory(child, path, base);
+                continue;
+            }
+            // unpacked files live next to the archive, links are not followed
+            if (child.optBoolean("unpacked") || child.has("link") || !child.has("offset")) continue;
+            long offset;
+            try {
+                offset = Long.parseLong(child.optString("offset"));
+            }
+            catch (NumberFormatException e) {
+                continue;
+            }
+            long size = child.optLong("size", 0);
+            Entry entry = new Entry(path, 0, size, size, -1, base + offset, fileTime);
+            entries.put(path, entry);
+            entriesByLowerName.put(path.toLowerCase(Locale.ENGLISH), entry);
+            directories.get(dir).add(name);
+        }
+    }
+
     private void addDirectory(String dir) {
         if (directories.containsKey(dir)) return;
         directories.put(dir, new LinkedHashSet<>());
@@ -213,6 +279,10 @@ public class Html5Archive {
 
     public InputStream openStream(Entry entry) throws IOException {
         RandomAccessFile raf = new RandomAccessFile(file, "r");
+        if (entry.dataOffset >= 0) {
+            raf.seek(entry.dataOffset);
+            return new BoundedInputStream(raf, entry.compressedSize);
+        }
         try {
             raf.seek(entry.localHeaderOffset);
             byte[] header = new byte[30];

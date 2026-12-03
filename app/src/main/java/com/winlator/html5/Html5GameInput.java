@@ -1,6 +1,7 @@
 package com.winlator.html5;
 
 import android.os.SystemClock;
+import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.webkit.WebView;
@@ -172,7 +173,17 @@ class Html5GameInput implements InputControlsView.InputTarget {
     }
 
     private void send(int action, float x, float y, long eventTime) {
-        MotionEvent event = MotionEvent.obtain(forwardedDownTime, eventTime, action, x, y, 0);
+        // a finger on the touchscreen: the page must see a touch pointer
+        MotionEvent.PointerProperties properties = new MotionEvent.PointerProperties();
+        properties.id = 0;
+        properties.toolType = MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+        coords.x = x;
+        coords.y = y;
+        coords.pressure = 1;
+        coords.size = 1;
+        MotionEvent event = MotionEvent.obtain(forwardedDownTime, eventTime, action, 1, new MotionEvent.PointerProperties[]{properties},
+            new MotionEvent.PointerCoords[]{coords}, 0, 0, 1, 1, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
         sending = true;
         try {
             webView.dispatchTouchEvent(event);

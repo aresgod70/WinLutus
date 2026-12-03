@@ -16,15 +16,18 @@ import java.util.regex.Pattern;
 
 /**
  * Finds games the HTML5 runtime can run: RPG Maker MV/MZ, TyranoScript and
- * other NW.js games whose package.json points at an html page. The game may
- * be loose in its folder or packed in a zip (package.nw, or a zip appended
- * to the game's .exe).
+ * other NW.js games whose package.json points at an html page, and Electron
+ * games (resources/app.asar). The game may be loose in its folder or packed
+ * in a zip (package.nw, or a zip appended to the game's .exe).
  */
 public class Html5GameScanner {
     private static final int MAX_DEPTH = 2;
     private static final long MIN_PACKED_EXE_SIZE = 1024 * 1024;
     private static final Pattern TYRANO_TITLE = Pattern.compile("^\\s*;?\\s*System\\.title\\s*=\\s*\"?([^\"\\r\\n]*)\"?\\s*;?\\s*$", Pattern.MULTILINE);
     // titles engines put there by default, not the game's name
+    private static final Pattern HTML_LITERAL = Pattern.compile("['\"`]([^'\"`\\r\\n]+\\.html?)['\"`]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern HTML_TITLE = Pattern.compile("<title>([^<]*)</title>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern REQUIRE_ELECTRON = Pattern.compile("require\\(\\s*['\"]electron['\"]\\s*\\)|from\\s+['\"]electron['\"]");
     private static final String[] PLACEHOLDER_TITLES = {"tyrano system loading", "ティラノスクリプト", "tyranoscript", "now loading ..."};
 
     public static class Candidate {
@@ -128,21 +131,20 @@ public class Html5GameScanner {
         Candidate candidate = detect(dir, null, new FolderTree(dir), existing);
         if (candidate != null) return candidate;
 
-        for (File file : findPackedCandidates(dir)) {
-            Html5Archive archive = Html5Archive.open(file);
+        for (String name : findPackedCandidates(dir)) {
+            Html5Archive archive = Html5Archive.open(new File(dir, name));
             if (archive == null) continue;
-            candidate = detect(dir, file.getName(), new ArchiveTree(archive), existing);
+            candidate = detect(dir, name, new ArchiveTree(archive), existing);
             if (candidate != null) return candidate;
         }
         return null;
     }
 
-    /** package.nw / app.nw first, then the .exe files big enough to carry a game */
-    private static List<File> findPackedCandidates(File dir) {
-        List<File> files = new ArrayList<>();
-        for (String name : new String[]{"package.nw", "app.nw"}) {
-            File file = new File(dir, name);
-            if (file.isFile()) files.add(file);
+    /** package.nw / app.nw / Electron's app.asar first, then the .exe files big enough to carry a game; paths relative to dir */
+    private static List<String> findPackedCandidates(File dir) {
+        List<String> files = new ArrayList<>();
+        for (String name : new String[]{"package.nw", "app.nw", "resources/app.asar"}) {
+            if (new File(dir, name).isFile()) files.add(name);
         }
         File[] exes = dir.listFiles((parent, name) -> {
             String lower = name.toLowerCase(Locale.ENGLISH);
@@ -152,7 +154,7 @@ public class Html5GameScanner {
         if (exes != null) {
             Arrays.sort(exes, (a, b) -> Long.compare(b.length(), a.length()));
             for (File exe : exes) {
-                if (exe.length() >= MIN_PACKED_EXE_SIZE) files.add(exe);
+                if (exe.length() >= MIN_PACKED_EXE_SIZE) files.add(exe.getName());
             }
         }
         return files;
@@ -190,6 +192,28 @@ public class Html5GameScanner {
                 engine = Html5Engine.NWJS;
                 entry = main;
             }
+            else if (main.isEmpty() || !main.contains(".")) {
+                if (main.isEmpty()) main = "index.js";
+                else if (!tree.isFile(main)) main = main + ".js";
+            }
+            if (engine == null && tree.isFile(main) && main.matches("(?i).*\\.[cm]?js")) {
+                // Electron: the main script opens a page in a window
+                String script = tree.readText(main);
+                if (script != null && REQUIRE_ELECTRON.matcher(script).find()) {
+                    entry = findElectronPage(tree, main, script);
+                    if (entry != null) engine = Html5Engine.ELECTRON;
+                    else if (archive != null) {
+                        // a launcher that serves a page from a folder next to the exe
+                        FolderTree folder = new FolderTree(dir);
+                        entry = findLoosePage(folder);
+                        if (entry != null) {
+                            engine = Html5Engine.WEB;
+                            archive = null;
+                            tree = folder;
+                        }
+                    }
+                }
+            }
         }
         if (engine == null) return null;
 
@@ -216,6 +240,15 @@ public class Html5GameScanner {
             Matcher matcher = config != null ? TYRANO_TITLE.matcher(config) : null;
             if (matcher != null && matcher.find()) names.add(matcher.group(1));
         }
+        if (engine == Html5Engine.ELECTRON || engine == Html5Engine.WEB) {
+            String page = tree.readText(entry);
+            Matcher matcher = page != null ? HTML_TITLE.matcher(page) : null;
+            String pageTitle = matcher != null && matcher.find() ? android.text.Html.fromHtml(matcher.group(1)).toString() : "";
+            // a launcher's package names the launcher; the page names the game
+            if (engine == Html5Engine.WEB) names.add(pageTitle);
+            names.add(packageJson.optString("productName", ""));
+            names.add(pageTitle);
+        }
         if (packageJson != null) {
             names.add(packageJson.optString("title", ""));
             JSONObject window = packageJson.optJSONObject("window");
@@ -238,6 +271,31 @@ public class Html5GameScanner {
 
         boolean alreadyAdded = existing != null && existing.contains(Html5Game.makeKey(dir, archive, entry));
         return new Candidate(dir, archive, entry, engine, name, icon, alreadyAdded);
+    }
+
+    /** the page an Electron main script loads: the first .html it names that exists */
+    private static String findElectronPage(Tree tree, String main, String script) {
+        String mainDir = main.contains("/") ? main.substring(0, main.lastIndexOf('/') + 1) : "";
+        Matcher matcher = HTML_LITERAL.matcher(script);
+        while (matcher.find()) {
+            String name = cleanPath(matcher.group(1));
+            if (name.startsWith("http:") || name.startsWith("https:")) continue;
+            if (name.startsWith("file:")) name = cleanPath(name.substring(5));
+            for (String dir : new String[]{mainDir, "", "dist/", "build/", "app/", "src/", "renderer/"}) {
+                if (tree.isFile(dir + name)) return dir + name;
+            }
+        }
+        for (String name : new String[]{mainDir + "index.html", "index.html", "dist/index.html", "build/index.html"}) {
+            if (tree.isFile(name)) return name;
+        }
+        return null;
+    }
+
+    private static String findLoosePage(Tree tree) {
+        for (String name : new String[]{"app/index.html", "www/index.html", "html/index.html", "game/index.html", "dist/index.html", "public/index.html", "index.html"}) {
+            if (tree.isFile(name)) return name;
+        }
+        return null;
     }
 
     private static boolean isPlaceholderTitle(String title) {
