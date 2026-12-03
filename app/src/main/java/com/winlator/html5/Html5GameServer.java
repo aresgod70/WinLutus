@@ -103,7 +103,12 @@ class Html5GameServer {
     }
 
     String getEntryUrl() {
-        return "https://" + host + "/" + Uri.encode(game.entry, "/");
+        String url = "https://" + host + "/" + Uri.encode(game.entry, "/");
+        if (game.engine == Html5Engine.RPGMAKER_MV) {
+            String mode = "canvas".equals(game.renderer) ? "canvas" : "webgl";
+            url += (url.contains("?") ? "&" : "?") + mode;
+        }
+        return url;
     }
 
     boolean isGameUrl(Uri url) {

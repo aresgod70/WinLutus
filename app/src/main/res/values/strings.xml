@@ -475,6 +475,7 @@
     <string name="html5_portrait">Portrait</string>
     <string name="html5_auto">Automatic</string>
     <string name="html5_reset">Reset</string>
+    <string name="html5_webgl_renderer">WebGL renderer</string>
     <string name="mkxp_smooth_scaling">Smooth scaling</string>
     <string name="mkxp_vsync">VSync</string>
     <string name="mkxp_frame_skip">Frame skip</string>

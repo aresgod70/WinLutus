@@ -17,6 +17,35 @@
         try { Object.defineProperty(navigator, "platform", {configurable: true, get: function () { return "Win32"; }}); }
         catch (e) {}
     }
+
+    // RPG Maker MV/MZ read pixels back from 2D canvases often (text/tone/bitmaps);
+    // default willReadFrequently:true to avoid slow GPU readbacks and console spam.
+    if (window.HTMLCanvasElement && HTMLCanvasElement.prototype.getContext) {
+        var origGetContext = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (type, options) {
+            if (type === "2d") {
+                if (options == null) options = {willReadFrequently: true};
+                else if (typeof options === "object" && !("willReadFrequently" in options)) {
+                    options = Object.assign({willReadFrequently: true}, options);
+                }
+            }
+            return origGetContext.call(this, type, options);
+        };
+    }
+
+    // Older RPG Maker MV calls preventDefault() in document/window touch listeners
+    // registered with boolean useCapture; Chromium defaults those to passive:true.
+    if (window.EventTarget && EventTarget.prototype.addEventListener) {
+        var origAddEventListener = EventTarget.prototype.addEventListener;
+        EventTarget.prototype.addEventListener = function (type, listener, options) {
+            if ((type === "touchstart" || type === "touchmove") &&
+                (this === window || this === document || this === document.documentElement || this === document.body) &&
+                (options === undefined || typeof options === "boolean")) {
+                options = {capture: !!options, passive: false};
+            }
+            return origAddEventListener.call(this, type, listener, options);
+        };
+    }
     var entryPath = decodeURIComponent(location.pathname);
     // Electron game: the server names its main script in our url
     // a plain web page (node=0) has no Node.js either

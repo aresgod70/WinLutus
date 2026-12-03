@@ -44,6 +44,8 @@ public class Html5Game {
     public boolean stretch = false;
     /** taps on the screen reach the game (off: only the on-screen gamepad works) */
     public boolean touchInput = true;
+    /** RPG Maker MV renderer: "webgl" (default) or "canvas" */
+    public String renderer = "webgl";
 
     private Bitmap iconBitmap;
     private boolean iconLoaded;
@@ -176,6 +178,7 @@ public class Html5Game {
             data.put("showControls", showControls);
             data.put("stretch", stretch);
             data.put("touchInput", touchInput);
+            data.put("renderer", renderer);
             FileUtils.writeString(getFile(context), data.toString(2));
         }
         catch (JSONException e) {}
@@ -202,6 +205,7 @@ public class Html5Game {
             game.showControls = data.optBoolean("showControls", false);
             game.stretch = data.optBoolean("stretch", false);
             game.touchInput = data.optBoolean("touchInput", true);
+            game.renderer = data.optString("renderer", "webgl");
             return game;
         }
         catch (Exception e) {

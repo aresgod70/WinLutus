@@ -57,10 +57,12 @@ public class Html5GameActivity extends AppCompatActivity {
     private static final int MENU_EXIT = 4;
     private static final int MENU_TOUCH_INPUT = 5;
     private static final int MENU_RESET = 6;
+    private static final int MENU_RENDERER = 7;
     private InputControlsView inputControlsView;
     private InputControlsManager inputControlsManager;
     private WebView webView;
     private Html5Game game;
+    private Html5GameServer server;
     private String entryUrl;
     private PrintStream logStream;
 
@@ -145,7 +147,7 @@ public class Html5GameActivity extends AppCompatActivity {
                 .replace("Version/4.0 ", "").replace(" Mobile ", " "));
         }
 
-        final Html5GameServer server = new Html5GameServer(this, game, this::log);
+        server = new Html5GameServer(this, game, this::log);
         webView.addJavascriptInterface(new Html5FileBridge(this, game), "WinlatorFS");
 
         webView.setWebViewClient(new WebViewClient() {
@@ -214,6 +216,9 @@ public class Html5GameActivity extends AppCompatActivity {
         menu.add(0, MENU_CONTROLS_PROFILE, 0, R.string.html5_gamepad_profile);
         menu.add(0, MENU_TOUCH_INPUT, 0, R.string.html5_touch_input).setCheckable(true).setChecked(game.touchInput);
         menu.add(0, MENU_STRETCH, 0, R.string.html5_fullscreen).setCheckable(true).setChecked(game.stretch);
+        if (game.engine == Html5Engine.RPGMAKER_MV) {
+            menu.add(0, MENU_RENDERER, 0, R.string.html5_webgl_renderer).setCheckable(true).setChecked(!"canvas".equals(game.renderer));
+        }
         menu.add(0, MENU_RESET, 0, R.string.html5_reset);
         menu.add(0, MENU_EXIT, 0, R.string.exit);
 
@@ -243,6 +248,16 @@ public class Html5GameActivity extends AppCompatActivity {
                     game.stretch = !game.stretch;
                     game.save(this);
                     applyStretch();
+                    break;
+                case MENU_RENDERER:
+                    game.renderer = "canvas".equals(game.renderer) ? "webgl" : "canvas";
+                    game.save(this);
+                    if (server != null && webView != null) {
+                        entryUrl = server.getEntryUrl();
+                        webView.stopLoading();
+                        webView.clearHistory();
+                        webView.loadUrl(entryUrl);
+                    }
                     break;
                 case MENU_RESET:
                     if (webView != null && entryUrl != null) {
