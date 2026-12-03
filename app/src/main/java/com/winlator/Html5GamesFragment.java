@@ -11,13 +11,15 @@ import android.view.MenuInflater;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.ImageView;
+import android.widget.ListView;
 import android.widget.PopupMenu;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AlertDialog;
 import androidx.fragment.app.FragmentActivity;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -342,35 +344,40 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         }
 
         String[] labels = new String[newGames.size()];
-        final boolean[] checked = new boolean[newGames.size()];
         for (int i = 0; i < labels.length; i++) {
             ScanCandidate candidate = newGames.get(i);
             labels[i] = candidate.getName() + "  (" + candidate.getEngineTitle() + ")";
-            checked[i] = true;
         }
 
-        new AlertDialog.Builder(context)
-            .setTitle(getString(R.string.html5_games_found) + " (" + newGames.size() + ")")
-            .setMultiChoiceItems(labels, checked, (dialog, which, isChecked) -> checked[which] = isChecked)
-            .setPositiveButton(R.string.add, (dialog, which) -> {
-                int added = 0;
-                ArrayList<EvbUnpacker.Candidate> evbToExtract = new ArrayList<>();
-                for (int i = 0; i < checked.length; i++) {
-                    if (!checked[i]) continue;
-                    ScanCandidate item = newGames.get(i);
-                    if (item.isEvb()) {
-                        evbToExtract.add(item.evb);
-                    }
-                    else {
-                        item.save(context);
-                        added++;
-                    }
+        ContentDialog dialog = new ContentDialog(context);
+        dialog.setTitle(getString(R.string.html5_games_found) + " (" + newGames.size() + ")");
+        final ListView listView = dialog.findViewById(R.id.ListView);
+        listView.getLayoutParams().width = AppUtils.getPreferredDialogWidth(context);
+        listView.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+        listView.setAdapter(new ArrayAdapter<>(context, R.layout.simple_list_item_multiple_choice, labels));
+        for (int i = 0; i < labels.length; i++) listView.setItemChecked(i, true);
+        listView.setVisibility(View.VISIBLE);
+
+        Button btConfirm = dialog.findViewById(R.id.BTConfirm);
+        btConfirm.setText(R.string.add);
+        dialog.setOnConfirmCallback(() -> {
+            int added = 0;
+            ArrayList<EvbUnpacker.Candidate> evbToExtract = new ArrayList<>();
+            for (int i = 0; i < newGames.size(); i++) {
+                if (!listView.isItemChecked(i)) continue;
+                ScanCandidate item = newGames.get(i);
+                if (item.isEvb()) {
+                    evbToExtract.add(item.evb);
                 }
-                if (added > 0) refreshContent();
-                if (!evbToExtract.isEmpty()) extractAndAddEvbGames(evbToExtract);
-            })
-            .setNegativeButton(android.R.string.cancel, null)
-            .show();
+                else {
+                    item.save(context);
+                    added++;
+                }
+            }
+            if (added > 0) refreshContent();
+            if (!evbToExtract.isEmpty()) extractAndAddEvbGames(evbToExtract);
+        });
+        dialog.show();
     }
 
     private void extractAndAddEvbGames(final List<EvbUnpacker.Candidate> evbList) {
@@ -449,11 +456,18 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             items[i] = engines[i].title + "\n" + display;
         }
 
-        new AlertDialog.Builder(context)
-            .setTitle(R.string.mkxp_rtp_folders)
-            .setItems(items, (dialog, which) -> showRtpSlotActions(engines[which]))
-            .setNegativeButton(android.R.string.ok, null)
-            .show();
+        ContentDialog dialog = new ContentDialog(context);
+        dialog.setTitle(R.string.mkxp_rtp_folders);
+        final ListView listView = dialog.findViewById(R.id.ListView);
+        listView.getLayoutParams().width = AppUtils.getPreferredDialogWidth(context);
+        listView.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_list_item_1, items));
+        listView.setVisibility(View.VISIBLE);
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            dialog.dismiss();
+            showRtpSlotActions(engines[position]);
+        });
+        dialog.findViewById(R.id.BTCancel).setVisibility(View.GONE);
+        dialog.show();
     }
 
     private void showRtpSlotActions(final MkxpEngine engine) {
@@ -461,19 +475,24 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         if (context == null) return;
 
         String current = MkxpRtpManager.getRtpPath(context, engine);
-        AlertDialog.Builder builder = new AlertDialog.Builder(context)
-            .setTitle(engine.title + " RTP")
-            .setMessage(current.isEmpty() ? getString(R.string.mkxp_rtp_not_set) : current)
-            .setPositiveButton(R.string.mkxp_rtp_pick, (d, w) -> pickRtpFolder(engine))
-            .setNegativeButton(android.R.string.cancel, null);
+        ContentDialog dialog = new ContentDialog(context);
+        dialog.setTitle(engine.title + " RTP");
+        dialog.setMessage(current.isEmpty() ? getString(R.string.mkxp_rtp_not_set) : current);
+        Button btConfirm = dialog.findViewById(R.id.BTConfirm);
+        btConfirm.setText(R.string.mkxp_rtp_pick);
+        dialog.setOnConfirmCallback(() -> pickRtpFolder(engine));
 
         if (!current.isEmpty()) {
-            builder.setNeutralButton(R.string.mkxp_rtp_clear, (d, w) -> {
+            Button btClear = dialog.findViewById(R.id.BTReset);
+            btClear.setText(R.string.mkxp_rtp_clear);
+            btClear.setVisibility(View.VISIBLE);
+            btClear.setOnClickListener((v) -> {
                 MkxpRtpManager.setRtpPath(context, engine, "");
+                dialog.dismiss();
                 showRtpFoldersDialog();
             });
         }
-        builder.show();
+        dialog.show();
     }
 
     private void pickRtpFolder(final MkxpEngine engine) {
@@ -558,35 +577,49 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             game.compatShim
         };
 
-        new AlertDialog.Builder(context)
-            .setTitle(R.string.mkxp_settings)
-            .setMultiChoiceItems(labels, checked, (dialog, which, isChecked) -> checked[which] = isChecked)
-            .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                game.stretch = checked[0];
-                game.smoothScaling = checked[1];
-                game.vsync = checked[2];
-                game.frameSkip = checked[3];
-                game.compatShim = checked[4];
-                game.save(context);
-            })
-            .setNegativeButton(android.R.string.cancel, null)
-            .show();
+        ContentDialog dialog = new ContentDialog(context);
+        dialog.setTitle(R.string.mkxp_settings);
+        final ListView listView = dialog.findViewById(R.id.ListView);
+        listView.getLayoutParams().width = AppUtils.getPreferredDialogWidth(context);
+        listView.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+        listView.setAdapter(new ArrayAdapter<>(context, R.layout.simple_list_item_multiple_choice, labels));
+        for (int i = 0; i < checked.length; i++) listView.setItemChecked(i, checked[i]);
+        listView.setVisibility(View.VISIBLE);
+        dialog.setOnConfirmCallback(() -> {
+            game.stretch = listView.isItemChecked(0);
+            game.smoothScaling = listView.isItemChecked(1);
+            game.vsync = listView.isItemChecked(2);
+            game.frameSkip = listView.isItemChecked(3);
+            game.compatShim = listView.isItemChecked(4);
+            game.save(context);
+        });
+        dialog.show();
     }
 
     private void showOrientationDialog(final NativeGameEntry game) {
+        final Context context = getContext();
+        if (context == null) return;
         final String[] values = {"landscape", "portrait", "auto"};
         String[] labels = {getString(R.string.html5_landscape), getString(R.string.html5_portrait), getString(R.string.html5_auto)};
         int selected = 0;
         String current = game.getOrientation();
         for (int i = 0; i < values.length; i++) if (values[i].equals(current)) selected = i;
 
-        new AlertDialog.Builder(getContext())
-            .setTitle(R.string.html5_orientation)
-            .setSingleChoiceItems(labels, selected, (dialog, which) -> {
-                game.setOrientation(getContext(), values[which]);
-                dialog.dismiss();
-            })
-            .show();
+        ContentDialog dialog = new ContentDialog(context);
+        dialog.setTitle(R.string.html5_orientation);
+        final ListView listView = dialog.findViewById(R.id.ListView);
+        listView.getLayoutParams().width = AppUtils.getPreferredDialogWidth(context);
+        listView.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+        listView.setAdapter(new ArrayAdapter<>(context, R.layout.simple_list_item_single_choice, labels));
+        listView.setItemChecked(selected, true);
+        listView.setVisibility(View.VISIBLE);
+        dialog.setOnConfirmCallback(() -> {
+            int pos = listView.getCheckedItemPosition();
+            if (pos >= 0 && pos < values.length) {
+                game.setOrientation(context, values[pos]);
+            }
+        });
+        dialog.show();
     }
 
     @Override
