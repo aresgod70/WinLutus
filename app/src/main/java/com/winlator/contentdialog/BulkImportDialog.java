@@ -34,7 +34,7 @@ public class BulkImportDialog extends ContentDialog {
     public BulkImportDialog(Context context, List<GameFolderScanner.Candidate> candidates) {
         super(context, R.layout.bulk_import_dialog);
         this.candidates = candidates;
-        setTitle("Found Games");
+        setTitle("Found Games (" + candidates.size() + ")");
 
         for (GameFolderScanner.Candidate candidate : candidates) {
             if (!candidate.alreadyAdded) selectedExes.add(candidate.exe.getAbsolutePath());

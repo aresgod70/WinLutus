@@ -350,7 +350,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         }
 
         new AlertDialog.Builder(context)
-            .setTitle(R.string.html5_games_found)
+            .setTitle(getString(R.string.html5_games_found) + " (" + newGames.size() + ")")
             .setMultiChoiceItems(labels, checked, (dialog, which, isChecked) -> checked[which] = isChecked)
             .setPositiveButton(R.string.add, (dialog, which) -> {
                 int added = 0;
