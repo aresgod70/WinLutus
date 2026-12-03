@@ -22,6 +22,7 @@ import androidx.preference.PreferenceManager;
 
 import com.winlator.R;
 import com.winlator.core.AppUtils;
+import com.winlator.core.FileUtils;
 import com.winlator.core.UnitUtils;
 import com.winlator.inputcontrols.ControlsProfile;
 import com.winlator.inputcontrols.InputControlsManager;
@@ -30,8 +31,10 @@ import com.winlator.widget.LogView;
 
 import org.libsdl.app.SDLActivity;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -66,6 +69,8 @@ public class MkxpGameActivity extends SDLActivity {
     private InputControlsManager inputControlsManager;
     private MkxpGameInput gameInput;
     private PrintStream logStream;
+    private Process logcatProcess;
+    private Thread logcatThread;
 
     private static native void nativeRequestQuit();
 
@@ -77,9 +82,12 @@ public class MkxpGameActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        openLog();
+
         String gameId = getIntent().getStringExtra(EXTRA_GAME_ID);
         game = gameId != null ? MkxpGame.findById(this, gameId) : null;
         if (game == null || !game.exists()) {
+            log("ERROR: mkxp-z game not found (id=" + gameId + ", dir=" + (game != null ? game.gameDir : null) + ")");
             super.onCreate(savedInstanceState);
             AppUtils.showToast(this, R.string.html5_game_not_found);
             finish();
@@ -87,16 +95,17 @@ public class MkxpGameActivity extends SDLActivity {
             return;
         }
 
-        openLog();
         GAME_PATH = game.gameDir.getAbsolutePath();
         try {
             File confFile = MkxpConfigWriter.write(this, game);
             CONFIG_PATH = confFile.getAbsolutePath();
             log("mkxp-z runtime: " + game.name + " (" + game.engine.title + ") dir=" + GAME_PATH + " conf=" + CONFIG_PATH);
+            String confText = FileUtils.readString(confFile);
+            if (confText != null) log("mkxp.json:\n" + confText);
         }
         catch (Exception e) {
             Log.e(TAG, "Failed to prepare mkxp-z runtime config", e);
-            log("Failed to prepare mkxp-z runtime config: " + e.getMessage());
+            log("ERROR: Failed to prepare mkxp-z runtime config: " + Log.getStackTraceString(e));
             super.onCreate(savedInstanceState);
             AppUtils.showToast(this, R.string.mkxp_launch_error);
             finish();
@@ -114,7 +123,10 @@ public class MkxpGameActivity extends SDLActivity {
 
         super.onCreate(savedInstanceState);
 
-        if (mLayout == null || mSurface == null) return;
+        if (mLayout == null || mSurface == null) {
+            log("ERROR: SDL initialization failed (mBrokenLibraries=" + SDLActivity.mBrokenLibraries + ", mLayout=" + mLayout + ", mSurface=" + mSurface + ")");
+            return;
+        }
 
         inputControlsManager = new InputControlsManager(this);
         inputControlsView = new InputControlsView(this);
@@ -346,15 +358,20 @@ public class MkxpGameActivity extends SDLActivity {
     }
 
     @Override
+    public int messageboxShowMessageBox(
+            int flags, String title, String message,
+            int[] buttonFlags, int[] buttonIds, String[] buttonTexts, int[] colors) {
+        log("SDL MessageBox [" + title + "]: " + message);
+        return super.messageboxShowMessageBox(flags, title, message, buttonFlags, buttonIds, buttonTexts, colors);
+    }
+
+    @Override
     protected void onDestroy() {
         if (gameInput != null) {
             gameInput.destroy();
             gameInput = null;
         }
-        if (logStream != null) {
-            logStream.close();
-            logStream = null;
-        }
+        closeLog();
         super.onDestroy();
         // Terminate the isolated :mkxp process cleanly so CRuby static state is never reused.
         System.exit(0);
@@ -364,18 +381,77 @@ public class MkxpGameActivity extends SDLActivity {
         SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(this);
         if (!preferences.getBoolean("save_logs_to_file", false)) return;
         try {
-            File logFile = new File(preferences.getString("log_file", LogView.getLogFile().getPath()));
-            logStream = new PrintStream(new FileOutputStream(logFile), true, "UTF-8");
+            String path = preferences.getString("log_file", LogView.getLogFile().getPath());
+            if (path == null || path.trim().isEmpty()) path = LogView.getLogFile().getPath();
+            File logFile = new File(path);
+            File parent = logFile.getParentFile();
+            if (parent != null && !parent.isDirectory()) parent.mkdirs();
+            logStream = new PrintStream(new FileOutputStream(logFile, false), true, "UTF-8");
+
+            final Thread.UncaughtExceptionHandler previousHandler = Thread.getDefaultUncaughtExceptionHandler();
+            Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+                log("UNCAUGHT EXCEPTION on " + thread.getName() + ":\n" + Log.getStackTraceString(throwable));
+                if (previousHandler != null) previousHandler.uncaughtException(thread, throwable);
+            });
+
+            startLogcatCapture();
         }
         catch (Exception e) {
+            Log.e(TAG, "Failed to open log file", e);
             logStream = null;
         }
+    }
+
+    /** Captures native mkxp-z / SDL / OpenAL / Ruby logcat output for this :mkxp process into logs.txt. */
+    private void startLogcatCapture() {
+        final int pid = android.os.Process.myPid();
+        logcatThread = new Thread(() -> {
+            try {
+                logcatProcess = new ProcessBuilder("logcat", "-v", "time", "--pid=" + pid)
+                    .redirectErrorStream(true)
+                    .start();
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(logcatProcess.getInputStream()))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        writeRawLog(line);
+                    }
+                }
+            }
+            catch (Exception e) {
+                log("logcat capture stopped: " + e.getMessage());
+            }
+        }, "MkxpLogcatCapture");
+        logcatThread.setDaemon(true);
+        logcatThread.start();
+    }
+
+    private synchronized void closeLog() {
+        if (logcatProcess != null) {
+            logcatProcess.destroy();
+            logcatProcess = null;
+        }
+        if (logcatThread != null) {
+            logcatThread.interrupt();
+            logcatThread = null;
+        }
+        if (logStream != null) {
+            logStream.flush();
+            logStream.close();
+            logStream = null;
+        }
+    }
+
+    private synchronized void writeRawLog(String line) {
+        if (logStream == null) return;
+        logStream.println(line);
+        logStream.flush();
     }
 
     private synchronized void log(String line) {
         if (logStream == null) return;
         String time = new SimpleDateFormat("HH:mm:ss", Locale.ENGLISH).format(new Date());
         logStream.println("[" + time + "]  " + line);
+        logStream.flush();
     }
 
     // ---------------------------------------------------------------------

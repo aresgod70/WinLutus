@@ -533,6 +533,35 @@
     modules["adm-zip"] = function () { throw new Error("adm-zip is not supported"); };
     modules["node:fs"] = fs; modules["node:path"] = path; modules["node:os"] = os;
 
+    // Minimal electron shim for TyranoScript Ver5 games packaged in Electron
+    // (tyrano/libs.js calls require("electron").remote.app.getAppPath() for saves)
+    var basicElectronApp = looseObject({
+        isPackaged: true,
+        getName: function () { return (nw.App.manifest && (nw.App.manifest.productName || nw.App.manifest.name)) || document.title; },
+        getVersion: function () { return (nw.App.manifest && nw.App.manifest.version) || "1.0.0"; },
+        getAppPath: function () { return "/"; },
+        getPath: function (name) { return name === "exe" ? "/game.exe" : "/"; },
+        getLocale: function () { return navigator.language || "en-US"; },
+        quit: function () { bridge.exit(); },
+        exit: function () { bridge.exit(); }
+    });
+    var basicElectronRemote = looseObject({
+        app: basicElectronApp,
+        getCurrentWindow: function () { return proxy; },
+        dialog: looseObject({
+            showMessageBox: function () { return Promise.resolve({response: 0, checkboxChecked: false}); },
+            showMessageBoxSync: function () { return 0; },
+            showErrorBox: function (title, content) { console.error(title + ": " + content); }
+        }),
+        shell: looseObject({openExternal: function (url) { window.open(url, "_blank"); return Promise.resolve(); }})
+    });
+    modules["electron"] = looseObject({
+        app: basicElectronApp,
+        remote: basicElectronRemote,
+        shell: basicElectronRemote.shell,
+        ipcRenderer: looseObject(new EventEmitter())
+    });
+
     function require(name) {
         if (Object.prototype.hasOwnProperty.call(modules, name)) return modules[name];
         // UMD plugins ask for the page's jQuery
@@ -895,8 +924,11 @@
         }
 
         var webContents = new EventEmitter();
+        var customUserAgent = navigator.userAgent;
         webContents.id = 1;
         webContents.session = looseObject({});
+        webContents.getUserAgent = function () { return customUserAgent; };
+        webContents.setUserAgent = function (ua) { customUserAgent = String(ua || navigator.userAgent); };
         webContents.executeJavaScript = function (code) {
             return new Promise(function (resolve) { resolve((0, eval)(code)); });
         };
@@ -944,6 +976,13 @@
             win.close = win.destroy = function () { bridge.exit(); };
             mainWindow = looseObject(win);
 
+            if (options.webPreferences && options.webPreferences.nodeIntegration) {
+                window.global = window;
+                window.require = rendererRequire;
+                window.process = process;
+                window.Buffer = Buffer;
+                window.__dirname = "/";
+            }
             var preload = options.webPreferences && options.webPreferences.preload;
             if (preload) {
                 try { loadModule(preload, {}, rendererRequire); }
@@ -1038,6 +1077,10 @@
 
         var rendererElectron = {
             ipcRenderer: ipcRenderer,
+            remote: Object.assign({}, mainElectron, {
+                getCurrentWindow: function () { return mainWindow || proxy; },
+                getCurrentWebContents: function () { return webContents; }
+            }),
             contextBridge: {
                 exposeInMainWorld: function (key, api) { window[key] = api; },
                 exposeInIsolatedWorld: function (worldId, key, api) { window[key] = api; }
@@ -1091,6 +1134,7 @@
         window.process = process;
         window.Buffer = Buffer;
         window.nw = nw;
+        window.__dirname = "/";
     }
     window.close = function () { bridge.exit(); };
     if (!window.chrome) window.chrome = {};

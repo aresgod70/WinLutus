@@ -28,7 +28,7 @@ public class Html5GameScanner {
     private static final Pattern HTML_LITERAL = Pattern.compile("['\"`]([^'\"`\\r\\n]+\\.html?)['\"`]", Pattern.CASE_INSENSITIVE);
     private static final Pattern HTML_TITLE = Pattern.compile("<title>([^<]*)</title>", Pattern.CASE_INSENSITIVE);
     private static final Pattern REQUIRE_ELECTRON = Pattern.compile("require\\(\\s*['\"]electron['\"]\\s*\\)|from\\s+['\"]electron['\"]");
-    private static final String[] PLACEHOLDER_TITLES = {"tyrano system loading", "ティラノスクリプト", "tyranoscript", "now loading ..."};
+    private static final String[] PLACEHOLDER_TITLES = {"tyrano system loading", "loading tyranoscript", "ティラノスクリプト", "ティラノスタジオ", "tyranoscript", "now loading ..."};
 
     public static class Candidate {
         public final File gameDir;
@@ -218,7 +218,7 @@ public class Html5GameScanner {
         if (engine == null) return null;
 
         String tyranoDir = null;
-        if (engine == Html5Engine.NWJS) {
+        if (engine == Html5Engine.NWJS || engine == Html5Engine.ELECTRON) {
             String entryDir = entry.contains("/") ? entry.substring(0, entry.lastIndexOf('/') + 1) : "";
             // some games open a small loader page that sends the browser on to html/
             for (String candidate : new String[]{entryDir, "html/"}) {
