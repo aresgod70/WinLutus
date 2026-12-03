@@ -19,3 +19,4 @@ rootfs.tzst
 /app/debug/output-metadata.json
 .idea/
 *.iml
+/temp
