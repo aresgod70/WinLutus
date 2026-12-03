@@ -24,6 +24,7 @@ import java.util.Set;
 public class EvbUnpacker {
     private static final int MAX_DEPTH = 2;
     private static final long MIN_EVB_EXE_SIZE = 2 * 1024 * 1024;
+    private static final long MIN_EVB_EXT_SIZE = 64 * 1024;
     private static final int NODE_TYPE_MAIN = 0;
     private static final int NODE_TYPE_FILE = 2;
     private static final int NODE_TYPE_FOLDER = 3;
@@ -32,13 +33,13 @@ public class EvbUnpacker {
 
     public static class Candidate {
         public final File gameDir;
-        public final File exeFile;
+        public final List<File> evbFiles;
         public final String name;
         public final String engineLabel;
 
-        Candidate(File gameDir, File exeFile, String name, String engineLabel) {
+        Candidate(File gameDir, List<File> evbFiles, String name, String engineLabel) {
             this.gameDir = gameDir;
-            this.exeFile = exeFile;
+            this.evbFiles = evbFiles;
             this.name = name;
             this.engineLabel = engineLabel;
         }
@@ -126,128 +127,188 @@ public class EvbUnpacker {
 
     public static Candidate detect(File dir) {
         if (dir == null || !dir.isDirectory()) return null;
-        File[] exes = dir.listFiles((parent, name) -> {
-            String lower = name.toLowerCase(Locale.ENGLISH);
-            return lower.endsWith(".exe") && !lower.startsWith("unins") && !lower.startsWith("setup") &&
-                   !lower.startsWith("crash") && !lower.startsWith("nwjc") && !lower.startsWith("notification_helper");
-        });
-        if (exes == null || exes.length == 0) return null;
+        File[] children = dir.listFiles(File::isFile);
+        if (children == null || children.length == 0) return null;
 
-        Arrays.sort(exes, (a, b) -> Long.compare(b.length(), a.length()));
-        for (File exe : exes) {
-            if (exe.length() < MIN_EVB_EXE_SIZE) continue;
-            String engineLabel = peekGameEngine(exe);
-            if (engineLabel != null) {
-                return new Candidate(dir, exe, dir.getName(), engineLabel + " - Enigma VB");
+        Arrays.sort(children, (a, b) -> Long.compare(b.length(), a.length()));
+        List<File> evbFiles = new ArrayList<>();
+        for (File file : children) {
+            String lower = file.getName().toLowerCase(Locale.ENGLISH);
+            if (lower.endsWith(".exe")) {
+                if (file.length() < MIN_EVB_EXE_SIZE) continue;
+                if (lower.startsWith("unins") || lower.startsWith("setup") ||
+                    lower.startsWith("crash") || lower.startsWith("nwjc") || lower.startsWith("notification_helper")) {
+                    continue;
+                }
+                if (hasEvbHeader(file)) evbFiles.add(file);
             }
+            else if (file.length() >= MIN_EVB_EXT_SIZE && startsWithEvbMagic(file)) {
+                evbFiles.add(file);
+            }
+        }
+        if (evbFiles.isEmpty()) return null;
+
+        String engineLabel = peekGameEngine(evbFiles);
+        if (engineLabel != null) {
+            return new Candidate(dir, evbFiles, dir.getName(), engineLabel + " - Enigma VB");
         }
         return null;
     }
 
-    /** Fast metadata-only peek inside an EVB .exe to detect if it contains a supported game. */
-    public static String peekGameEngine(File exeFile) {
-        try (RandomAccessFile raf = new RandomAccessFile(exeFile, "r")) {
-            List<FileEntry> entries = readEntries(raf);
-            if (entries == null || entries.isEmpty()) return null;
-
-            Map<String, FileEntry> byLower = new HashMap<>(entries.size());
-            boolean hasRgss3a = false, hasRgss2a = false, hasRgssad = false;
-            for (FileEntry e : entries) {
-                String lower = e.path.toLowerCase(Locale.ENGLISH);
-                byLower.put(lower, e);
-                if (!lower.contains("/")) {
-                    if (lower.endsWith(".rgss3a")) hasRgss3a = true;
-                    else if (lower.endsWith(".rgss2a")) hasRgss2a = true;
-                    else if (lower.endsWith(".rgssad")) hasRgssad = true;
-                }
-            }
-
-            if ((byLower.containsKey("www/js/rpg_core.js") && byLower.containsKey("www/index.html")) ||
-                (byLower.containsKey("js/rpg_core.js") && byLower.containsKey("index.html"))) {
-                return "RPG Maker MV";
-            }
-            if (byLower.containsKey("js/rmmz_core.js") && byLower.containsKey("index.html")) {
-                return "RPG Maker MZ";
-            }
-            if (byLower.containsKey("tyrano/libs.js") || byLower.containsKey("html/tyrano/libs.js")) {
-                return "TyranoScript";
-            }
-            if (byLower.containsKey("resources/app.asar")) {
-                return "Electron";
-            }
-            if (byLower.containsKey("package.json")) {
-                return "NW.js";
-            }
-            if (byLower.containsKey("data/scripts.rvdata2") || hasRgss3a) {
-                return "RPG Maker VX Ace";
-            }
-            if (byLower.containsKey("data/scripts.rvdata") || hasRgss2a) {
-                return "RPG Maker VX";
-            }
-            if (byLower.containsKey("data/scripts.rxdata") || hasRgssad) {
-                return "RPG Maker XP";
-            }
-            FileEntry gameIni = byLower.get("game.ini");
-            if (gameIni != null && gameIni.originalSize > 0 && gameIni.originalSize < 128 * 1024) {
-                byte[] iniBytes = readEntryBytes(raf, gameIni);
-                if (iniBytes != null) {
-                    String ini = new String(iniBytes, StandardCharsets.ISO_8859_1).toLowerCase(Locale.ENGLISH);
-                    if (ini.contains("rgss3") || ini.contains(".rvdata2")) return "RPG Maker VX Ace";
-                    if (ini.contains("rgss2") || ini.contains(".rvdata")) return "RPG Maker VX";
-                    if (ini.contains("rgss1") || ini.contains(".rxdata")) return "RPG Maker XP";
-                }
-            }
-            return null;
+    private static boolean startsWithEvbMagic(File file) {
+        try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            if (raf.length() < 80) return false;
+            return raf.read() == 'E' && raf.read() == 'V' && raf.read() == 'B' && raf.read() == 0;
         }
         catch (Exception e) {
-            return null;
+            return false;
         }
     }
 
+    private static boolean hasEvbHeader(File file) {
+        try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            return findEvbMagicOffset(raf) >= 0;
+        }
+        catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Fast metadata-only peek across one or more EVB files (.exe + external .dat packages). */
+    public static String peekGameEngine(List<File> evbFiles) {
+        Map<String, File> fileOwners = new HashMap<>();
+        Map<String, FileEntry> byLower = new HashMap<>();
+        boolean hasRgss3a = false, hasRgss2a = false, hasRgssad = false;
+
+        for (File evbFile : evbFiles) {
+            try (RandomAccessFile raf = new RandomAccessFile(evbFile, "r")) {
+                List<FileEntry> entries = readEntries(raf);
+                if (entries == null || entries.isEmpty()) continue;
+                for (FileEntry e : entries) {
+                    String lower = e.path.toLowerCase(Locale.ENGLISH);
+                    byLower.put(lower, e);
+                    fileOwners.put(lower, evbFile);
+                    if (!lower.contains("/")) {
+                        if (lower.endsWith(".rgss3a")) hasRgss3a = true;
+                        else if (lower.endsWith(".rgss2a")) hasRgss2a = true;
+                        else if (lower.endsWith(".rgssad")) hasRgssad = true;
+                    }
+                }
+            }
+            catch (Exception ignored) {}
+        }
+        if (byLower.isEmpty()) return null;
+
+        if ((byLower.containsKey("www/js/rpg_core.js") && byLower.containsKey("www/index.html")) ||
+            (byLower.containsKey("js/rpg_core.js") && byLower.containsKey("index.html"))) {
+            return "RPG Maker MV";
+        }
+        if (byLower.containsKey("js/rmmz_core.js") && byLower.containsKey("index.html")) {
+            return "RPG Maker MZ";
+        }
+        if (byLower.containsKey("tyrano/libs.js") || byLower.containsKey("html/tyrano/libs.js")) {
+            return "TyranoScript";
+        }
+        if (byLower.containsKey("resources/app.asar")) {
+            return "Electron";
+        }
+        if (byLower.containsKey("data/scripts.rvdata2") || hasRgss3a) {
+            return "RPG Maker VX Ace";
+        }
+        if (byLower.containsKey("data/scripts.rvdata") || hasRgss2a) {
+            return "RPG Maker VX";
+        }
+        if (byLower.containsKey("data/scripts.rxdata") || hasRgssad) {
+            return "RPG Maker XP";
+        }
+        FileEntry gameIni = byLower.get("game.ini");
+        if (gameIni != null && gameIni.originalSize > 0 && gameIni.originalSize < 128 * 1024) {
+            File owner = fileOwners.get("game.ini");
+            if (owner != null) {
+                try (RandomAccessFile raf = new RandomAccessFile(owner, "r")) {
+                    byte[] iniBytes = readEntryBytes(raf, gameIni);
+                    if (iniBytes != null) {
+                        String ini = new String(iniBytes, StandardCharsets.ISO_8859_1).toLowerCase(Locale.ENGLISH);
+                        if (ini.contains("rgss3") || ini.contains(".rvdata2")) return "RPG Maker VX Ace";
+                        if (ini.contains("rgss2") || ini.contains(".rvdata")) return "RPG Maker VX";
+                        if (ini.contains("rgss1") || ini.contains(".rxdata")) return "RPG Maker XP";
+                    }
+                }
+                catch (Exception ignored) {}
+            }
+        }
+        if (byLower.containsKey("package.json")) {
+            return "NW.js";
+        }
+        return null;
+    }
+
     /**
-     * Extracts all virtual filesystem entries from an Enigma Virtual Box .exe into outDir.
+     * Extracts all virtual filesystem entries across one or more EVB packages into outDir
+     * with combined progress. Existing files in outDir are never overwritten.
+     */
+    public static int extractAll(List<File> evbFiles, File outDir, ProgressListener listener) throws IOException {
+        List<File> validFiles = new ArrayList<>();
+        List<List<FileEntry>> allEntries = new ArrayList<>();
+        int totalFiles = 0;
+        long totalBytes = 0;
+
+        for (File evbFile : evbFiles) {
+            try (RandomAccessFile raf = new RandomAccessFile(evbFile, "r")) {
+                List<FileEntry> entries = readEntries(raf);
+                if (entries == null || entries.isEmpty()) continue;
+                validFiles.add(evbFile);
+                allEntries.add(entries);
+                totalFiles += entries.size();
+                for (FileEntry e : entries) totalBytes += e.originalSize;
+            }
+        }
+        if (totalFiles == 0) {
+            throw new IOException("No Enigma Virtual Box filesystems found");
+        }
+
+        String canonicalRoot = outDir.getCanonicalPath();
+        if (!canonicalRoot.endsWith(File.separator)) canonicalRoot += File.separator;
+
+        byte[] ioBuf = new byte[256 * 1024];
+        int extracted = 0;
+        long bytesDone = 0;
+
+        for (int fIdx = 0; fIdx < validFiles.size(); fIdx++) {
+            File evbFile = validFiles.get(fIdx);
+            List<FileEntry> entries = allEntries.get(fIdx);
+            try (RandomAccessFile raf = new RandomAccessFile(evbFile, "r")) {
+                for (FileEntry entry : entries) {
+                    File target = new File(outDir, entry.path);
+                    String canonicalTarget = target.getCanonicalPath();
+                    if (!canonicalTarget.startsWith(canonicalRoot)) {
+                        bytesDone += entry.originalSize;
+                        continue;
+                    }
+
+                    if (!target.exists()) {
+                        File parent = target.getParentFile();
+                        if (parent != null && !parent.isDirectory()) parent.mkdirs();
+                        extractEntry(raf, entry, target, ioBuf);
+                    }
+
+                    extracted++;
+                    bytesDone += entry.originalSize;
+                    if (listener != null) {
+                        listener.onProgress(extracted, totalFiles, bytesDone, totalBytes);
+                    }
+                }
+            }
+        }
+        return extracted;
+    }
+
+    /**
+     * Extracts all virtual filesystem entries from a single Enigma Virtual Box file into outDir.
      * Existing files in outDir are never overwritten (preserving existing save files).
      */
     public static int extract(File exeFile, File outDir, ProgressListener listener) throws IOException {
-        try (RandomAccessFile raf = new RandomAccessFile(exeFile, "r")) {
-            List<FileEntry> entries = readEntries(raf);
-            if (entries == null || entries.isEmpty()) {
-                throw new IOException("No Enigma Virtual Box filesystem found in " + exeFile.getName());
-            }
-
-            long totalBytes = 0;
-            for (FileEntry e : entries) totalBytes += e.originalSize;
-
-            String canonicalRoot = outDir.getCanonicalPath();
-            if (!canonicalRoot.endsWith(File.separator)) canonicalRoot += File.separator;
-
-            byte[] ioBuf = new byte[256 * 1024];
-            int extracted = 0;
-            long bytesDone = 0;
-            int totalFiles = entries.size();
-
-            for (FileEntry entry : entries) {
-                File target = new File(outDir, entry.path);
-                String canonicalTarget = target.getCanonicalPath();
-                if (!canonicalTarget.startsWith(canonicalRoot)) {
-                    bytesDone += entry.originalSize;
-                    continue;
-                }
-
-                if (!target.exists()) {
-                    File parent = target.getParentFile();
-                    if (parent != null && !parent.isDirectory()) parent.mkdirs();
-                    extractEntry(raf, entry, target, ioBuf);
-                }
-
-                extracted++;
-                bytesDone += entry.originalSize;
-                if (listener != null) {
-                    listener.onProgress(extracted, totalFiles, bytesDone, totalBytes);
-                }
-            }
-            return extracted;
-        }
+        return extractAll(java.util.Collections.singletonList(exeFile), outDir, listener);
     }
 
     private static void extractEntry(RandomAccessFile raf, FileEntry entry, File target, byte[] ioBuf) throws IOException {
@@ -501,11 +562,14 @@ public class EvbUnpacker {
      */
     private static long findEvbMagicOffset(RandomAccessFile raf) throws IOException {
         long fileLen = raf.length();
-        if (fileLen < 128) return -1;
+        if (fileLen < 80) return -1;
 
         raf.seek(0);
         byte[] dos = new byte[64];
         raf.readFully(dos);
+        // Standalone external EVB package (.dat / .evb / .pak) starts with "EVB\0" at byte 0
+        if (dos[0] == 'E' && dos[1] == 'V' && dos[2] == 'B' && dos[3] == 0) return 0L;
+        if (fileLen < 128) return -1;
         if (dos[0] != 'M' || dos[1] != 'Z') return -1;
         long peOff = getUInt32LE(dos, 60);
         if (peOff <= 0 || peOff + 24 > fileLen) return -1;

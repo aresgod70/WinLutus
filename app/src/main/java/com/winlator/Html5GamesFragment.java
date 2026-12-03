@@ -397,7 +397,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             for (final EvbUnpacker.Candidate evb : evbList) {
                 final int[] lastPercent = {-1};
                 try {
-                    EvbUnpacker.extract(evb.exeFile, evb.gameDir, (extracted, total, bytesDone, totalBytes) -> {
+                    EvbUnpacker.extractAll(evb.evbFiles, evb.gameDir, (extracted, total, bytesDone, totalBytes) -> {
                         int percent = totalBytes > 0 ? (int) (bytesDone * 100L / totalBytes) : (total > 0 ? extracted * 100 / total : 0);
                         if (percent != lastPercent[0]) {
                             lastPercent[0] = percent;
