@@ -60,6 +60,7 @@ import java.util.Locale;
 import java.util.concurrent.Executors;
 
 public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
+    private static final String PAYLOAD_SELECTION = "selection";
     private Container selectedContainerForShortcut;
     private final HashSet<Shortcut> selectedShortcuts = new HashSet<>();
     private View selectionOptionsContainer;
@@ -123,7 +124,7 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
                 selectedShortcuts.addAll(displayedShortcuts);
             }
             RecyclerView.Adapter<?> adapter = recyclerView.getAdapter();
-            if (adapter != null) adapter.notifyDataSetChanged();
+            if (adapter != null) adapter.notifyItemRangeChanged(0, displayedShortcuts.size(), PAYLOAD_SELECTION);
             if (selectionOptionsContainer != null) selectionOptionsContainer.setVisibility(selectedShortcuts.isEmpty() ? View.GONE : View.VISIBLE);
         });
 
@@ -131,7 +132,7 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
             selectedShortcuts.clear();
             selectionOptionsContainer.setVisibility(View.GONE);
             RecyclerView.Adapter<?> adapter = recyclerView.getAdapter();
-            if (adapter != null) adapter.notifyDataSetChanged();
+            if (adapter != null) adapter.notifyItemRangeChanged(0, displayedShortcuts.size(), PAYLOAD_SELECTION);
         });
 
         view.findViewById(R.id.BTRemoveSelected).setOnClickListener((v) -> {
@@ -662,6 +663,17 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         }
 
         @Override
+        public void onBindViewHolder(@NonNull ViewHolder holder, int position, @NonNull List<Object> payloads) {
+            if (!payloads.isEmpty() && payloads.contains(PAYLOAD_SELECTION)) {
+                if (holder.SelectItem != null) {
+                    holder.SelectItem.setSelected(selectedShortcuts.contains(data.get(position)));
+                }
+                return;
+            }
+            onBindViewHolder(holder, position);
+        }
+
+        @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
             final Shortcut item = data.get(position);
 
@@ -681,13 +693,25 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
             }
             else holder.runButton.setImageResource(R.drawable.icon_run);
 
-            holder.imageView.setOnClickListener((v) -> runFromShortcut(data.get(holder.getBindingAdapterPosition())));
-            holder.runButton.setOnClickListener((v) -> runFromShortcut(data.get(holder.getBindingAdapterPosition())));
-            holder.menuButton.setOnClickListener((v) -> showListItemMenu(v, data.get(holder.getBindingAdapterPosition())));
+            holder.imageView.setOnClickListener((v) -> {
+                int pos = holder.getBindingAdapterPosition();
+                if (pos != RecyclerView.NO_POSITION) runFromShortcut(data.get(pos));
+            });
+            holder.runButton.setOnClickListener((v) -> {
+                int pos = holder.getBindingAdapterPosition();
+                if (pos != RecyclerView.NO_POSITION) runFromShortcut(data.get(pos));
+            });
+            holder.menuButton.setOnClickListener((v) -> {
+                int pos = holder.getBindingAdapterPosition();
+                if (pos != RecyclerView.NO_POSITION) showListItemMenu(v, data.get(pos));
+            });
 
             if (holder.SelectItem != null) {
                 holder.SelectItem.setSelected(selectedShortcuts.contains(item));
-                holder.SelectItem.setOnClickListener((v) -> selectShortcut(data.get(holder.getBindingAdapterPosition())));
+                holder.SelectItem.setOnClickListener((v) -> {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) selectShortcut(pos, data.get(pos));
+                });
             }
         }
 
@@ -802,14 +826,14 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
             });
             listItemMenu.show();
         }
-        private void selectShortcut(final Shortcut shortcut){
+        private void selectShortcut(int position, final Shortcut shortcut){
             if (selectedShortcuts.contains(shortcut)) {
                 selectedShortcuts.remove(shortcut);
             }
             else {
                 selectedShortcuts.add(shortcut);
             }
-            notifyDataSetChanged();
+            notifyItemChanged(position, PAYLOAD_SELECTION);
             if (selectionOptionsContainer != null) selectionOptionsContainer.setVisibility(selectedShortcuts.isEmpty() ? View.GONE : View.VISIBLE);
         }
         private void runFromShortcut(Shortcut shortcut) {
