@@ -316,7 +316,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         HashSet<String> keys = new HashSet<>();
         for (NativeGameEntry game : games) keys.add(game.getSelectionKey());
         selectedIds.retainAll(keys);
-        int pad = viewStyle == ViewStyle.GRID ? (int) UnitUtils.dpToPx(4) : 0;
+        int pad = viewStyle == ViewStyle.GRID ? (int) UnitUtils.dpToPx(8) : 0;
         recyclerView.setPadding(pad, pad, pad, pad);
         recyclerView.setClipToPadding(false);
         recyclerView.setAdapter(new GamesAdapter(games));

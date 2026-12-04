@@ -3,7 +3,10 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:padding="5dp">
+    android:paddingLeft="10dp"
+    android:paddingTop="8dp"
+    android:paddingRight="10dp"
+    android:paddingBottom="8dp">
 
     <androidx.cardview.widget.CardView
         android:id="@+id/CardView"
@@ -25,7 +28,7 @@
             <FrameLayout
                 android:id="@+id/FLCover"
                 android:layout_width="match_parent"
-                android:layout_height="184dp"
+                android:layout_height="215dp"
                 android:background="?attr/colorPrimarySurface"
                 android:clickable="true"
                 android:focusable="true"
