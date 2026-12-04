@@ -1703,6 +1703,36 @@ def patch_android_exit(root: pathlib.Path) -> None:
     print(f"Patched {path} (use _exit in TVPExitApplication)")
 
 
+def patch_transition_fallback(root: pathlib.Path) -> None:
+    path = root / "cpp" / "core" / "visual" / "TransIntf.cpp"
+    text = path.read_text(encoding="utf-8")
+    if "falling back to crossfade" in text:
+        return
+
+    old_block = """    if(!holder) {
+        static bool showed = false;
+        if(!showed) {
+            TVPShowSimpleMessageBox(
+                TVPFormatMessage(TVPCannotFindTransHander, name),
+                TJS_W("Warning"));
+            showed = true;
+        }
+        holder = TVPTransHandlerProviders.Find(TJS_W("crossfade"));
+    }"""
+    new_block = """    if(!holder) {
+        // Optional Windows extrans.dll handlers (turn, wave, mosaic, ripple,
+        // rotatezoom, etc.) are unavailable on Android; log once and fall back
+        // silently to crossfade instead of interrupting gameplay with a dialog.
+        TVPAddLog(TVPFormatMessage(TVPCannotFindTransHander, name) +
+                  TJS_W(" (falling back to crossfade)"));
+        holder = TVPTransHandlerProviders.Find(TJS_W("crossfade"));
+    }"""
+    if old_block not in text:
+        raise RuntimeError(f"Expected missing transition handler block in {path}")
+    path.write_text(text.replace(old_block, new_block, 1), encoding="utf-8")
+    print(f"Patched {path} (silent crossfade fallback for missing transitions)")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sources.py <krkr2_source_dir>")
@@ -1715,6 +1745,7 @@ def main() -> None:
     patch_android_window_props(root)
     patch_android_multi_window(root)
     patch_android_exit(root)
+    patch_transition_fallback(root)
 
 
 if __name__ == "__main__":
