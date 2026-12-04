@@ -12,8 +12,13 @@ import com.winlator.core.GeneralComponents;
 import com.winlator.core.TarCompressorUtils;
 
 import java.io.File;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * Manages shared RTP folders (RPG Maker XP / VX / VX Ace), Ruby 3.1 stdlib
@@ -123,21 +128,41 @@ public class MkxpRtpManager {
     /**
      * Symlinks Android's CJK and fallback system fonts into <filesDir>/mkxp/sysfonts/Fonts/
      * so mkxp-z's PhysFS font scanner discovers them and fontSub can map Windows font names.
+     *
+     * Note: mkxp-z's FileSystem::initFontSets only enumerates .ttf and .otf files, ignoring .ttc.
+     * FreeType/SDL_ttf opens .ttc collections regardless of filename, so .ttc fonts are symlinked
+     * with a .ttf extension.
      */
     private static void ensureSysFonts(Context context) {
         File fontsDir = new File(getSysFontsRtpDir(context), "Fonts");
         if (!fontsDir.isDirectory()) fontsDir.mkdirs();
 
+        // Remove stale .ttc symlinks created by earlier versions (ignored by mkxp-z).
+        File[] existing = fontsDir.listFiles();
+        if (existing != null) {
+            for (File f : existing) {
+                if (f.getName().toLowerCase(Locale.ENGLISH).endsWith(".ttc")) {
+                    f.delete();
+                }
+            }
+        }
+
         String[] candidates = {
             "/system/fonts/NotoSansCJK-Regular.ttc",
             "/system/fonts/NotoSerifCJK-Regular.ttc",
+            "/system/fonts/NotoSansJP-Regular.otf",
+            "/system/fonts/NotoSansSC-Regular.otf",
             "/system/fonts/DroidSansFallback.ttf",
             "/system/fonts/Roboto-Regular.ttf"
         };
         for (String fontPath : candidates) {
             File src = new File(fontPath);
             if (!src.isFile()) continue;
-            File link = new File(fontsDir, src.getName());
+            String linkName = src.getName();
+            if (linkName.toLowerCase(Locale.ENGLISH).endsWith(".ttc")) {
+                linkName = linkName.substring(0, linkName.length() - 4) + ".ttf";
+            }
+            File link = new File(fontsDir, linkName);
             if (link.exists()) continue;
             try {
                 Os.symlink(src.getAbsolutePath(), link.getAbsolutePath());
@@ -148,15 +173,168 @@ public class MkxpRtpManager {
         }
     }
 
-    /** Returns the primary CJK font family name available via sysfonts, or null. */
-    public static String getPrimaryCjkFontFamily() {
-        if (new File("/system/fonts/NotoSansCJK-Regular.ttc").isFile()) {
-            return "Noto Sans CJK JP";
+    /**
+     * Returns the real face-0 font family name of the primary CJK system font available via
+     * sysfonts (reading its OpenType name table so CN/JP/global ROM variants all match
+     * TTF_FontFaceFamilyName exactly), or falls back to a CJK font in RTP dirs, or null.
+     */
+    public static String getPrimaryCjkFontFamily(List<String> rtpDirs) {
+        String[] systemCandidates = {
+            "/system/fonts/NotoSansCJK-Regular.ttc",
+            "/system/fonts/NotoSansJP-Regular.otf",
+            "/system/fonts/NotoSansSC-Regular.otf",
+            "/system/fonts/DroidSansFallback.ttf"
+        };
+        for (String path : systemCandidates) {
+            File f = new File(path);
+            if (!f.isFile()) continue;
+            String family = readFontFamilyName(f);
+            if (family != null && !family.isEmpty()) {
+                return family;
+            }
         }
-        if (new File("/system/fonts/DroidSansFallback.ttf").isFile()) {
-            return "Droid Sans Fallback";
+
+        if (rtpDirs != null) {
+            for (String rtpDir : rtpDirs) {
+                Set<String> families = collectFontFamilies(new File(rtpDir));
+                for (String preferred : new String[]{"VL Gothic", "VL PGothic", "UmePlus Gothic"}) {
+                    for (String fam : families) {
+                        if (fam.equalsIgnoreCase(preferred)) return fam;
+                    }
+                }
+                if (!families.isEmpty()) {
+                    return families.iterator().next();
+                }
+            }
         }
         return null;
+    }
+
+    /** Scans a game or RTP root directory's Fonts/ folder for TTF/OTF family names. */
+    public static Set<String> collectFontFamilies(File rootDir) {
+        Set<String> families = new LinkedHashSet<>();
+        if (rootDir == null || !rootDir.isDirectory()) return families;
+        File[] children = rootDir.listFiles();
+        if (children == null) return families;
+        for (File child : children) {
+            if (child.isDirectory() && child.getName().equalsIgnoreCase("Fonts")) {
+                File[] fonts = child.listFiles();
+                if (fonts == null) continue;
+                for (File f : fonts) {
+                    if (!f.isFile()) continue;
+                    String low = f.getName().toLowerCase(Locale.ENGLISH);
+                    if (low.endsWith(".ttf") || low.endsWith(".otf")) {
+                        String fam = readFontFamilyName(f);
+                        if (fam != null && !fam.isEmpty()) {
+                            families.add(fam);
+                        }
+                    }
+                }
+            }
+        }
+        return families;
+    }
+
+    /**
+     * Reads the face-0 OpenType/TrueType/TTC Font Family Name (nameID 1) matching FreeType's
+     * TTF_FontFaceFamilyName().
+     */
+    public static String readFontFamilyName(File fontFile) {
+        if (fontFile == null || !fontFile.isFile()) return null;
+        try (RandomAccessFile raf = new RandomAccessFile(fontFile, "r")) {
+            long fileLen = raf.length();
+            if (fileLen < 12) return null;
+
+            int tag = raf.readInt();
+            if (tag == 0x74746366) { // "ttcf" TrueType/OpenType Collection
+                raf.skipBytes(4); // majorVersion, minorVersion
+                int numFonts = raf.readInt();
+                if (numFonts <= 0) return null;
+                long face0Offset = raf.readInt() & 0xFFFFFFFFL;
+                if (face0Offset + 12 > fileLen) return null;
+                raf.seek(face0Offset);
+                tag = raf.readInt();
+            }
+
+            if (tag != 0x00010000 && tag != 0x4F54544F && tag != 0x74727565) {
+                return null;
+            }
+
+            int numTables = raf.readUnsignedShort();
+            raf.skipBytes(6); // searchRange, entrySelector, rangeShift
+
+            long nameOffset = -1;
+            long nameLength = 0;
+            for (int i = 0; i < numTables; i++) {
+                if (raf.getFilePointer() + 16 > fileLen) break;
+                int tableTag = raf.readInt();
+                raf.skipBytes(4); // checkSum
+                long offset = raf.readInt() & 0xFFFFFFFFL;
+                long length = raf.readInt() & 0xFFFFFFFFL;
+                if (tableTag == 0x6E616D65) { // "name"
+                    nameOffset = offset;
+                    nameLength = length;
+                    break;
+                }
+            }
+            if (nameOffset < 0 || nameOffset + 6 > fileLen) return null;
+
+            raf.seek(nameOffset);
+            raf.readUnsignedShort(); // format
+            int count = raf.readUnsignedShort();
+            int stringStorageOffset = raf.readUnsignedShort();
+
+            int bestPriority = -1;
+            int bestPlatform = -1;
+            int bestLength = 0;
+            int bestStrOffset = 0;
+
+            for (int i = 0; i < count; i++) {
+                if (raf.getFilePointer() + 12 > fileLen) break;
+                int platformId = raf.readUnsignedShort();
+                int encodingId = raf.readUnsignedShort();
+                int languageId = raf.readUnsignedShort();
+                int nameId = raf.readUnsignedShort();
+                int length = raf.readUnsignedShort();
+                int offset = raf.readUnsignedShort();
+
+                if (nameId != 1 || length <= 0 || length > 512) continue;
+
+                int priority = -1;
+                if (platformId == 3 && (encodingId == 1 || encodingId == 10)) {
+                    priority = (languageId == 0x0409) ? 4 : 3;
+                }
+                else if (platformId == 1 && encodingId == 0) {
+                    priority = (languageId == 0) ? 2 : 1;
+                }
+                else if (platformId == 0) {
+                    priority = 2;
+                }
+
+                if (priority > bestPriority) {
+                    bestPriority = priority;
+                    bestPlatform = platformId;
+                    bestLength = length;
+                    bestStrOffset = offset;
+                }
+            }
+
+            if (bestPriority < 0) return null;
+            long pos = nameOffset + stringStorageOffset + bestStrOffset;
+            if (pos + bestLength > fileLen || pos > nameOffset + nameLength) return null;
+
+            raf.seek(pos);
+            byte[] buf = new byte[bestLength];
+            raf.readFully(buf);
+            String family = (bestPlatform == 3 || bestPlatform == 0)
+                    ? new String(buf, StandardCharsets.UTF_16BE)
+                    : new String(buf, StandardCharsets.ISO_8859_1);
+            family = family.trim();
+            return family.isEmpty() ? null : family;
+        }
+        catch (Exception e) {
+            return null;
+        }
     }
 
     /**

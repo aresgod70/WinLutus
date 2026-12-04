@@ -193,3 +193,60 @@ class Win32API
     (INI_CACHE[path][section.downcase] || {})[key.downcase]
   end
 end
+
+# Ensure missing Windows/Japanese font names fall back to an installed CJK font
+# instead of mkxp-z's built-in Latin-only Liberation font (which renders CJK as squares).
+if defined?(Font)
+  class Font
+    WINLATOR_CJK_CANDIDATES = [
+      "__winlator_cjk__",
+      "VL Gothic",
+      "VL PGothic",
+      "UmePlus Gothic",
+      "Noto Sans CJK JP",
+      "Noto Sans CJK SC",
+      "Noto Sans CJK TC",
+      "Noto Sans CJK KR",
+      "Droid Sans Fallback"
+    ].freeze
+
+    def self.__winlator_cjk_fallback
+      return @__winlator_cjk_fallback if defined?(@__winlator_cjk_fallback)
+      @__winlator_cjk_fallback = WINLATOR_CJK_CANDIDATES.find { |n| Font.exist?(n) rescue false }
+    end
+
+    def self.__winlator_with_cjk_fallback(names)
+      fb = __winlator_cjk_fallback
+      return names unless fb
+      list = names.is_a?(Array) ? names : [names]
+      return names if list.any? { |n| n.is_a?(String) && (Font.exist?(n) rescue false) }
+      list + [fb]
+    end
+
+    class << self
+      alias_method :__winlator_orig_default_name=, :default_name=
+      def default_name=(names)
+        send(:__winlator_orig_default_name=, __winlator_with_cjk_fallback(names))
+      end
+    end
+
+    alias_method :__winlator_orig_initialize, :initialize
+    def initialize(*args)
+      if !args.empty? && !args[0].nil?
+        args[0] = Font.__winlator_with_cjk_fallback(args[0])
+      end
+      __winlator_orig_initialize(*args)
+    end
+
+    alias_method :__winlator_orig_name=, :name=
+    def name=(names)
+      send(:__winlator_orig_name=, Font.__winlator_with_cjk_fallback(names))
+    end
+  end
+
+  begin
+    Font.default_name = Font.default_name
+  rescue StandardError
+    nil
+  end
+end

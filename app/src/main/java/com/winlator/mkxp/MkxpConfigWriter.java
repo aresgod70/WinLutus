@@ -8,28 +8,56 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * Writes the runtime launcher config JSON passed to mkxp-z via --conf=<path>.
  * Keys match mkxp-z's src/config.cpp exactly.
  */
 public class MkxpConfigWriter {
+    public static final String WINLATOR_CJK_ALIAS = "__winlator_cjk__";
+
     private static final String[] CJK_SUBSTITUTE_FONTS = {
         "MS Gothic",
         "MS PGothic",
         "MS Mincho",
         "MS PMincho",
+        "MS UI Gothic",
         "VL Gothic",
+        "VL PGothic",
         "UmePlus Gothic",
+        "UmePlus P Gothic",
         "Meiryo",
         "Meiryo UI",
         "Yu Gothic",
-        "MS UI Gothic",
+        "Yu Mincho",
         "SimSun",
+        "NSimSun",
         "SimHei",
+        "Microsoft YaHei",
         "Gulim",
-        "Batang"
+        "Batang",
+        "Malgun Gothic",
+        "Arial",
+        "Tahoma",
+        "Verdana",
+        "Courier New",
+        "ＭＳ ゴシック",
+        "ＭＳ Ｐゴシック",
+        "ＭＳ 明朝",
+        "ＭＳ Ｐ明朝",
+        "メイリオ",
+        "游ゴシック",
+        "游明朝",
+        "ヒラギノ角ゴ ProN",
+        "HG丸ｺﾞｼｯｸM-PRO",
+        "HGP創英角ｺﾞｼｯｸUB",
+        "宋体",
+        "黑体",
+        "微软雅黑"
     };
 
     public static File write(Context context, MkxpGame game) throws Exception {
@@ -76,11 +104,25 @@ public class MkxpConfigWriter {
         }
 
         // CJK font substitutions (mkxp-z format: "FromFamily>ToFamily").
-        // Skip overriding VL Gothic / bundled fonts when the game ships its own Fonts/ directory.
-        String cjkFamily = MkxpRtpManager.getPrimaryCjkFontFamily();
-        if (cjkFamily != null && !hasBundledFonts(game.gameDir)) {
+        // Only substitute families not already physically shipped in the game's or RTP's Fonts/ dir
+        // so bundled/RTP fonts (e.g. VL Gothic, UmePlus Gothic, custom pixel fonts) remain native.
+        String cjkFamily = MkxpRtpManager.getPrimaryCjkFontFamily(rtpDirs);
+        if (cjkFamily != null && !cjkFamily.isEmpty()) {
+            Set<String> presentLower = new HashSet<>();
+            for (String fam : MkxpRtpManager.collectFontFamilies(game.gameDir)) {
+                presentLower.add(fam.toLowerCase(Locale.ENGLISH));
+            }
+            for (String rtpDir : rtpDirs) {
+                for (String fam : MkxpRtpManager.collectFontFamilies(new File(rtpDir))) {
+                    presentLower.add(fam.toLowerCase(Locale.ENGLISH));
+                }
+            }
+
             JSONArray fontSubs = new JSONArray();
+            fontSubs.put(WINLATOR_CJK_ALIAS + ">" + cjkFamily);
             for (String winFont : CJK_SUBSTITUTE_FONTS) {
+                if (winFont.equalsIgnoreCase(cjkFamily)) continue;
+                if (presentLower.contains(winFont.toLowerCase(Locale.ENGLISH))) continue;
                 fontSubs.put(winFont + ">" + cjkFamily);
             }
             conf.put("fontSub", fontSubs);
@@ -116,25 +158,5 @@ public class MkxpConfigWriter {
 
         FileUtils.writeString(configFile, conf.toString(2));
         return configFile;
-    }
-
-    private static boolean hasBundledFonts(File gameDir) {
-        if (gameDir == null || !gameDir.isDirectory()) return false;
-        File[] children = gameDir.listFiles();
-        if (children == null) return false;
-        for (File child : children) {
-            if (child.isDirectory() && child.getName().equalsIgnoreCase("Fonts")) {
-                File[] fonts = child.listFiles();
-                if (fonts != null) {
-                    for (File f : fonts) {
-                        String name = f.getName().toLowerCase(java.util.Locale.ENGLISH);
-                        if (f.isFile() && (name.endsWith(".ttf") || name.endsWith(".otf") || name.endsWith(".ttc"))) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        return false;
     }
 }
