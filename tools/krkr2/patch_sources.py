@@ -218,6 +218,146 @@ def patch_android_main(root: pathlib.Path) -> None:
     print(f"Patched {path}")
 
 
+def patch_android_window_props(root: pathlib.Path) -> None:
+    sdl_host = root / "cpp" / "core" / "environ" / "sdl3" / "SdlHost.cpp"
+    text = sdl_host.read_text(encoding="utf-8")
+    if "requestedFullScreen" not in text:
+        old_fields = """#ifdef __ANDROID__
+            int requestedLeft = 0, requestedTop = 0;"""
+        new_fields = """#ifdef __ANDROID__
+            int requestedLeft = 0, requestedTop = 0;
+            bool requestedFullScreen = false;
+            bool requestedStayOnTop = false;
+            bool requestedFocusable = true;"""
+        if old_fields not in text:
+            raise RuntimeError(f"Expected Android field block in {sdl_host}")
+        text = text.replace(old_fields, new_fields, 1)
+
+        old_methods = """            void SetBorderStyle(tTVPBorderStyle style) override {
+                if(style < bsNone || style > bsSizeToolWin)
+                    TVPThrowExceptionMessage(
+                        TJS_W("Invalid window border style"));
+                check(SDL_SetWindowBordered(window.get(), style != bsNone));
+                check(SDL_SetWindowResizable(window.get(),
+                                             style == bsSizeable ||
+                                                 style == bsSizeToolWin));
+                borderStyle = style;
+            }
+            tTVPBorderStyle GetBorderStyle() const override {
+                return borderStyle;
+            }
+            void SetStayOnTop(bool enabled) override {
+                check(SDL_SetWindowAlwaysOnTop(window.get(), enabled));
+            }
+            bool GetStayOnTop() const override {
+                return SDL_GetWindowFlags(window.get()) &
+                    SDL_WINDOW_ALWAYS_ON_TOP;
+            }
+            void SetFullScreenMode(bool enabled) override {
+                check(SDL_SetWindowFullscreen(window.get(), enabled));
+                dirty = true;
+            }
+            bool GetFullScreenMode() const override {
+                return SDL_GetWindowFlags(window.get()) & SDL_WINDOW_FULLSCREEN;
+            }
+            void SetFocusable(bool enabled) override {
+                check(SDL_SetWindowFocusable(window.get(), enabled));
+            }
+            bool GetFocusable() const override {
+                return !(SDL_GetWindowFlags(window.get()) &
+                         SDL_WINDOW_NOT_FOCUSABLE);
+            }"""
+
+        new_methods = """            void SetBorderStyle(tTVPBorderStyle style) override {
+                if(style < bsNone || style > bsSizeToolWin)
+                    TVPThrowExceptionMessage(
+                        TJS_W("Invalid window border style"));
+#ifndef __ANDROID__
+                check(SDL_SetWindowBordered(window.get(), style != bsNone));
+                check(SDL_SetWindowResizable(window.get(),
+                                             style == bsSizeable ||
+                                                 style == bsSizeToolWin));
+#endif
+                borderStyle = style;
+            }
+            tTVPBorderStyle GetBorderStyle() const override {
+                return borderStyle;
+            }
+            void SetStayOnTop(bool enabled) override {
+#ifdef __ANDROID__
+                requestedStayOnTop = enabled;
+#else
+                check(SDL_SetWindowAlwaysOnTop(window.get(), enabled));
+#endif
+            }
+            bool GetStayOnTop() const override {
+#ifdef __ANDROID__
+                return requestedStayOnTop;
+#else
+                return SDL_GetWindowFlags(window.get()) &
+                    SDL_WINDOW_ALWAYS_ON_TOP;
+#endif
+            }
+            void SetFullScreenMode(bool enabled) override {
+#ifdef __ANDROID__
+                requestedFullScreen = enabled;
+                dirty = true;
+#else
+                check(SDL_SetWindowFullscreen(window.get(), enabled));
+                dirty = true;
+#endif
+            }
+            bool GetFullScreenMode() const override {
+#ifdef __ANDROID__
+                return requestedFullScreen;
+#else
+                return SDL_GetWindowFlags(window.get()) & SDL_WINDOW_FULLSCREEN;
+#endif
+            }
+            void SetFocusable(bool enabled) override {
+#ifdef __ANDROID__
+                requestedFocusable = enabled;
+#else
+                check(SDL_SetWindowFocusable(window.get(), enabled));
+#endif
+            }
+            bool GetFocusable() const override {
+#ifdef __ANDROID__
+                return requestedFocusable;
+#else
+                return !(SDL_GetWindowFlags(window.get()) &
+                         SDL_WINDOW_NOT_FOCUSABLE);
+#endif
+            }"""
+        if old_methods not in text:
+            raise RuntimeError(f"Expected window setter block in {sdl_host}")
+        text = text.replace(old_methods, new_methods, 1)
+        sdl_host.write_text(text, encoding="utf-8")
+        print(f"Patched {sdl_host}")
+
+    win_impl = root / "cpp" / "core" / "visual" / "impl" / "WindowImpl.cpp"
+    wtext = win_impl.read_text(encoding="utf-8")
+    old_guard = """void tTJSNI_Window::FullScreenGuard() const {
+    if(_form) {
+        if(_form->GetFullScreenMode())
+            TVPThrowExceptionMessage(TVPInvalidPropertyInFullScreen);
+    }
+}"""
+    new_guard = """void tTJSNI_Window::FullScreenGuard() const {
+#ifndef __ANDROID__
+    if(_form) {
+        if(_form->GetFullScreenMode())
+            TVPThrowExceptionMessage(TVPInvalidPropertyInFullScreen);
+    }
+#endif
+}"""
+    if "#ifndef __ANDROID__" not in wtext.split("FullScreenGuard()")[1][:160]:
+        if old_guard not in wtext:
+            raise RuntimeError(f"Expected FullScreenGuard in {win_impl}")
+        win_impl.write_text(wtext.replace(old_guard, new_guard, 1), encoding="utf-8")
+        print(f"Patched {win_impl}")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sources.py <krkr2_source_dir>")
@@ -226,6 +366,7 @@ def main() -> None:
     patch_libiconv_port(root)
     patch_native_host(root)
     patch_android_main(root)
+    patch_android_window_props(root)
 
 
 if __name__ == "__main__":
