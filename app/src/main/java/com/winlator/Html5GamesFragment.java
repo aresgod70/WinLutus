@@ -1036,7 +1036,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
                 int pad = (int) UnitUtils.dpToPx(isGridCard ? 36 : 8);
                 imageView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
                 imageView.setPadding(pad, pad, pad, pad);
-                imageView.setImageResource(R.drawable.icon_html5_game_default);
+                imageView.setImageResource(R.drawable.icon_gamepad);
             }
         }
 

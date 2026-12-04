@@ -123,7 +123,7 @@ public class Html5Game {
             if (iconBitmap != null) return iconBitmap;
         }
 
-        File cached = new File(getGamesDir(context), id + ".png");
+        File cached = new File(getGamesDir(context), id + "_icon32.png");
         if (cached.isFile()) {
             iconBitmap = BitmapFactory.decodeFile(cached.getPath());
             if (iconBitmap != null) return iconBitmap;
@@ -192,6 +192,7 @@ public class Html5Game {
         getFile(context).delete();
         File dir = getGamesDir(context);
         new File(dir, id + ".png").delete();
+        new File(dir, id + "_icon32.png").delete();
         NativeCoverArt.deleteCovers(dir, id);
     }
 

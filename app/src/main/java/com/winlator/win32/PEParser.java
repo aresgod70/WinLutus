@@ -181,45 +181,68 @@ public class PEParser {
     }
 
     private Bitmap decodeIcon(int iconIndex, boolean largeIcon, ArrayList<ImageResourceDataEntry> dataEntries) {
+        Bitmap bestBitmap = null;
+        int bestWidth = -1;
+        boolean bestIsPng = false;
+
         for (int i = 0; i < dataEntries.size(); i++) {
+            if (iconIndex >= 0 && i != iconIndex) continue;
+
             ImageResourceDataEntry dataEntry = dataEntries.get(i);
             int fileOffset = dataEntry.offsetToData - resourcesRVA + resourcesOffset;
 
             ByteBuffer iconData = readIconData(fileOffset, dataEntry.size);
-            if (iconData != null) {
-                if (ImageUtils.isPNGData(iconData)) {
-                    BitmapFactory.Options options = new BitmapFactory.Options();
-                    options.inJustDecodeBounds = true;
-                    BitmapFactory.decodeByteArray(iconData.array(), 0, iconData.limit(), options);
+            if (iconData == null) continue;
 
-                    boolean success = iconIndex >= 0 ? i == iconIndex : (largeIcon == (options.outWidth >= 32));
-                    if (success) return BitmapFactory.decodeByteArray(iconData.array(), 0, iconData.limit());
+            if (ImageUtils.isPNGData(iconData)) {
+                BitmapFactory.Options options = new BitmapFactory.Options();
+                options.inJustDecodeBounds = true;
+                BitmapFactory.decodeByteArray(iconData.array(), 0, iconData.limit(), options);
+
+                int width = options.outWidth;
+                boolean matches = iconIndex >= 0 || (largeIcon == (width >= 32));
+                if (matches && width > 0 && (width > bestWidth || (width == bestWidth && !bestIsPng))) {
+                    Bitmap decoded = BitmapFactory.decodeByteArray(iconData.array(), 0, iconData.limit());
+                    if (decoded != null) {
+                        if (iconIndex >= 0) return decoded;
+                        bestBitmap = decoded;
+                        bestWidth = width;
+                        bestIsPng = true;
+                    }
                 }
-                else {
-                    int bitmapOffset = iconData.getInt();
-                    int bmpWidth = iconData.getInt();
-                    int bmpHeight = iconData.getInt();
-                    short colorPlanes = iconData.getShort();
-                    short bitCount = iconData.getShort();
-                    int compression = iconData.getInt();
-                    int sizeImage = iconData.getInt();
-                    int xPelsPerMeter = iconData.getInt();
-                    int yPelsPerMeter = iconData.getInt();
-                    int clrUsed = iconData.getInt();
+            }
+            else if (iconData.limit() >= 40) {
+                int bitmapOffset = iconData.getInt();
+                int bmpWidth = iconData.getInt();
+                int bmpHeight = iconData.getInt();
+                short colorPlanes = iconData.getShort();
+                short bitCount = iconData.getShort();
+                int compression = iconData.getInt();
+                int sizeImage = iconData.getInt();
+                int xPelsPerMeter = iconData.getInt();
+                int yPelsPerMeter = iconData.getInt();
+                int clrUsed = iconData.getInt();
 
-                    if (bitCount == 8 && (compression != 0 || clrUsed != 0)) continue;
+                // Require 32-bit icons minimum (skip legacy 4/8/16/24-bit icons without proper alpha).
+                if (bitCount < 32 || compression != 0) continue;
+                if (bmpWidth <= 0 || bmpWidth > 512) continue;
+                if (bitmapOffset < 40 || bitmapOffset + (long)bmpWidth * bmpWidth * 4L > iconData.limit()) continue;
 
-                    boolean success = (iconIndex >= 0 ? i == iconIndex : (largeIcon == (bmpWidth >= 32))) && bitCount >= 8;
-                    if (success) {
-                        iconData.position(bitmapOffset);
-                        Bitmap bitmap = MSBitmap.decodeBuffer(bmpWidth, bmpWidth, bitCount, iconData);
-                        if (bitmap != null) return bitmap;
+                boolean matches = iconIndex >= 0 || (largeIcon == (bmpWidth >= 32));
+                if (matches && bmpWidth > bestWidth) {
+                    iconData.position(bitmapOffset);
+                    Bitmap bitmap = MSBitmap.decodeBuffer(bmpWidth, bmpWidth, bitCount, iconData);
+                    if (bitmap != null) {
+                        if (iconIndex >= 0) return bitmap;
+                        bestBitmap = bitmap;
+                        bestWidth = bmpWidth;
+                        bestIsPng = false;
                     }
                 }
             }
         }
 
-        return null;
+        return bestBitmap;
     }
 
     private Bitmap extractIcon(int iconIndex) {

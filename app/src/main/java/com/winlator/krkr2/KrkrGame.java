@@ -92,7 +92,7 @@ public class KrkrGame {
         if (iconLoaded) return iconBitmap;
         iconLoaded = true;
 
-        File cached = new File(getGamesDir(context), id + ".png");
+        File cached = new File(getGamesDir(context), id + "_icon32.png");
         if (cached.isFile()) {
             iconBitmap = BitmapFactory.decodeFile(cached.getPath());
             if (iconBitmap != null) return iconBitmap;
@@ -169,6 +169,7 @@ public class KrkrGame {
         getFile(context).delete();
         File dir = getGamesDir(context);
         new File(dir, id + ".png").delete();
+        new File(dir, id + "_icon32.png").delete();
         NativeCoverArt.deleteCovers(dir, id);
     }
 
