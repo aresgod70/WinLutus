@@ -36,6 +36,7 @@ import com.winlator.html5.Html5GameScanner;
 import com.winlator.krkr2.KrkrGame;
 import com.winlator.krkr2.KrkrGameActivity;
 import com.winlator.krkr2.KrkrGameScanner;
+import com.winlator.krkr2.KrkrPatchDialog;
 import com.winlator.mkxp.MkxpEngine;
 import com.winlator.mkxp.MkxpGame;
 import com.winlator.mkxp.MkxpGameActivity;
@@ -660,6 +661,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         }
         else if (game.isKrkr()) {
             menu.add(0, 5, 0, R.string.krkr_settings);
+            menu.add(0, 6, 0, R.string.krkr_download_patch);
         }
         menu.add(0, 3, 0, R.string.remove);
 
@@ -676,6 +678,9 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             }
             else if (itemId == 5 && game.isKrkr()) {
                 showKrkrSettingsDialog(game.krkrGame);
+            }
+            else if (itemId == 6 && game.isKrkr()) {
+                KrkrPatchDialog.show(getActivity(), game.krkrGame);
             }
             else if (itemId == 3) {
                 ContentDialog.confirm(context, R.string.html5_remove_game, () -> {
