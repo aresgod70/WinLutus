@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""
+Apply Winlator Android integration patches to a clean 2468785842/krkr2 checkout:
+  1. Shade SDL 3.4.8 JNI/Java references from org.libsdl.app -> org.libsdl3.app
+     inside vcpkg's sdl3 overlay port so it coexists with mkxp-z's SDL2 glue.
+  2. Rename NativeHost.cpp JNI exports to org.libsdl3.app.KrkrTextInput and
+     com.winlator.krkr2.KrkrGameActivity.
+  3. Namespace APK assets under assets/krkr2/ and fall back to Android system
+     CJK fonts for NotoSansCJK-Regular.ttc (saving ~19 MB of APK bloat).
+"""
+import pathlib
+import sys
+
+
+def patch_sdl3_portfile(root: pathlib.Path) -> None:
+    portfile = root / "vcpkg" / "ports" / "sdl3" / "portfile.cmake"
+    text = portfile.read_text(encoding="utf-8")
+    marker = "# Winlator: shade org.libsdl.app -> org.libsdl3.app"
+    if marker in text:
+        return
+
+    anchor = 'string(COMPARE EQUAL "${VCPKG_LIBRARY_LINKAGE}" "static" SDL_STATIC)'
+    if anchor not in text:
+        raise RuntimeError(f"Anchor not found in {portfile}")
+
+    snippet = f"""{marker}
+file(GLOB_RECURSE WINLATOR_SDL3_ANDROID_SRCS
+    "${{SOURCE_PATH}}/src/core/android/*.c"
+    "${{SOURCE_PATH}}/src/core/android/*.h"
+    "${{SOURCE_PATH}}/src/hidapi/android/*.cpp"
+    "${{SOURCE_PATH}}/src/hidapi/android/*.h"
+    "${{SOURCE_PATH}}/src/audio/android/*.c"
+    "${{SOURCE_PATH}}/src/video/android/*.c"
+    "${{SOURCE_PATH}}/src/joystick/android/*.c"
+    "${{SOURCE_PATH}}/src/sensor/android/*.c"
+    "${{SOURCE_PATH}}/src/camera/android/*.c"
+    "${{SOURCE_PATH}}/src/dialog/android/*.c"
+    "${{SOURCE_PATH}}/src/filesystem/android/*.c"
+    "${{SOURCE_PATH}}/src/locale/android/*.c"
+    "${{SOURCE_PATH}}/src/misc/android/*.c"
+    "${{SOURCE_PATH}}/src/power/android/*.c"
+    "${{SOURCE_PATH}}/src/storage/generic/*.c"
+)
+foreach(_sdl_src IN LISTS WINLATOR_SDL3_ANDROID_SRCS)
+    file(READ "${{_sdl_src}}" _sdl_content)
+    string(REPLACE "org/libsdl/app" "org/libsdl3/app" _sdl_content "${{_sdl_content}}")
+    string(REPLACE "org.libsdl.app" "org.libsdl3.app" _sdl_content "${{_sdl_content}}")
+    string(REPLACE "org_libsdl_app" "org_libsdl3_app" _sdl_content "${{_sdl_content}}")
+    file(WRITE "${{_sdl_src}}" "${{_sdl_content}}")
+endforeach()
+
+{anchor}"""
+    portfile.write_text(text.replace(anchor, snippet, 1), encoding="utf-8")
+    print(f"Patched {portfile}")
+
+
+def patch_native_host(root: pathlib.Path) -> None:
+    path = root / "cpp" / "core" / "environ" / "sdl3" / "android" / "NativeHost.cpp"
+    text = path.read_text(encoding="utf-8")
+    replacements = [
+        (
+            "Java_org_github_krkr2_GameActivity_requestGameClose",
+            "Java_com_winlator_krkr2_KrkrGameActivity_requestGameClose",
+        ),
+        (
+            "Java_org_libsdl_app_KrkrTextInput_commit",
+            "Java_org_libsdl3_app_KrkrTextInput_commit",
+        ),
+    ]
+    for old, new in replacements:
+        if new in text:
+            continue
+        if old not in text:
+            raise RuntimeError(f"Expected symbol {old} in {path}")
+        text = text.replace(old, new)
+    path.write_text(text, encoding="utf-8")
+    print(f"Patched {path}")
+
+
+def patch_android_main(root: pathlib.Path) -> None:
+    path = root / "platforms" / "android" / "cpp" / "main.cpp"
+    text = path.read_text(encoding="utf-8")
+    if '"krkr2/" + name' in text:
+        return
+
+    old_open = """        Asset Open(const std::string &name) const {
+            return { AAssetManager_open(assets, name.c_str(),
+                                        AASSET_MODE_BUFFER),
+                     AAsset_close };
+        }
+
+    public:
+        explicit ApkAssets(AAssetManager *assets) : assets(assets) {}
+
+        bool Exists(const std::string &name) const override {
+            return std::filesystem::u8path(name).is_absolute()
+                ? local.Exists(name)
+                : bool(Open(name));
+        }
+
+        bool Read(const std::string &name,
+                  const krkr::assets::Reader &reader) const override {
+            if(std::filesystem::u8path(name).is_absolute())
+                return local.Read(name, reader);
+            auto asset = Open(name);
+            if(!asset)
+                return false;
+            const auto size = AAsset_getLength64(asset.get());
+            const auto *bytes = static_cast<const unsigned char *>(
+                AAsset_getBuffer(asset.get()));
+            if(size < 0 || (!bytes && size))
+                return false;
+            reader(bytes, static_cast<std::size_t>(size));
+            return true;
+        }"""
+
+    new_open = """        Asset Open(const std::string &name) const {
+            const std::string prefixed = "krkr2/" + name;
+            if(auto *a = AAssetManager_open(assets, prefixed.c_str(),
+                                            AASSET_MODE_BUFFER)) {
+                return { a, AAsset_close };
+            }
+            return { AAssetManager_open(assets, name.c_str(),
+                                        AASSET_MODE_BUFFER),
+                     AAsset_close };
+        }
+
+        std::string FallbackSystemFont(const std::string &name) const {
+            if(name != "NotoSansCJK-Regular.ttc")
+                return {};
+            static constexpr const char *kCandidates[] = {
+                "/system/fonts/NotoSansCJK-Regular.ttc",
+                "/product/fonts/NotoSansCJK-Regular.ttc",
+                "/system_ext/fonts/NotoSansCJK-Regular.ttc",
+                "/system/fonts/NotoSansJP-Regular.otf",
+                "/system/fonts/NotoSansSC-Regular.otf",
+                "/system/fonts/DroidSansFallback.ttf",
+                "/system/fonts/Roboto-Regular.ttf",
+            };
+            for(const char *p : kCandidates) {
+                if(local.Exists(p))
+                    return p;
+            }
+            return {};
+        }
+
+    public:
+        explicit ApkAssets(AAssetManager *assets) : assets(assets) {}
+
+        bool Exists(const std::string &name) const override {
+            if(std::filesystem::u8path(name).is_absolute())
+                return local.Exists(name);
+            if(Open(name))
+                return true;
+            return !FallbackSystemFont(name).empty();
+        }
+
+        bool Read(const std::string &name,
+                  const krkr::assets::Reader &reader) const override {
+            if(std::filesystem::u8path(name).is_absolute())
+                return local.Read(name, reader);
+            auto asset = Open(name);
+            if(!asset) {
+                const auto fallback = FallbackSystemFont(name);
+                return !fallback.empty() && local.Read(fallback, reader);
+            }
+            const auto size = AAsset_getLength64(asset.get());
+            const auto *bytes = static_cast<const unsigned char *>(
+                AAsset_getBuffer(asset.get()));
+            if(size < 0 || (!bytes && size))
+                return false;
+            reader(bytes, static_cast<std::size_t>(size));
+            return true;
+        }"""
+
+    if old_open not in text:
+        raise RuntimeError(f"Expected ApkAssets block not found in {path}")
+    path.write_text(text.replace(old_open, new_open, 1), encoding="utf-8")
+    print(f"Patched {path}")
+
+
+def main() -> None:
+    if len(sys.argv) != 2:
+        raise SystemExit("Usage: patch_sources.py <krkr2_source_dir>")
+    root = pathlib.Path(sys.argv[1])
+    patch_sdl3_portfile(root)
+    patch_native_host(root)
+    patch_android_main(root)
+
+
+if __name__ == "__main__":
+    main()

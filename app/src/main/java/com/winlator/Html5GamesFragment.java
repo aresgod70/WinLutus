@@ -31,6 +31,9 @@ import com.winlator.core.FileUtils;
 import com.winlator.html5.Html5Game;
 import com.winlator.html5.Html5GameActivity;
 import com.winlator.html5.Html5GameScanner;
+import com.winlator.krkr2.KrkrGame;
+import com.winlator.krkr2.KrkrGameActivity;
+import com.winlator.krkr2.KrkrGameScanner;
 import com.winlator.mkxp.MkxpEngine;
 import com.winlator.mkxp.MkxpGame;
 import com.winlator.mkxp.MkxpGameActivity;
@@ -64,41 +67,66 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
     public static class NativeGameEntry {
         final Html5Game html5Game;
         final MkxpGame mkxpGame;
+        final KrkrGame krkrGame;
 
         NativeGameEntry(Html5Game html5Game) {
             this.html5Game = html5Game;
             this.mkxpGame = null;
+            this.krkrGame = null;
         }
 
         NativeGameEntry(MkxpGame mkxpGame) {
             this.html5Game = null;
             this.mkxpGame = mkxpGame;
+            this.krkrGame = null;
+        }
+
+        NativeGameEntry(KrkrGame krkrGame) {
+            this.html5Game = null;
+            this.mkxpGame = null;
+            this.krkrGame = krkrGame;
         }
 
         boolean isMkxp() {
             return mkxpGame != null;
         }
 
+        boolean isKrkr() {
+            return krkrGame != null;
+        }
+
         String getSelectionKey() {
-            return isMkxp() ? "mkxp:" + mkxpGame.id : "html5:" + html5Game.id;
+            if (isMkxp()) return "mkxp:" + mkxpGame.id;
+            if (isKrkr()) return "krkr2:" + krkrGame.id;
+            return "html5:" + html5Game.id;
         }
 
         String getName() {
-            return isMkxp() ? mkxpGame.name : html5Game.name;
+            if (isMkxp()) return mkxpGame.name;
+            if (isKrkr()) return krkrGame.name;
+            return html5Game.name;
         }
 
         String getEngineTitle() {
-            return isMkxp() ? mkxpGame.engine.title : html5Game.engine.title;
+            if (isMkxp()) return mkxpGame.engine.title;
+            if (isKrkr()) return KrkrGame.ENGINE_TITLE;
+            return html5Game.engine.title;
         }
 
         String getOrientation() {
-            return isMkxp() ? mkxpGame.orientation : html5Game.orientation;
+            if (isMkxp()) return mkxpGame.orientation;
+            if (isKrkr()) return krkrGame.orientation;
+            return html5Game.orientation;
         }
 
         void setOrientation(Context context, String orientation) {
             if (isMkxp()) {
                 mkxpGame.orientation = orientation;
                 mkxpGame.save(context);
+            }
+            else if (isKrkr()) {
+                krkrGame.orientation = orientation;
+                krkrGame.save(context);
             }
             else {
                 html5Game.orientation = orientation;
@@ -107,11 +135,15 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         }
 
         boolean exists() {
-            return isMkxp() ? mkxpGame.exists() : html5Game.exists();
+            if (isMkxp()) return mkxpGame.exists();
+            if (isKrkr()) return krkrGame.exists();
+            return html5Game.exists();
         }
 
         Bitmap getIcon(Context context) {
-            return isMkxp() ? mkxpGame.getIcon(context) : html5Game.getIcon(context);
+            if (isMkxp()) return mkxpGame.getIcon(context);
+            if (isKrkr()) return krkrGame.getIcon(context);
+            return html5Game.getIcon(context);
         }
 
         void remove(Context context) {
@@ -119,6 +151,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             ICON_CACHE.remove(key);
             synchronized (MISSING_ICONS) { MISSING_ICONS.remove(key); }
             if (isMkxp()) mkxpGame.remove(context);
+            else if (isKrkr()) krkrGame.remove(context);
             else html5Game.remove(context);
         }
     }
@@ -126,38 +159,52 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
     private static class ScanCandidate {
         final Html5GameScanner.Candidate html5;
         final MkxpGameScanner.Candidate mkxp;
+        final KrkrGameScanner.Candidate krkr;
         final EvbUnpacker.Candidate evb;
 
         ScanCandidate(Html5GameScanner.Candidate html5) {
             this.html5 = html5;
             this.mkxp = null;
+            this.krkr = null;
             this.evb = null;
         }
 
         ScanCandidate(MkxpGameScanner.Candidate mkxp) {
             this.html5 = null;
             this.mkxp = mkxp;
+            this.krkr = null;
+            this.evb = null;
+        }
+
+        ScanCandidate(KrkrGameScanner.Candidate krkr) {
+            this.html5 = null;
+            this.mkxp = null;
+            this.krkr = krkr;
             this.evb = null;
         }
 
         ScanCandidate(EvbUnpacker.Candidate evb) {
             this.html5 = null;
             this.mkxp = null;
+            this.krkr = null;
             this.evb = evb;
         }
 
         String getName() {
             if (evb != null) return evb.name;
+            if (krkr != null) return krkr.name;
             return mkxp != null ? mkxp.name : html5.name;
         }
 
         String getEngineTitle() {
             if (evb != null) return evb.engineLabel;
+            if (krkr != null) return KrkrGame.ENGINE_TITLE;
             return mkxp != null ? mkxp.engine.title : html5.engine.title;
         }
 
         boolean isAlreadyAdded() {
             if (evb != null) return false;
+            if (krkr != null) return krkr.alreadyAdded;
             return mkxp != null ? mkxp.alreadyAdded : html5.alreadyAdded;
         }
 
@@ -167,6 +214,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
 
         void save(Context context) {
             if (mkxp != null) MkxpGame.create(mkxp).save(context);
+            else if (krkr != null) KrkrGame.create(krkr).save(context);
             else if (html5 != null) Html5Game.create(html5).save(context);
         }
     }
@@ -234,6 +282,9 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             merged.add(new NativeGameEntry(game));
         }
         for (MkxpGame game : MkxpGame.loadAll(context)) {
+            merged.add(new NativeGameEntry(game));
+        }
+        for (KrkrGame game : KrkrGame.loadAll(context)) {
             merged.add(new NativeGameEntry(game));
         }
         merged.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
@@ -318,6 +369,8 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         for (Html5Game game : Html5Game.loadAll(activity)) existingHtml5.add(game.getKey());
         final HashSet<String> existingMkxp = new HashSet<>();
         for (MkxpGame game : MkxpGame.loadAll(activity)) existingMkxp.add(game.getKey());
+        final HashSet<String> existingKrkr = new HashSet<>();
+        for (KrkrGame game : KrkrGame.loadAll(activity)) existingKrkr.add(game.getKey());
 
         preloaderDialog.show(R.string.html5_scanning);
         Executors.newSingleThreadExecutor().execute(() -> {
@@ -328,8 +381,16 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
                 detectedDirs.add(c.gameDir.getAbsolutePath());
             }
             for (MkxpGameScanner.Candidate c : MkxpGameScanner.scan(root, existingMkxp)) {
-                candidates.add(new ScanCandidate(c));
-                detectedDirs.add(c.gameDir.getAbsolutePath());
+                if (!detectedDirs.contains(c.gameDir.getAbsolutePath())) {
+                    candidates.add(new ScanCandidate(c));
+                    detectedDirs.add(c.gameDir.getAbsolutePath());
+                }
+            }
+            for (KrkrGameScanner.Candidate c : KrkrGameScanner.scan(root, existingKrkr)) {
+                if (!detectedDirs.contains(c.gameDir.getAbsolutePath())) {
+                    candidates.add(new ScanCandidate(c));
+                    detectedDirs.add(c.gameDir.getAbsolutePath());
+                }
             }
             for (EvbUnpacker.Candidate c : EvbUnpacker.scan(root, detectedDirs)) {
                 candidates.add(new ScanCandidate(c));
@@ -402,6 +463,8 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             for (Html5Game game : Html5Game.loadAll(activity)) existingHtml5.add(game.getKey());
             final HashSet<String> existingMkxp = new HashSet<>();
             for (MkxpGame game : MkxpGame.loadAll(activity)) existingMkxp.add(game.getKey());
+            final HashSet<String> existingKrkr = new HashSet<>();
+            for (KrkrGame game : KrkrGame.loadAll(activity)) existingKrkr.add(game.getKey());
 
             int added = 0;
             final ArrayList<String> failed = new ArrayList<>();
@@ -435,7 +498,16 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
                             gameAdded = true;
                         }
                         else {
-                            failed.add(evb.name);
+                            KrkrGameScanner.Candidate krkr = KrkrGameScanner.detect(evb.gameDir, existingKrkr);
+                            if (krkr != null && !krkr.alreadyAdded) {
+                                KrkrGame.create(krkr).save(activity);
+                                existingKrkr.add(KrkrGame.makeKey(krkr.gameDir, krkr.entry));
+                                added++;
+                                gameAdded = true;
+                            }
+                            else {
+                                failed.add(evb.name);
+                            }
                         }
                     }
 
@@ -547,6 +619,9 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         if (game.isMkxp()) {
             MkxpGameActivity.start(getContext(), game.mkxpGame);
         }
+        else if (game.isKrkr()) {
+            KrkrGameActivity.start(getContext(), game.krkrGame);
+        }
         else {
             Html5GameActivity.start(getContext(), game.html5Game);
         }
@@ -561,6 +636,9 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         if (game.isMkxp()) {
             menu.add(0, 4, 0, R.string.mkxp_settings);
         }
+        else if (game.isKrkr()) {
+            menu.add(0, 5, 0, R.string.krkr_settings);
+        }
         menu.add(0, 3, 0, R.string.remove);
 
         listItemMenu.setOnMenuItemClickListener((menuItem) -> {
@@ -574,6 +652,9 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             else if (itemId == 4 && game.isMkxp()) {
                 showMkxpSettingsDialog(game.mkxpGame);
             }
+            else if (itemId == 5 && game.isKrkr()) {
+                showKrkrSettingsDialog(game.krkrGame);
+            }
             else if (itemId == 3) {
                 ContentDialog.confirm(context, R.string.html5_remove_game, () -> {
                     game.remove(context);
@@ -583,6 +664,38 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             return true;
         });
         listItemMenu.show();
+    }
+
+    private void showKrkrSettingsDialog(final KrkrGame game) {
+        final Context context = getContext();
+        if (context == null) return;
+
+        String[] labels = {
+            getString(R.string.krkr_virtual_mouse),
+            getString(R.string.krkr_show_fps),
+            getString(R.string.krkr_force_default_font)
+        };
+        final boolean[] checked = {
+            game.virtualMouse,
+            game.showFps,
+            game.forceDefaultFont
+        };
+
+        ContentDialog dialog = new ContentDialog(context);
+        dialog.setTitle(R.string.krkr_settings);
+        final ListView listView = dialog.findViewById(R.id.ListView);
+        listView.getLayoutParams().width = AppUtils.getPreferredDialogWidth(context);
+        listView.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+        listView.setAdapter(new ArrayAdapter<>(context, R.layout.simple_list_item_multiple_choice, labels));
+        for (int i = 0; i < checked.length; i++) listView.setItemChecked(i, checked[i]);
+        listView.setVisibility(View.VISIBLE);
+        dialog.setOnConfirmCallback(() -> {
+            game.virtualMouse = listView.isItemChecked(0);
+            game.showFps = listView.isItemChecked(1);
+            game.forceDefaultFont = listView.isItemChecked(2);
+            game.save(context);
+        });
+        dialog.show();
     }
 
     private void showMkxpSettingsDialog(final MkxpGame game) {

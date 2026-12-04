@@ -61,6 +61,10 @@
 -keep class org.libsdl.app.** { *; }
 -keep class com.winlator.mkxp.MkxpGameActivity { *; }
 
+# Keep shaded SDL3 Java glue and KiriKiri2 JNI callbacks
+-keep class org.libsdl3.app.** { *; }
+-keep class com.winlator.krkr2.KrkrGameActivity { *; }
+
 # Prevent obfuscation to make debugging easier
 -dontobfuscate
 

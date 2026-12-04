@@ -126,8 +126,8 @@ public class Html5GameScanner {
     }
 
     private static void scan(File dir, int depth, Set<String> existing, List<Candidate> results) {
-        // Leave RPG Maker XP/VX/Ace folders (and their doc/manual subfolders) to MkxpGameScanner.
-        if (looksLikeRgssFolder(dir)) return;
+        // Leave RPG Maker XP/VX/Ace and KiriKiri2 folders to their dedicated native scanners.
+        if (looksLikeRgssFolder(dir) || looksLikeKrkrFolder(dir)) return;
 
         // Check structured HTML5/NW.js/Electron/RPG Maker MV & MZ engines first.
         Candidate candidate = detectWebOrPacked(dir, existing);
@@ -394,6 +394,14 @@ public class Html5GameScanner {
         catch (IOException e) {
             return false;
         }
+    }
+
+    private static boolean looksLikeKrkrFolder(File dir) {
+        if (new File(dir, "startup.tjs").isFile() || new File(dir, "data.xp3").isFile() || new File(dir, "Data.xp3").isFile()) {
+            return true;
+        }
+        File[] xp3 = dir.listFiles((p, n) -> n.toLowerCase(Locale.ENGLISH).endsWith(".xp3"));
+        return xp3 != null && xp3.length > 0;
     }
 
     private static boolean looksLikeRgssFolder(File dir) {

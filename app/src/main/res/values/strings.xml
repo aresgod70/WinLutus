@@ -454,7 +454,7 @@
     <string name="foreground_service_notification_content_else">Winlator is running in the background</string>
     <string name="html5_games">Native Games</string>
     <string name="html5_add_games">Add games</string>
-    <string name="html5_no_games">No native games yet. Tap + and choose a folder to scan for RPG Maker XP/VX/Ace/MV/MZ, HTML5, NW.js, TyranoScript, Electron, and Flash games.</string>
+    <string name="html5_no_games">No native games yet. Tap + and choose a folder to scan for RPG Maker XP/VX/Ace/MV/MZ, KiriKiri2, HTML5, NW.js, TyranoScript, Electron, and Flash games.</string>
     <string name="html5_scanning">Scanning for games…</string>
     <string name="html5_games_found">Games found</string>
     <string name="html5_no_games_found">No supported games found in this folder</string>
@@ -494,4 +494,9 @@
     <string name="mkxp_settings">mkxp-z Settings</string>
     <string name="evb_extracting">Extracting Enigma Virtual Box…</string>
     <string name="evb_extract_failed">Failed to unpack %1$s</string>
+    <string name="krkr_settings">KiriKiri2 Settings</string>
+    <string name="krkr_virtual_mouse">Virtual mouse cursor</string>
+    <string name="krkr_show_fps">Show FPS</string>
+    <string name="krkr_force_default_font">Force system CJK font</string>
+    <string name="krkr_requires_android_9">KiriKiri2 native runtime requires Android 9 or newer</string>
 </resources>
