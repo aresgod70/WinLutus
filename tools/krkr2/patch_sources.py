@@ -1764,6 +1764,86 @@ def patch_json_empty_key(root: pathlib.Path) -> None:
     print(f"Patched {path} (ignore empty JSON keys like original json.dll)")
 
 
+def patch_dt_plugin(root: pathlib.Path) -> None:
+    dt_cpp = root / "cpp" / "plugins" / "dt.cpp"
+    dt_source = """#include "tp_stub.h"
+#include "ncbind.hpp"
+#include "Platform.h"
+
+#define NCB_MODULE_NAME TJS_W("dt.dll")
+
+namespace {
+
+tjs_error DtYesNoBoxCallback(tTJSVariant *result, tjs_int numparams,
+                             tTJSVariant **param, iTJSDispatch2 *) {
+    ttstr message;
+    ttstr caption;
+    if(numparams >= 3 && param[0]->Type() != tvtString) {
+        // DtYesNoBox(wnd, message, caption[, flag])
+        if(param[1]->Type() != tvtVoid)
+            message = *param[1];
+        if(param[2]->Type() != tvtVoid)
+            caption = *param[2];
+    } else {
+        // DtYesNoBox(message[, caption[, flag]])
+        if(numparams >= 1 && param[0]->Type() != tvtVoid)
+            message = *param[0];
+        if(numparams >= 2 && param[1]->Type() != tvtVoid)
+            caption = *param[1];
+    }
+
+    const int pressed = TVPShowSimpleMessageBoxYesNo(message, caption);
+    if(result)
+        *result = (pressed == 0) ? (tjs_int)1 : (tjs_int)0;
+    return TJS_S_OK;
+}
+
+void RegisterGlobalIfMissing(iTJSDispatch2 *global, const tjs_char *name,
+                             tTJSNativeClassMethodCallback cb) {
+    tTJSVariant existing;
+    if(TJS_SUCCEEDED(global->PropGet(TJS_MEMBERMUSTEXIST, name, nullptr,
+                                     &existing, global)) &&
+       existing.Type() != tvtVoid) {
+        return;
+    }
+    iTJSDispatch2 *method = TJSCreateNativeClassMethod(cb);
+    if(!method)
+        return;
+    tTJSVariant val(method);
+    method->Release();
+    global->PropSet(TJS_MEMBERENSURE | TJS_IGNOREPROP, name, nullptr, &val,
+                    global);
+}
+
+void InitPlugin_DT() {
+    iTJSDispatch2 *global = TVPGetScriptDispatch();
+    if(!global)
+        return;
+    RegisterGlobalIfMissing(global, TJS_W("DtYesNoBox"), &DtYesNoBoxCallback);
+    global->Release();
+}
+
+} // namespace
+
+NCB_PRE_REGIST_CALLBACK(InitPlugin_DT);
+"""
+    if not dt_cpp.exists() or dt_cpp.read_text(encoding="utf-8") != dt_source:
+        dt_cpp.write_text(dt_source, encoding="utf-8")
+        print(f"Wrote {dt_cpp} (built-in dt.dll DtYesNoBox plugin)")
+
+    cmake_path = root / "cpp" / "plugins" / "CMakeLists.txt"
+    cmake_text = cmake_path.read_text(encoding="utf-8")
+    if "    dt.cpp\n" not in cmake_text:
+        anchor = "    win32dialog.cpp\n"
+        if anchor not in cmake_text:
+            raise RuntimeError(f"Expected win32dialog.cpp entry in {cmake_path}")
+        cmake_path.write_text(
+            cmake_text.replace(anchor, anchor + "    dt.cpp\n", 1),
+            encoding="utf-8",
+        )
+        print(f"Patched {cmake_path} (added dt.cpp)")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sources.py <krkr2_source_dir>")
@@ -1778,6 +1858,7 @@ def main() -> None:
     patch_android_exit(root)
     patch_transition_fallback(root)
     patch_json_empty_key(root)
+    patch_dt_plugin(root)
 
 
 if __name__ == "__main__":
