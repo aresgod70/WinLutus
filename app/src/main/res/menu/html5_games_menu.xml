@@ -4,20 +4,17 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <item
-        android:icon="@drawable/icon_action_bar_add"
         android:id="@+id/menu_item_add_html5_games"
-        android:title="@string/html5_add_games"
-        app:showAsAction="ifRoom" />
+        android:title="@string/native_games_scan"
+        app:showAsAction="never" />
 
     <item
-        android:icon="@drawable/icon_action_bar_list"
         android:id="@+id/menu_item_view_style"
-        android:title="@string/view_style"
-        app:showAsAction="ifRoom" />
+        android:title="@string/native_games_view_list"
+        app:showAsAction="never" />
 
     <item
-        android:icon="@drawable/icon_action_bar_rtp"
         android:id="@+id/menu_item_mkxp_rtp"
         android:title="@string/mkxp_rtp_folders"
-        app:showAsAction="ifRoom" />
+        app:showAsAction="never" />
 </menu>

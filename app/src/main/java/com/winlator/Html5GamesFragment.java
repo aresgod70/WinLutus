@@ -8,6 +8,8 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.LruCache;
 import android.view.LayoutInflater;
 import android.view.Menu;
@@ -17,6 +19,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.ListView;
 import android.widget.PopupMenu;
@@ -50,6 +53,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -68,8 +72,11 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
     private final ExecutorService iconLoader = Executors.newFixedThreadPool(2);
     /** ids of the selected games (prefixed by runtime so HTML5 and mkxp ids never collide) */
     private final HashSet<String> selectedIds = new HashSet<>();
+    private List<NativeGameEntry> allGames = new ArrayList<>();
     private List<NativeGameEntry> games = new ArrayList<>();
     private View selectionOptions;
+    private EditText etFilter;
+    private String filterText = "";
 
     public static class NativeGameEntry {
         final Html5Game html5Game;
@@ -259,7 +266,40 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         super.onViewCreated(view, savedInstanceState);
         selectionOptions = view.findViewById(R.id.LLSelectionOptions);
         View filter = view.findViewById(R.id.LLFilter);
-        if (filter != null) filter.setVisibility(View.GONE);
+        etFilter = view.findViewById(R.id.ETFilter);
+        final View btClearFilter = view.findViewById(R.id.remove_button);
+        if (filter != null) {
+            filter.setVisibility(View.VISIBLE);
+        }
+        if (etFilter != null) {
+            Context context = getContext();
+            if (context != null) {
+                etFilter.setTextColor(AppUtils.getThemeColor(context, R.attr.colorPrimaryText));
+                etFilter.setHintTextColor(AppUtils.getThemeColor(context, R.attr.colorSecondaryText));
+            }
+            etFilter.setHint(R.string.native_games_filter_hint);
+            etFilter.setSingleLine(true);
+            if (btClearFilter != null) {
+                btClearFilter.setVisibility(View.GONE);
+                btClearFilter.setOnClickListener((v) -> etFilter.setText(""));
+            }
+            etFilter.addTextChangedListener(new TextWatcher() {
+                @Override
+                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+                @Override
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                    filterText = s != null ? s.toString().trim().toLowerCase(Locale.ENGLISH) : "";
+                    if (btClearFilter != null) {
+                        btClearFilter.setVisibility(s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
+                    }
+                    applyFilter();
+                }
+
+                @Override
+                public void afterTextChanged(Editable s) {}
+            });
+        }
         View exportAll = view.findViewById(R.id.BTExportAll);
         if (exportAll != null) exportAll.setVisibility(View.GONE);
 
@@ -269,12 +309,12 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         });
 
         view.findViewById(R.id.BTSelectAll).setOnClickListener((v) -> {
-            boolean allSelected = true;
+            boolean allSelected = !games.isEmpty();
             for (NativeGameEntry game : games) {
                 if (!selectedIds.contains(game.getSelectionKey())) allSelected = false;
             }
             if (allSelected) {
-                selectedIds.clear();
+                for (NativeGameEntry game : games) selectedIds.remove(game.getSelectionKey());
             }
             else {
                 for (NativeGameEntry game : games) selectedIds.add(game.getSelectionKey());
@@ -286,7 +326,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             if (selectedIds.isEmpty()) return;
             final Context context = getContext();
             ContentDialog.confirm(context, R.string.html5_remove_selected_games, () -> {
-                for (NativeGameEntry game : games) {
+                for (NativeGameEntry game : allGames) {
                     if (selectedIds.contains(game.getSelectionKey())) game.remove(context);
                 }
                 selectedIds.clear();
@@ -311,18 +351,43 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             merged.add(new NativeGameEntry(game));
         }
         merged.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
-        games = merged;
+        allGames = merged;
 
         HashSet<String> keys = new HashSet<>();
-        for (NativeGameEntry game : games) keys.add(game.getSelectionKey());
+        for (NativeGameEntry game : allGames) keys.add(game.getSelectionKey());
         selectedIds.retainAll(keys);
+
         int pad = viewStyle == ViewStyle.GRID ? (int) UnitUtils.dpToPx(8) : 0;
-        recyclerView.setPadding(pad, pad, pad, pad);
+        int bottomPad = (int) UnitUtils.dpToPx(100);
+        recyclerView.setPadding(pad, pad, pad, bottomPad);
         recyclerView.setClipToPadding(false);
-        recyclerView.setAdapter(new GamesAdapter(games));
+        applyFilter();
+    }
+
+    private void applyFilter() {
+        if (filterText.isEmpty()) {
+            games = new ArrayList<>(allGames);
+        }
+        else {
+            ArrayList<NativeGameEntry> filtered = new ArrayList<>();
+            for (NativeGameEntry game : allGames) {
+                String name = game.getName() != null ? game.getName().toLowerCase(Locale.ENGLISH) : "";
+                String engine = game.getEngineTitle() != null ? game.getEngineTitle().toLowerCase(Locale.ENGLISH) : "";
+                if (name.contains(filterText) || engine.contains(filterText)) {
+                    filtered.add(game);
+                }
+            }
+            games = filtered;
+        }
+
+        if (recyclerView != null) {
+            recyclerView.setAdapter(new GamesAdapter(games));
+        }
         updateSelectionBar();
-        emptyTextView.setText(R.string.html5_no_games);
-        emptyTextView.setVisibility(games.isEmpty() ? View.VISIBLE : View.GONE);
+        if (emptyTextView != null) {
+            emptyTextView.setText(allGames.isEmpty() ? R.string.html5_no_games : R.string.no_items_to_display);
+            emptyTextView.setVisibility(games.isEmpty() ? View.VISIBLE : View.GONE);
+        }
         setTitleWithBadge(getHomeTitle(), games.size());
     }
 
@@ -333,13 +398,22 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             updateSelection();
             return true;
         }
+        if (etFilter != null && etFilter.length() > 0) {
+            etFilter.setText("");
+            return true;
+        }
         return super.onBackPressed();
     }
 
     @Override
     public void onCreateOptionsMenu(@NonNull Menu menu, @NonNull MenuInflater menuInflater) {
         menuInflater.inflate(R.menu.html5_games_menu, menu);
-        refreshViewStyleMenuItem(menu.findItem(R.id.menu_item_view_style));
+        updateViewStyleMenuTitle(menu.findItem(R.id.menu_item_view_style));
+    }
+
+    private void updateViewStyleMenuTitle(MenuItem menuItem) {
+        if (menuItem == null) return;
+        menuItem.setTitle(viewStyle == ViewStyle.GRID ? R.string.native_games_view_list : R.string.native_games_view_grid);
     }
 
     @Override
@@ -348,7 +422,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         if (itemId == R.id.menu_item_view_style) {
             setViewStyle(viewStyle == ViewStyle.GRID ? ViewStyle.LIST : ViewStyle.GRID);
             preferences.edit().putString("html5_games_view_style", viewStyle.name()).apply();
-            refreshViewStyleMenuItem(menuItem);
+            updateViewStyleMenuTitle(menuItem);
             return true;
         }
         else if (itemId == R.id.menu_item_add_html5_games) {

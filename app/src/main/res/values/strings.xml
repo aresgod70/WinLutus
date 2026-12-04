@@ -504,6 +504,10 @@
     <string name="native_game_cover_updated">Cover art updated</string>
     <string name="native_game_cover_reset">Cover art reset</string>
     <string name="native_game_cover_failed">Failed to load image</string>
+    <string name="native_games_scan">Scan for games</string>
+    <string name="native_games_view_list">View as List</string>
+    <string name="native_games_view_grid">View as Grid</string>
+    <string name="native_games_filter_hint">Filter games…</string>
     <string name="krkr_show_fps">Show FPS</string>
     <string name="krkr_force_default_font">Force system CJK font</string>
     <string name="krkr_requires_android_9">KiriKiri2 native runtime requires Android 9 or newer</string>
