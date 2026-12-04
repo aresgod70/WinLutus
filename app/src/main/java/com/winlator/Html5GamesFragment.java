@@ -2,7 +2,8 @@ package com.winlator;
 
 import android.content.Context;
 import android.content.Intent;
-import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -1021,21 +1022,25 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
 
         private void bindArt(ImageView imageView, NativeCoverArt.Result art, boolean isGridCard) {
             if (art != null && art.bitmap != null) {
+                imageView.clearColorFilter();
                 if (art.isCover) {
                     imageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
                     imageView.setPadding(0, 0, 0, 0);
                 }
                 else {
-                    int pad = (int) UnitUtils.dpToPx(isGridCard ? 28 : 6);
-                    imageView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                    int pad = (int) UnitUtils.dpToPx(isGridCard ? 44 : 6);
+                    imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
                     imageView.setPadding(pad, pad, pad, pad);
                 }
                 imageView.setImageBitmap(art.bitmap);
             }
             else {
-                int pad = (int) UnitUtils.dpToPx(isGridCard ? 36 : 8);
-                imageView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                int pad = (int) UnitUtils.dpToPx(isGridCard ? 56 : 8);
+                imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 imageView.setPadding(pad, pad, pad, pad);
+                boolean darkMode = preferences.getInt("app_theme", SettingsFragment.APP_THEME_DARK) == SettingsFragment.APP_THEME_DARK;
+                if (darkMode) imageView.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+                else imageView.clearColorFilter();
                 imageView.setImageResource(R.drawable.icon_gamepad);
             }
         }
