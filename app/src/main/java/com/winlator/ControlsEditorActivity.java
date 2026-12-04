@@ -143,6 +143,7 @@ public class ControlsEditorActivity extends AppCompatActivity implements View.On
             view.findViewById(R.id.CBToggleSwitch).setVisibility(View.GONE);
             view.findViewById(R.id.CBMouseMoveMode).setVisibility(View.GONE);
             view.findViewById(R.id.LLCustomTextIcon).setVisibility(View.GONE);
+            view.findViewById(R.id.LLDPadOptions).setVisibility(View.GONE);
             view.findViewById(R.id.LLRangeOptions).setVisibility(View.GONE);
             view.findViewById(R.id.LLMIDIKeyOptions).setVisibility(View.GONE);
             view.findViewById(R.id.LLRadialMenuOptions).setVisibility(View.GONE);
@@ -153,6 +154,12 @@ public class ControlsEditorActivity extends AppCompatActivity implements View.On
                     view.findViewById(R.id.CBToggleSwitch).setVisibility(View.VISIBLE);
                     view.findViewById(R.id.CBMouseMoveMode).setVisibility(View.VISIBLE);
                     view.findViewById(R.id.LLCustomTextIcon).setVisibility(View.VISIBLE);
+                    break;
+                case D_PAD:
+                    ((SeekBar)view.findViewById(R.id.SBDPadSeparation)).setValue(element.getDpadSeparation() * 100);
+                    ((SeekBar)view.findViewById(R.id.SBDPadDeadZone)).setValue(element.getDpadDeadZone() * 100);
+                    ((CheckBox)view.findViewById(R.id.CBDPadFourWay)).setChecked(element.isDpadFourWay());
+                    view.findViewById(R.id.LLDPadOptions).setVisibility(View.VISIBLE);
                     break;
                 case RANGE_BUTTON:
                     view.findViewById(R.id.LLRangeOptions).setVisibility(View.VISIBLE);
@@ -214,6 +221,29 @@ public class ControlsEditorActivity extends AppCompatActivity implements View.On
             inputControlsView.invalidate();
         });
         sbOpacity.setValue(element.getOpacity() * 100);
+
+        SeekBar sbDpadSeparation = view.findViewById(R.id.SBDPadSeparation);
+        sbDpadSeparation.setOnValueChangeListener((seekBar, value) -> {
+            element.setDpadSeparation(value / 100.0f);
+            profile.save();
+            inputControlsView.invalidate();
+        });
+        sbDpadSeparation.setValue(element.getDpadSeparation() * 100);
+
+        SeekBar sbDpadDeadZone = view.findViewById(R.id.SBDPadDeadZone);
+        sbDpadDeadZone.setOnValueChangeListener((seekBar, value) -> {
+            element.setDpadDeadZone(value / 100.0f);
+            profile.save();
+            inputControlsView.invalidate();
+        });
+        sbDpadDeadZone.setValue(element.getDpadDeadZone() * 100);
+
+        CheckBox cbDpadFourWay = view.findViewById(R.id.CBDPadFourWay);
+        cbDpadFourWay.setChecked(element.isDpadFourWay());
+        cbDpadFourWay.setOnCheckedChangeListener((buttonView, isChecked) -> {
+            element.setDpadFourWay(isChecked);
+            profile.save();
+        });
 
         CheckBox cbToggleSwitch = view.findViewById(R.id.CBToggleSwitch);
         cbToggleSwitch.setChecked(element.isToggleSwitch());

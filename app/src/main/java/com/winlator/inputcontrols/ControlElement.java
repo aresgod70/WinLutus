@@ -29,7 +29,8 @@ import java.util.Arrays;
 
 public class ControlElement {
     public static final float STICK_DEAD_ZONE = 0.05f;
-    public static final float DPAD_DEAD_ZONE = 0.1f;
+    public static final float DPAD_DEAD_ZONE = 0.2f;
+    private static final float DPAD_DIAGONAL_TAN = 0.41421356f; // tan(22.5 deg) for 45-degree cardinal sectors
     public static final float STICK_SENSITIVITY = 3.0f;
     public static final float TRACKPAD_MIN_SPEED = 0.2f;
     public static final float TRACKPAD_MAX_SPEED = 20.0f;
@@ -41,6 +42,7 @@ public class ControlElement {
     public static final int FLAG_TOGGLE_SWITCH = 1<<3;
     public static final int FLAG_BOUNDING_BOX_NEEDS_UPDATE = 1<<4;
     public static final int FLAG_MOUSE_MOVE_MODE = 1<<5;
+    public static final int FLAG_DPAD_FOUR_WAY = 1<<6;
     public enum Type {
         BUTTON, D_PAD, RANGE_BUTTON, STICK, TRACKPAD, MIDI_KEY, RADIAL_MENU;
 
@@ -82,6 +84,8 @@ public class ControlElement {
     private Binding[] bindings = {Binding.NONE, Binding.NONE, Binding.NONE, Binding.NONE};
     private float scale = 1.0f;
     private float opacity = 1.0f;
+    private float dpadSeparation = 0.0f;
+    private float dpadDeadZone = DPAD_DEAD_ZONE;
     private short x;
     private short y;
     private int currentPointerId = -1;
@@ -136,6 +140,9 @@ public class ControlElement {
 
         iconId = 0;
         range = null;
+        dpadSeparation = 0.0f;
+        dpadDeadZone = DPAD_DEAD_ZONE;
+        propertyFlags.unset(FLAG_DPAD_FOUR_WAY);
         propertyFlags.set(FLAG_BOUNDING_BOX_NEEDS_UPDATE);
     }
 
@@ -242,6 +249,32 @@ public class ControlElement {
         this.opacity = opacity;
     }
 
+    public float getDpadSeparation() {
+        return dpadSeparation;
+    }
+
+    public void setDpadSeparation(float dpadSeparation) {
+        this.dpadSeparation = Mathf.clamp(dpadSeparation, 0.0f, 1.0f);
+        propertyFlags.set(FLAG_BOUNDING_BOX_NEEDS_UPDATE);
+        paths = null;
+    }
+
+    public float getDpadDeadZone() {
+        return dpadDeadZone;
+    }
+
+    public void setDpadDeadZone(float dpadDeadZone) {
+        this.dpadDeadZone = Mathf.clamp(dpadDeadZone, 0.05f, 0.65f);
+    }
+
+    public boolean isDpadFourWay() {
+        return propertyFlags.isSet(FLAG_DPAD_FOUR_WAY);
+    }
+
+    public void setDpadFourWay(boolean fourWay) {
+        propertyFlags.set(FLAG_DPAD_FOUR_WAY, fourWay);
+    }
+
     public short getX() {
         return x;
     }
@@ -315,8 +348,9 @@ public class ControlElement {
                 }
                 break;
             case D_PAD: {
-                halfWidth = snappingSize * 7;
-                halfHeight = snappingSize * 7;
+                int extraGap = Math.round(dpadSeparation * snappingSize * 4);
+                halfWidth = snappingSize * 7 + extraGap;
+                halfHeight = snappingSize * 7 + extraGap;
                 break;
             }
             case TRACKPAD:
@@ -472,9 +506,10 @@ public class ControlElement {
             case D_PAD: {
                 float cx = boundingBox.centerX();
                 float cy = boundingBox.centerY();
+                float gap = dpadSeparation * snappingSize * 4 * scale;
                 float offsetX = snappingSize * 2 * scale;
-                float offsetY = snappingSize * 3 * scale;
-                float start = snappingSize * scale;
+                float offsetY = snappingSize * 3 * scale + gap;
+                float start = snappingSize * scale + gap;
 
                 if (paths == null) {
                     Path path = new Path();
@@ -509,6 +544,18 @@ public class ControlElement {
                 }
 
                 canvas.drawPath(paths[0], paint);
+
+                // Show center dead-zone guide while selected in the Controls Editor
+                if (inputControlsView.isEditMode() && propertyFlags.isSet(FLAG_SELECTED)) {
+                    float deadRadius = boundingBox.width() * 0.5f * dpadDeadZone;
+                    int oldColor = paint.getColor();
+                    float oldStroke = paint.getStrokeWidth();
+                    paint.setColor(ColorUtils.setAlphaComponent(oldColor, Math.max(40, Color.alpha(oldColor) / 2)));
+                    paint.setStrokeWidth(strokeWidth * 0.6f);
+                    canvas.drawCircle(cx, cy, deadRadius, paint);
+                    paint.setColor(oldColor);
+                    paint.setStrokeWidth(oldStroke);
+                }
                 break;
             }
             case RANGE_BUTTON: {
@@ -785,6 +832,11 @@ public class ControlElement {
                 elementJSONObject.put("range", range.name());
                 if (orientation != 0) elementJSONObject.put("orientation", orientation);
             }
+            if (type == Type.D_PAD) {
+                if (dpadSeparation > 0.0f) elementJSONObject.put("dpadSeparation", Float.valueOf(dpadSeparation));
+                if (dpadDeadZone != DPAD_DEAD_ZONE) elementJSONObject.put("dpadDeadZone", Float.valueOf(dpadDeadZone));
+                if (propertyFlags.isSet(FLAG_DPAD_FOUR_WAY)) elementJSONObject.put("dpadFourWay", true);
+            }
             if (propertyFlags.isSet(FLAG_MOUSE_MOVE_MODE)) elementJSONObject.put("mouseMoveMode", true);
 
             return elementJSONObject;
@@ -963,7 +1015,20 @@ public class ControlElement {
                 if (xServer != null && (cursorDx != 0 || cursorDy != 0)) xServer.injectPointerMoveDelta(cursorDx, cursorDy);
             }
             else {
-                final boolean[] states = {deltaY <= -DPAD_DEAD_ZONE, deltaX >= DPAD_DEAD_ZONE, deltaY >= DPAD_DEAD_ZONE, deltaX <= -DPAD_DEAD_ZONE};
+                final boolean[] states = new boolean[4];
+                float distance = (float)Math.hypot(deltaX, deltaY);
+                if (distance >= dpadDeadZone) {
+                    float absX = Math.abs(deltaX);
+                    float absY = Math.abs(deltaY);
+                    if (propertyFlags.isSet(FLAG_DPAD_FOUR_WAY)) {
+                        if (absX > absY) states[deltaX > 0 ? 1 : 3] = true;
+                        else states[deltaY > 0 ? 2 : 0] = true;
+                    }
+                    else {
+                        if (absY >= absX * DPAD_DIAGONAL_TAN) states[deltaY > 0 ? 2 : 0] = true;
+                        if (absX >= absY * DPAD_DIAGONAL_TAN) states[deltaX > 0 ? 1 : 3] = true;
+                    }
+                }
 
                 for (byte i = 0; i < 4; i++) {
                     float value = i == 1 || i == 3 ? deltaX : -deltaY;

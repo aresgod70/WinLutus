@@ -66,6 +66,48 @@
             app:maxValue="100" />
 
         <LinearLayout
+            android:id="@+id/LLDPadOptions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/dpad_button_separation" />
+
+            <com.winlator.widget.SeekBar
+                android:id="@+id/SBDPadSeparation"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:minValue="0"
+                app:maxValue="100"
+                app:step="5"
+                app:suffix="%" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/dpad_dead_zone" />
+
+            <com.winlator.widget.SeekBar
+                android:id="@+id/SBDPadDeadZone"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                app:minValue="10"
+                app:maxValue="60"
+                app:step="5"
+                app:suffix="%" />
+
+            <CheckBox
+                android:id="@+id/CBDPadFourWay"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/dpad_four_way" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/LLRangeOptions"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

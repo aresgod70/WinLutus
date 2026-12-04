@@ -258,6 +258,9 @@ public class ControlsProfile implements Comparable<ControlsProfile>, GamepadSlot
                     if (elementJSONObject.has("orientation")) element.setOrientation((byte)elementJSONObject.getInt("orientation"));
                     if (elementJSONObject.has("mouseMoveMode")) element.setMouseMoveMode(true);
                     if (elementJSONObject.has("opacity")) element.setOpacity((float)elementJSONObject.getDouble("opacity"));
+                    if (elementJSONObject.has("dpadSeparation")) element.setDpadSeparation((float)elementJSONObject.getDouble("dpadSeparation"));
+                    if (elementJSONObject.has("dpadDeadZone")) element.setDpadDeadZone((float)elementJSONObject.getDouble("dpadDeadZone"));
+                    if (elementJSONObject.has("dpadFourWay")) element.setDpadFourWay(elementJSONObject.getBoolean("dpadFourWay"));
                 }
 
                 boolean hasGamepadBinding = true;
