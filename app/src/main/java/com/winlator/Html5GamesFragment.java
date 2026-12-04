@@ -242,6 +242,12 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             return evb != null;
         }
 
+        File getGameDir() {
+            if (evb != null) return evb.gameDir;
+            if (krkr != null) return krkr.gameDir;
+            return mkxp != null ? mkxp.gameDir : html5.gameDir;
+        }
+
         void save(Context context) {
             if (mkxp != null) MkxpGame.create(mkxp).save(context);
             else if (krkr != null) KrkrGame.create(krkr).save(context);
@@ -472,6 +478,33 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), MainActivity.OPEN_FILE_REQUEST_CODE);
     }
 
+    private static String canonicalPath(File file) {
+        if (file == null) return "";
+        try {
+            String path = file.getCanonicalPath();
+            while (path.length() > 1 && path.endsWith("/")) path = path.substring(0, path.length() - 1);
+            return path;
+        }
+        catch (Exception e) {
+            String path = file.getAbsolutePath();
+            while (path.length() > 1 && path.endsWith("/")) path = path.substring(0, path.length() - 1);
+            return path;
+        }
+    }
+
+    private static boolean isGameDirAlreadyAdded(File dir, HashSet<String> existingDirs) {
+        String canon = canonicalPath(dir);
+        if (canon.isEmpty()) return false;
+        if (existingDirs.contains(canon)) return true;
+        // Also catch scanning a subfolder inside an already-added game (e.g. Game/data or Game/www).
+        for (String existing : existingDirs) {
+            if (canon.startsWith(existing + "/") || existing.startsWith(canon + "/")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void scanFolder(Uri uri) {
         String path = FileUtils.getFilePathFromUri(uri);
         if (path == null || path.isEmpty()) {
@@ -484,49 +517,68 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         if (activity == null) return;
 
         final HashSet<String> existingHtml5 = new HashSet<>();
-        for (Html5Game game : Html5Game.loadAll(activity)) existingHtml5.add(game.getKey());
         final HashSet<String> existingMkxp = new HashSet<>();
-        for (MkxpGame game : MkxpGame.loadAll(activity)) existingMkxp.add(game.getKey());
         final HashSet<String> existingKrkr = new HashSet<>();
-        for (KrkrGame game : KrkrGame.loadAll(activity)) existingKrkr.add(game.getKey());
+        final HashSet<String> existingDirs = new HashSet<>();
+        for (Html5Game game : Html5Game.loadAll(activity)) {
+            existingHtml5.add(game.getKey());
+            existingDirs.add(canonicalPath(game.gameDir));
+        }
+        for (MkxpGame game : MkxpGame.loadAll(activity)) {
+            existingMkxp.add(game.getKey());
+            existingDirs.add(canonicalPath(game.gameDir));
+        }
+        for (KrkrGame game : KrkrGame.loadAll(activity)) {
+            existingKrkr.add(game.getKey());
+            existingDirs.add(canonicalPath(game.gameDir));
+        }
 
         preloaderDialog.show(R.string.html5_scanning);
         Executors.newSingleThreadExecutor().execute(() -> {
             List<ScanCandidate> candidates = new ArrayList<>();
             HashSet<String> detectedDirs = new HashSet<>();
             for (Html5GameScanner.Candidate c : Html5GameScanner.scan(root, existingHtml5)) {
-                candidates.add(new ScanCandidate(c));
-                detectedDirs.add(c.gameDir.getAbsolutePath());
+                String dirKey = canonicalPath(c.gameDir);
+                if (detectedDirs.add(dirKey)) {
+                    candidates.add(new ScanCandidate(c));
+                }
             }
             for (MkxpGameScanner.Candidate c : MkxpGameScanner.scan(root, existingMkxp)) {
-                if (!detectedDirs.contains(c.gameDir.getAbsolutePath())) {
+                String dirKey = canonicalPath(c.gameDir);
+                if (detectedDirs.add(dirKey)) {
                     candidates.add(new ScanCandidate(c));
-                    detectedDirs.add(c.gameDir.getAbsolutePath());
                 }
             }
             for (KrkrGameScanner.Candidate c : KrkrGameScanner.scan(root, existingKrkr)) {
-                if (!detectedDirs.contains(c.gameDir.getAbsolutePath())) {
+                String dirKey = canonicalPath(c.gameDir);
+                if (detectedDirs.add(dirKey)) {
                     candidates.add(new ScanCandidate(c));
-                    detectedDirs.add(c.gameDir.getAbsolutePath());
                 }
             }
-            for (EvbUnpacker.Candidate c : EvbUnpacker.scan(root, detectedDirs)) {
-                candidates.add(new ScanCandidate(c));
+            HashSet<String> skipForEvb = new HashSet<>(detectedDirs);
+            skipForEvb.addAll(existingDirs);
+            for (EvbUnpacker.Candidate c : EvbUnpacker.scan(root, skipForEvb)) {
+                String dirKey = canonicalPath(c.gameDir);
+                if (!isGameDirAlreadyAdded(c.gameDir, existingDirs) && detectedDirs.add(dirKey)) {
+                    candidates.add(new ScanCandidate(c));
+                }
             }
             candidates.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
 
             activity.runOnUiThread(() -> {
                 preloaderDialog.close();
-                showScanResults(candidates);
+                showScanResults(candidates, existingDirs);
             });
         });
     }
 
-    private void showScanResults(List<ScanCandidate> candidates) {
+    private void showScanResults(List<ScanCandidate> candidates, HashSet<String> existingDirs) {
         final Context context = getContext();
         final ArrayList<ScanCandidate> newGames = new ArrayList<>();
         for (ScanCandidate candidate : candidates) {
-            if (!candidate.isAlreadyAdded()) newGames.add(candidate);
+            if (!candidate.isAlreadyAdded() && !isGameDirAlreadyAdded(candidate.getGameDir(), existingDirs)) {
+                newGames.add(candidate);
+            }
         }
 
         if (newGames.isEmpty()) {
@@ -557,11 +609,13 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             for (int i = 0; i < newGames.size(); i++) {
                 if (!listView.isItemChecked(i)) continue;
                 ScanCandidate item = newGames.get(i);
+                if (isGameDirAlreadyAdded(item.getGameDir(), existingDirs)) continue;
                 if (item.isEvb()) {
                     evbToExtract.add(item.evb);
                 }
                 else {
                     item.save(context);
+                    existingDirs.add(canonicalPath(item.getGameDir()));
                     added++;
                 }
             }

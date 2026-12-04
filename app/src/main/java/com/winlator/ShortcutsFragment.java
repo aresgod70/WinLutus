@@ -383,51 +383,121 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         dialog.show();
     }
 
+    private static String canonicalPath(File file) {
+        if (file == null) return "";
+        try {
+            String path = file.getCanonicalPath();
+            while (path.length() > 1 && path.endsWith("/")) path = path.substring(0, path.length() - 1);
+            return path;
+        }
+        catch (IOException e) {
+            String path = file.getAbsolutePath();
+            while (path.length() > 1 && path.endsWith("/")) path = path.substring(0, path.length() - 1);
+            return path;
+        }
+    }
+
+    private void collectExistingShortcutExePaths(Shortcut folder, HashSet<String> outExePaths, HashSet<String> outGameDirs) {
+        ArrayList<Shortcut> list = manager.loadShortcuts(folder);
+        for (Shortcut s : list) {
+            if (s.file.isDirectory()) {
+                collectExistingShortcutExePaths(s, outExePaths, outGameDirs);
+            }
+            else if (s.path != null && !s.path.isEmpty() && s.container != null) {
+                String unixPath = WineUtils.dosToUnixPath(s.path, s.container);
+                if ((unixPath == null || unixPath.isEmpty()) && s.path.startsWith("/")) {
+                    unixPath = s.path;
+                }
+                if (unixPath != null && !unixPath.isEmpty()) {
+                    File exeFile = new File(unixPath);
+                    if (unixPath.toLowerCase(Locale.ENGLISH).endsWith(".lnk") && exeFile.isFile()) {
+                        com.winlator.win32.MSLink.LinkInfo linkInfo = com.winlator.win32.MSLink.extractLinkInfo(exeFile);
+                        if (linkInfo != null && linkInfo.targetPath != null && !linkInfo.targetPath.isEmpty()) {
+                            String targetUnix = WineUtils.dosToUnixPath(linkInfo.targetPath, s.container);
+                            if (targetUnix != null && !targetUnix.isEmpty()) {
+                                exeFile = new File(targetUnix);
+                            }
+                        }
+                    }
+                    outExePaths.add(canonicalPath(exeFile));
+                    File parent = exeFile.getParentFile();
+                    if (parent != null) outGameDirs.add(canonicalPath(parent));
+                }
+            }
+        }
+    }
+
     private void scanFolderForGames(Container container, Uri uri) {
         String path = FileUtils.getFilePathFromUri(uri);
         if (path == null) path = uri.getPath();
         if (path == null || path.isEmpty()) return;
 
         File root = new File(path);
-        HashSet<String> existingExes = new HashSet<>();
-        ArrayList<Shortcut> existingShortcuts = manager.loadShortcuts(null);
-        for (Shortcut s : existingShortcuts) {
-            if (s.container.id == container.id) {
-                try {
-                    existingExes.add(s.file.getCanonicalPath());
-                } catch (IOException ignored) {}
-            }
+        final HashSet<String> existingExes = new HashSet<>();
+        final HashSet<String> existingDirs = new HashSet<>();
+        collectExistingShortcutExePaths(null, existingExes, existingDirs);
+
+        List<GameFolderScanner.Candidate> scanned = GameFolderScanner.scan(root, existingExes);
+        if (scanned.isEmpty()) {
+            AppUtils.showToast(getContext(), "No games found in folder.");
+            return;
         }
 
-        List<GameFolderScanner.Candidate> candidates = GameFolderScanner.scan(root, existingExes);
-        if (candidates.isEmpty()) {
-            AppUtils.showToast(getContext(), "No games found in folder.");
+        List<GameFolderScanner.Candidate> candidates = new ArrayList<>();
+        HashSet<String> seenExes = new HashSet<>();
+        boolean hasNew = false;
+        for (GameFolderScanner.Candidate c : scanned) {
+            String exeCanon = canonicalPath(c.exe);
+            if (!seenExes.add(exeCanon)) continue;
+            boolean already = c.alreadyAdded || existingExes.contains(exeCanon) ||
+                existingDirs.contains(canonicalPath(c.exe.getParentFile()));
+            if (!already) hasNew = true;
+            candidates.add(new GameFolderScanner.Candidate(
+                c.folder, c.exe, c.name, c.appId, c.uncertain, already, c.alternatives
+            ));
+        }
+
+        if (!hasNew) {
+            AppUtils.showToast(getContext(), R.string.html5_games_already_added);
             return;
         }
 
         BulkImportDialog bulkDialog = new BulkImportDialog(getContext(), candidates);
         bulkDialog.setOnConfirmBulkCallback(selectedCandidates -> {
-            if (!selectedCandidates.isEmpty()) {
-                boolean driveExists = false;
-                String rootPath = StringUtils.removeEndSlash(root.getAbsolutePath());
-                for (com.winlator.container.Drive drive : container.drivesIterator()) {
-                    if (!isStorageRoot(drive.path) && rootPath.startsWith(drive.path)) {
-                        driveExists = true;
-                        break;
-                    }
-                }
+            ArrayList<GameFolderScanner.Candidate> toCreate = new ArrayList<>();
+            for (GameFolderScanner.Candidate c : selectedCandidates) {
+                String exeCanon = canonicalPath(c.exe);
+                String dirCanon = canonicalPath(c.exe.getParentFile());
+                if (existingExes.contains(exeCanon) || existingDirs.contains(dirCanon)) continue;
+                existingExes.add(exeCanon);
+                if (!dirCanon.isEmpty()) existingDirs.add(dirCanon);
+                toCreate.add(c);
+            }
 
-                if (!driveExists && !isStorageRoot(rootPath)) {
-                    container.addDrive(rootPath);
-                    container.saveData();
+            if (toCreate.isEmpty()) {
+                AppUtils.showToast(getContext(), R.string.html5_games_already_added);
+                return;
+            }
+
+            boolean driveExists = false;
+            String rootPath = StringUtils.removeEndSlash(root.getAbsolutePath());
+            for (com.winlator.container.Drive drive : container.drivesIterator()) {
+                if (!isStorageRoot(drive.path) && rootPath.startsWith(drive.path)) {
+                    driveExists = true;
+                    break;
                 }
             }
 
-            for (GameFolderScanner.Candidate c : selectedCandidates) {
+            if (!driveExists && !isStorageRoot(rootPath)) {
+                container.addDrive(rootPath);
+                container.saveData();
+            }
+
+            for (GameFolderScanner.Candidate c : toCreate) {
                 createShortcutForCandidate(container, c);
             }
             refreshContent();
-            AppUtils.showToast(getContext(), selectedCandidates.size() + " shortcuts created.");
+            AppUtils.showToast(getContext(), toCreate.size() + " shortcuts created.");
         });
         bulkDialog.show();
     }
@@ -595,6 +665,14 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         File gameFolder = exeFile.getParentFile();
         if (gameFolder == null) {
             AppUtils.showToast(activity, "Unable to determine game folder.");
+            return;
+        }
+
+        HashSet<String> existingExes = new HashSet<>();
+        HashSet<String> existingDirs = new HashSet<>();
+        collectExistingShortcutExePaths(null, existingExes, existingDirs);
+        if (existingExes.contains(canonicalPath(exeFile)) || existingDirs.contains(canonicalPath(gameFolder))) {
+            AppUtils.showToast(activity, R.string.html5_games_already_added);
             return;
         }
 
