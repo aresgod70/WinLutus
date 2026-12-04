@@ -5,9 +5,6 @@ import android.net.Uri;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 
-import com.winlator.mkxp.MkxpRtpManager;
-
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
@@ -35,7 +32,6 @@ class Html5GameServer {
     static final String RUFFLE_PLAYER_PATH = "/__winlator_ruffle_player.html";
     static final String RUFFLE_ASSET_PREFIX = "/__winlator/ruffle/";
     static final String RUFFLE_PROJECTOR_SWF_PATH = "/__winlator_projector.swf";
-    static final String RUFFLE_CJK_FONT_PREFIX = "/__winlator/cjk_font";
     private static final Pattern RANGE_RE = Pattern.compile("bytes=(\\d*)-(\\d*)");
     private static final Pattern HEAD_RE = Pattern.compile("<head(\\s[^>]*)?>", Pattern.CASE_INSENSITIVE);
     private static final Map<String, String> MIME_TYPES = new HashMap<>();
@@ -71,8 +67,6 @@ class Html5GameServer {
     private final Consumer<String> logger;
     private final String shimUrl;
     private final long[] projectorSwfRange;
-    private final File cjkFontFile;
-    private final String cjkFontFamily;
 
     Html5GameServer(Context context, Html5Game game, Consumer<String> logger) {
         this.context = context;
@@ -81,19 +75,11 @@ class Html5GameServer {
         this.rootDir = Html5FileBridge.canonical(game.gameDir);
         this.archive = game.getArchive();
         this.logger = logger;
-        if (game.engine == Html5Engine.FLASH) {
-            File entryFile = new File(rootDir, game.entry);
-            this.projectorSwfRange = game.entry.toLowerCase(Locale.ENGLISH).endsWith(".exe")
-                ? Html5GameScanner.findFlashProjectorSwf(entryFile) : null;
-            File sysFont = MkxpRtpManager.findPrimarySystemCjkFontFile();
-            String family = sysFont != null ? MkxpRtpManager.readFontFamilyName(sysFont) : null;
-            this.cjkFontFile = (sysFont != null && family != null && !family.isEmpty()) ? sysFont : null;
-            this.cjkFontFamily = this.cjkFontFile != null ? family : null;
+        if (game.engine == Html5Engine.FLASH && game.entry.toLowerCase(Locale.ENGLISH).endsWith(".exe")) {
+            this.projectorSwfRange = Html5GameScanner.findFlashProjectorSwf(new File(rootDir, game.entry));
         }
         else {
             this.projectorSwfRange = null;
-            this.cjkFontFile = null;
-            this.cjkFontFamily = null;
         }
         // the shim runs an Electron game's main script (including Electron-packaged TyranoScript);
         // it learns which script from its url
@@ -164,14 +150,6 @@ class Html5GameServer {
             }
             if (path.equals(RUFFLE_PROJECTOR_SWF_PATH) && projectorSwfRange != null) {
                 return serveProjectorSwf();
-            }
-            if (path.startsWith(RUFFLE_CJK_FONT_PREFIX) && cjkFontFile != null && cjkFontFile.isFile()) {
-                try {
-                    return serveFile(cjkFontFile, request.getRequestHeaders());
-                }
-                catch (IOException e) {
-                    return error(404, "Not Found");
-                }
             }
         }
 
@@ -348,26 +326,9 @@ class Html5GameServer {
             config.put("allowScriptAccess", true);
             config.put("wmode", "opaque");
             config.put("backgroundColor", "#000000");
-
-            if (cjkFontFile != null && cjkFontFamily != null) {
-                String name = cjkFontFile.getName();
-                int dot = name.lastIndexOf('.');
-                String ext = dot >= 0 ? name.substring(dot) : ".ttf";
-                JSONArray sources = new JSONArray();
-                sources.put(RUFFLE_CJK_FONT_PREFIX + ext);
-                config.put("fontSources", sources);
-
-                JSONArray famArr = new JSONArray();
-                famArr.put(cjkFontFamily);
-                JSONObject defaultFonts = new JSONObject();
-                defaultFonts.put("sans", famArr);
-                defaultFonts.put("serif", famArr);
-                defaultFonts.put("typewriter", famArr);
-                defaultFonts.put("japaneseGothic", famArr);
-                defaultFonts.put("japaneseGothicMono", famArr);
-                defaultFonts.put("japaneseMincho", famArr);
-                config.put("defaultFonts", defaultFonts);
-            }
+            // Render Flash device fonts (_sans, _serif, CJK) via Android WebView's Canvas2D
+            // so all system Latin/CJK glyphs render natively without overriding Ruffle's defaults.
+            config.put("deviceFontRenderer", "canvas");
         }
         catch (Exception ignored) {}
 
