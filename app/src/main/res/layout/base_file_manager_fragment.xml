@@ -77,8 +77,10 @@
 
         <LinearLayout
             android:id="@+id/LLSelectionOptions"
-            android:layout_width="match_parent"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_gravity="end"
+            android:layout_marginEnd="12dp"
             android:orientation="horizontal"
             android:padding="4dp"
             android:gravity="center_vertical"
@@ -87,36 +89,48 @@
             <Button
                 android:id="@+id/BTCancelSelection"
                 style="@style/ButtonNeutral"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:layout_marginEnd="4dp"
+                android:layout_width="84dp"
+                android:layout_height="34dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingLeft="6dp"
+                android:paddingRight="6dp"
+                android:textSize="13sp"
+                android:layout_marginEnd="6dp"
                 android:text="@string/cancel" />
 
             <Button
                 android:id="@+id/BTSelectAll"
                 style="@style/ButtonNeutral"
-                android:layout_width="10dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:layout_marginEnd="4dp"
+                android:layout_width="84dp"
+                android:layout_height="34dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingLeft="6dp"
+                android:paddingRight="6dp"
+                android:textSize="13sp"
+                android:layout_marginEnd="6dp"
                 android:text="@string/select_all" />
 
             <Button
                 android:id="@+id/BTExportAll"
                 style="@style/ButtonNeutral"
-                android:layout_width="10dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:layout_marginEnd="4dp"
+                android:layout_width="84dp"
+                android:layout_height="34dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingLeft="6dp"
+                android:paddingRight="6dp"
+                android:textSize="13sp"
+                android:layout_marginEnd="6dp"
                 android:text="@string/export_all" />
 
-            <!-- Remove shown as icon, reduced height -->
             <ImageView
                 android:id="@+id/BTRemoveSelected"
-                android:layout_width="0dp"
-                android:layout_height="30dp"
-                android:layout_weight="0.4"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:padding="6dp"
+                android:background="@drawable/button_neutral"
                 android:src="@drawable/icon_remove"
                 app:tint="#FFFFFF"
                 android:scaleType="centerInside"
