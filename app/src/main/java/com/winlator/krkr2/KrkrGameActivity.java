@@ -1,5 +1,6 @@
 package com.winlator.krkr2;
 
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
@@ -7,6 +8,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.view.InputDevice;
@@ -46,6 +48,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 
@@ -99,7 +102,33 @@ public class KrkrGameActivity extends SDLActivity {
         }
         Intent intent = new Intent(context, KrkrGameActivity.class);
         intent.putExtra(EXTRA_GAME_ID, game.id);
-        context.startActivity(intent);
+        if (killStaleKrkrProcess(context)) {
+            new Handler(Looper.getMainLooper()).postDelayed(() -> context.startActivity(intent), 120);
+        }
+        else {
+            context.startActivity(intent);
+        }
+    }
+
+    /** Ensure no lingering/deadlocked :krkr2 process from a previous session blocks a fresh launch. */
+    private static boolean killStaleKrkrProcess(Context context) {
+        boolean killed = false;
+        try {
+            ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
+            if (am == null) return false;
+            List<ActivityManager.RunningAppProcessInfo> procs = am.getRunningAppProcesses();
+            if (procs == null) return false;
+            String targetName = context.getPackageName() + ":krkr2";
+            int myPid = android.os.Process.myPid();
+            for (ActivityManager.RunningAppProcessInfo proc : procs) {
+                if (targetName.equals(proc.processName) && proc.pid != myPid) {
+                    android.os.Process.killProcess(proc.pid);
+                    killed = true;
+                }
+            }
+        }
+        catch (Exception ignored) {}
+        return killed;
     }
 
     @Override
@@ -206,6 +235,12 @@ public class KrkrGameActivity extends SDLActivity {
     protected String[] getLibraries() {
         // SDL 3.4.8 is statically linked inside libkrkr2.so.
         return new String[]{"krkr2"};
+    }
+
+    @Override
+    protected void main() {
+        super.main();
+        exitGame();
     }
 
     /** Called by platforms/android/cpp/main.cpp via JNI to fetch UTF-16 launch tokens cleanly. */

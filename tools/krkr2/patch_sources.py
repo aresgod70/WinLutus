@@ -1683,6 +1683,26 @@ def patch_android_multi_window(root: pathlib.Path) -> None:
     print(f"Patched {sdl_host} (Android multi-window overlay support)")
 
 
+def patch_android_exit(root: pathlib.Path) -> None:
+    path = root / "cpp" / "core" / "environ" / "platform" / "Platform_android.cpp"
+    text = path.read_text(encoding="utf-8")
+    if "_exit(code);" in text:
+        return
+
+    old_exit = """    // GameActivity owns a dedicated process because engine globals are
+    // initialized only once. The launcher and its persisted UI remain alive.
+    std::exit(code);"""
+    new_exit = """    // GameActivity owns a dedicated process because engine globals are
+    // initialized only once. Use _exit() instead of std::exit() so global C++
+    // static destructors (Oboe/SDL) cannot deadlock against the Android UI
+    // thread's surfaceDestroyed() callback and leave :krkr2 as a frozen zombie.
+    _exit(code);"""
+    if old_exit not in text:
+        raise RuntimeError(f"Expected TVPExitApplication std::exit block in {path}")
+    path.write_text(text.replace(old_exit, new_exit, 1), encoding="utf-8")
+    print(f"Patched {path} (use _exit in TVPExitApplication)")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sources.py <krkr2_source_dir>")
@@ -1694,6 +1714,7 @@ def main() -> None:
     patch_android_case_paths(root)
     patch_android_window_props(root)
     patch_android_multi_window(root)
+    patch_android_exit(root)
 
 
 if __name__ == "__main__":
