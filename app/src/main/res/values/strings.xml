@@ -498,6 +498,12 @@
     <string name="krkr_virtual_mouse">Virtual mouse cursor</string>
     <string name="krkr_virtual_mouse_on">Virtual mouse on (drag to move, tap to click, 2-finger tap for right-click)</string>
     <string name="krkr_virtual_mouse_off">Virtual mouse off (direct touch)</string>
+    <string name="native_game_select">Select</string>
+    <string name="native_game_change_cover">Change Cover</string>
+    <string name="native_game_reset_cover">Reset Cover</string>
+    <string name="native_game_cover_updated">Cover art updated</string>
+    <string name="native_game_cover_reset">Cover art reset</string>
+    <string name="native_game_cover_failed">Failed to load image</string>
     <string name="krkr_show_fps">Show FPS</string>
     <string name="krkr_force_default_font">Force system CJK font</string>
     <string name="krkr_requires_android_9">KiriKiri2 native runtime requires Android 9 or newer</string>

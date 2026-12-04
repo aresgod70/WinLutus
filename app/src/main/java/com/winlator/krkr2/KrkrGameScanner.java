@@ -1,5 +1,6 @@
 package com.winlator.krkr2;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -27,6 +28,7 @@ public class KrkrGameScanner {
     };
     private static final byte[] CHUNK_FILE = {'F', 'i', 'l', 'e'};
     private static final byte[] CHUNK_INFO = {'i', 'n', 'f', 'o'};
+    private static final byte[] CHUNK_SEGM = {'s', 'e', 'g', 'm'};
     private static final int XP3_INDEX_ENCODE_MASK = 0x07;
     private static final int XP3_INDEX_ENCODE_RAW = 0;
     private static final int XP3_INDEX_ENCODE_ZLIB = 1;
@@ -440,5 +442,333 @@ public class KrkrGameScanner {
             | ((b[o + 5] & 0xFFL) << 40)
             | ((b[o + 6] & 0xFFL) << 48)
             | ((b[o + 7] & 0xFFL) << 56);
+    }
+
+    private static int readLE32(byte[] b, int o) {
+        return (b[o] & 0xFF)
+            | ((b[o + 1] & 0xFF) << 8)
+            | ((b[o + 2] & 0xFF) << 16)
+            | ((b[o + 3] & 0xFF) << 24);
+    }
+
+    private static final class Xp3ImageCandidate {
+        final File archive;
+        final long xp3Offset;
+        final int score;
+        final long origSize;
+        final long[] segOffsets;
+        final long[] segOrigSizes;
+        final long[] segCompSizes;
+        final int[] segFlags;
+
+        Xp3ImageCandidate(File archive, long xp3Offset, int score, long origSize,
+                          long[] segOffsets, long[] segOrigSizes, long[] segCompSizes, int[] segFlags) {
+            this.archive = archive;
+            this.xp3Offset = xp3Offset;
+            this.score = score;
+            this.origSize = origSize;
+            this.segOffsets = segOffsets;
+            this.segOrigSizes = segOrigSizes;
+            this.segCompSizes = segCompSizes;
+            this.segFlags = segFlags;
+        }
+    }
+
+    /**
+     * Scans standard .xp3 archives (or an appended-XP3 .exe) in gameDir and extracts the
+     * best-matching title/cover PNG/JPEG/WebP/BMP image bytes, or null if none is readable.
+     */
+    public static byte[] extractCoverFromXp3(File gameDir) {
+        if (gameDir == null || !gameDir.isDirectory()) return null;
+
+        List<File> archives = new ArrayList<>();
+        File[] xp3s = gameDir.listFiles((d, name) -> name.toLowerCase(Locale.ENGLISH).endsWith(".xp3"));
+        if (xp3s != null) {
+            for (File f : xp3s) {
+                if (!f.isFile()) continue;
+                String lower = f.getName().toLowerCase(Locale.ENGLISH);
+                if (lower.contains("sound") || lower.contains("voice") || lower.contains("bgm") ||
+                    lower.contains("se.") || lower.contains("movie") || lower.contains("video")) {
+                    continue;
+                }
+                archives.add(f);
+            }
+            archives.sort((a, b) -> Integer.compare(coverArchivePriority(a.getName()), coverArchivePriority(b.getName())));
+        }
+
+        if (archives.isEmpty()) {
+            File[] exes = gameDir.listFiles((d, name) -> {
+                String lower = name.toLowerCase(Locale.ENGLISH);
+                return lower.endsWith(".exe") && !lower.startsWith("unins") && !lower.startsWith("setup") &&
+                       !lower.startsWith("crash") && !lower.startsWith("config") && !lower.startsWith("krkrconf");
+            });
+            if (exes != null && exes.length > 0) {
+                Arrays.sort(exes, (a, b) -> Long.compare(b.length(), a.length()));
+                if (exes[0].length() >= 256 * 1024) archives.add(exes[0]);
+            }
+        }
+
+        List<Xp3ImageCandidate> candidates = new ArrayList<>();
+        int maxArchives = Math.min(archives.size(), 6);
+        for (int i = 0; i < maxArchives; i++) {
+            collectXp3ImageCandidates(archives.get(i), candidates);
+            // If we already found a strong title/cover hit in a primary archive, stop scanning others.
+            for (Xp3ImageCandidate c : candidates) {
+                if (c.score >= 120) {
+                    maxArchives = 0;
+                    break;
+                }
+            }
+        }
+
+        if (candidates.isEmpty()) return null;
+        candidates.sort((a, b) -> {
+            int cmp = Integer.compare(b.score, a.score);
+            return cmp != 0 ? cmp : Long.compare(b.origSize, a.origSize);
+        });
+
+        int limit = Math.min(candidates.size(), 6);
+        for (int i = 0; i < limit; i++) {
+            byte[] data = readXp3Candidate(candidates.get(i));
+            if (data != null && hasValidImageMagic(data)) {
+                return data;
+            }
+        }
+        return null;
+    }
+
+    private static int coverArchivePriority(String fileName) {
+        String lower = fileName.toLowerCase(Locale.ENGLISH);
+        if (lower.equals("image.xp3") || lower.equals("bgimage.xp3") || lower.equals("cg.xp3")) return 0;
+        if (lower.equals("data.xp3") || lower.equals("game.xp3")) return 1;
+        if (lower.equals("system.xp3") || lower.equals("fgimage.xp3") || lower.equals("evimage.xp3")) return 2;
+        if (lower.startsWith("patch")) return 4;
+        return 3;
+    }
+
+    private static void collectXp3ImageCandidates(File file, List<Xp3ImageCandidate> out) {
+        if (file == null || !file.isFile() || file.length() < XP3_MAGIC.length + 12) return;
+        try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            long fileLen = raf.length();
+            long xp3Offset = findXp3Offset(raf, fileLen);
+            if (xp3Offset < 0 || xp3Offset + 19 > fileLen) return;
+
+            raf.seek(xp3Offset + 11);
+            for (int iter = 0; iter < 8; iter++) {
+                if (raf.getFilePointer() + 8 > fileLen) return;
+                long indexRelOfs = readLE64(raf);
+                long indexPos = xp3Offset + indexRelOfs;
+                if (indexRelOfs < 0 || indexPos < 0 || indexPos + 9 > fileLen) return;
+
+                raf.seek(indexPos);
+                int indexFlag = raf.readUnsignedByte();
+                int encode = indexFlag & XP3_INDEX_ENCODE_MASK;
+                byte[] indexData;
+
+                if (encode == XP3_INDEX_ENCODE_ZLIB) {
+                    if (raf.getFilePointer() + 16 > fileLen) return;
+                    long compSize = readLE64(raf);
+                    long rawSize = readLE64(raf);
+                    if (compSize < 0 || rawSize < 0 || compSize > MAX_INDEX_BYTES || rawSize > MAX_INDEX_BYTES ||
+                        raf.getFilePointer() + compSize > fileLen) {
+                        return;
+                    }
+                    byte[] compressed = new byte[(int) compSize];
+                    raf.readFully(compressed);
+                    indexData = inflate(compressed, (int) rawSize);
+                    if (indexData == null) return;
+                }
+                else if (encode == XP3_INDEX_ENCODE_RAW) {
+                    if (raf.getFilePointer() + 8 > fileLen) return;
+                    long rawSize = readLE64(raf);
+                    if (rawSize < 0 || rawSize > MAX_INDEX_BYTES || raf.getFilePointer() + rawSize > fileLen) {
+                        return;
+                    }
+                    indexData = new byte[(int) rawSize];
+                    if (rawSize > 0) raf.readFully(indexData);
+                }
+                else {
+                    return;
+                }
+
+                if (indexData.length > 0) {
+                    scanIndexForImages(file, xp3Offset, indexData, out);
+                }
+                if ((indexFlag & XP3_INDEX_CONTINUE) == 0) break;
+            }
+        }
+        catch (IOException ignored) {}
+    }
+
+    private static void scanIndexForImages(File archive, long xp3Offset, byte[] data, List<Xp3ImageCandidate> out) {
+        int pos = 0;
+        int end = data.length;
+        while (pos + 12 <= end) {
+            boolean isFile = matchesAt(data, pos, CHUNK_FILE);
+            long chunkSize = readLE64(data, pos + 4);
+            pos += 12;
+            if (chunkSize < 0 || chunkSize > end - pos) break;
+            int chunkEnd = pos + (int) chunkSize;
+            if (isFile) {
+                parseFileChunkForImage(archive, xp3Offset, data, pos, chunkEnd, out);
+            }
+            pos = chunkEnd;
+        }
+    }
+
+    private static void parseFileChunkForImage(File archive, long xp3Offset, byte[] data, int start, int end,
+                                               List<Xp3ImageCandidate> out) {
+        String name = null;
+        long origSize = -1;
+        int segStart = -1;
+        int segSize = 0;
+
+        int pos = start;
+        while (pos + 12 <= end) {
+            boolean isInfo = matchesAt(data, pos, CHUNK_INFO);
+            boolean isSegm = !isInfo && matchesAt(data, pos, CHUNK_SEGM);
+            long subSize = readLE64(data, pos + 4);
+            pos += 12;
+            if (subSize < 0 || subSize > end - pos) break;
+            int subEnd = pos + (int) subSize;
+            if (isInfo && subSize >= 22) {
+                origSize = readLE64(data, pos + 4);
+                int nameLen = (data[pos + 20] & 0xFF) | ((data[pos + 21] & 0xFF) << 8);
+                int byteLen = nameLen * 2;
+                if (nameLen > 0 && pos + 22 + byteLen <= subEnd) {
+                    name = new String(data, pos + 22, byteLen, StandardCharsets.UTF_16LE);
+                }
+            }
+            else if (isSegm && subSize >= 28 && subSize <= 28 * 16) {
+                segStart = pos;
+                segSize = (int) subSize;
+            }
+            pos = subEnd;
+        }
+
+        if (name == null || segStart < 0 || origSize < 12 * 1024 || origSize > 8 * 1024 * 1024) return;
+        int score = scoreCoverImagePath(name, origSize);
+        if (score <= 0) return;
+
+        int segCount = segSize / 28;
+        if (segCount <= 0) return;
+        long[] offsets = new long[segCount];
+        long[] origSizes = new long[segCount];
+        long[] compSizes = new long[segCount];
+        int[] flags = new int[segCount];
+        for (int i = 0; i < segCount; i++) {
+            int p = segStart + i * 28;
+            flags[i] = readLE32(data, p);
+            offsets[i] = readLE64(data, p + 4);
+            origSizes[i] = readLE64(data, p + 12);
+            compSizes[i] = readLE64(data, p + 20);
+        }
+        out.add(new Xp3ImageCandidate(archive, xp3Offset, score, origSize, offsets, origSizes, compSizes, flags));
+    }
+
+    public static int scoreCoverImagePath(String rawPath, long sizeBytes) {
+        String path = rawPath.replace('\\', '/').toLowerCase(Locale.ENGLISH);
+        while (path.startsWith("./")) path = path.substring(2);
+        while (path.startsWith("/")) path = path.substring(1);
+
+        if (!(path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg") ||
+              path.endsWith(".webp") || path.endsWith(".bmp"))) {
+            return 0;
+        }
+
+        int slash = path.lastIndexOf('/');
+        String base = slash >= 0 ? path.substring(slash + 1) : path;
+        int dot = base.lastIndexOf('.');
+        String stem = dot >= 0 ? base.substring(0, dot) : base;
+
+        // Skip UI widgets, masks, cursors, font sheets, rules, and tiny sprites
+        if (stem.contains("mask") || stem.contains("cursor") || stem.contains("font") ||
+            stem.contains("btn") || stem.contains("button") || stem.contains("slider") ||
+            stem.contains("scroll") || stem.contains("gauge") || stem.contains("arrow") ||
+            stem.contains("check") || stem.contains("radio") || stem.contains("frame") ||
+            stem.contains("window") || stem.contains("msg") || stem.contains("message") ||
+            stem.contains("dialog") || stem.contains("shadow") || stem.contains("rule") ||
+            stem.contains("trans") || stem.contains("icon") || stem.contains("part") ||
+            stem.contains("thumb") || stem.contains("white") || stem.contains("black") ||
+            path.startsWith("rule/") || path.contains("/rule/")) {
+            return 0;
+        }
+
+        int score = 0;
+        if (stem.equals("title") || stem.equals("title_bg") || stem.equals("titlebg") ||
+            stem.equals("bg_title") || stem.equals("title01") || stem.equals("title1") ||
+            stem.equals("title0") || stem.equals("title_base") || stem.equals("cover") ||
+            stem.equals("jacket") || stem.equals("package") || stem.equals("top_bg") ||
+            stem.equals("op_bg")) {
+            score = 130;
+        }
+        else if (stem.startsWith("title") || stem.contains("_title") || stem.contains("title_") ||
+                 stem.contains("cover") || stem.contains("package") || stem.contains("opening") ||
+                 stem.contains("mainmenu")) {
+            score = 100;
+        }
+        else if (path.contains("title") || path.contains("cover")) {
+            score = 80;
+        }
+        else if (path.contains("bgimage/") || path.contains("evimage/") || path.contains("cg/") ||
+                 path.contains("event/") || path.contains("still/")) {
+            score = 50;
+        }
+        else if (sizeBytes >= 60 * 1024) {
+            score = 25;
+        }
+
+        if (score > 0 && sizeBytes >= 80 * 1024 && sizeBytes <= 2 * 1024 * 1024) {
+            score += 15;
+        }
+        return score;
+    }
+
+    private static byte[] readXp3Candidate(Xp3ImageCandidate c) {
+        try (RandomAccessFile raf = new RandomAccessFile(c.archive, "r")) {
+            long fileLen = raf.length();
+            ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.min(c.origSize, 2 * 1024 * 1024));
+            for (int i = 0; i < c.segOffsets.length; i++) {
+                long pos = c.xp3Offset + c.segOffsets[i];
+                int encode = c.segFlags[i] & XP3_INDEX_ENCODE_MASK;
+                long readLen = encode == XP3_INDEX_ENCODE_ZLIB ? c.segCompSizes[i] : c.segOrigSizes[i];
+                if (pos < 0 || readLen <= 0 || readLen > 8 * 1024 * 1024 || pos + readLen > fileLen) {
+                    return null;
+                }
+                byte[] buf = new byte[(int) readLen];
+                raf.seek(pos);
+                raf.readFully(buf);
+                if (encode == XP3_INDEX_ENCODE_ZLIB) {
+                    if (c.segOrigSizes[i] <= 0 || c.segOrigSizes[i] > 8 * 1024 * 1024) return null;
+                    byte[] inflated = inflate(buf, (int) c.segOrigSizes[i]);
+                    if (inflated == null) return null;
+                    out.write(inflated);
+                }
+                else if (encode == XP3_INDEX_ENCODE_RAW) {
+                    out.write(buf);
+                }
+                else {
+                    return null;
+                }
+            }
+            return out.toByteArray();
+        }
+        catch (IOException e) {
+            return null;
+        }
+    }
+
+    public static boolean hasValidImageMagic(byte[] data) {
+        if (data == null || data.length < 12) return false;
+        // PNG
+        if ((data[0] & 0xFF) == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47) return true;
+        // JPEG
+        if ((data[0] & 0xFF) == 0xFF && (data[1] & 0xFF) == 0xD8 && (data[2] & 0xFF) == 0xFF) return true;
+        // WebP (RIFF....WEBP)
+        if (data[0] == 'R' && data[1] == 'I' && data[2] == 'F' && data[3] == 'F' &&
+            data[8] == 'W' && data[9] == 'E' && data[10] == 'B' && data[11] == 'P') return true;
+        // BMP
+        if (data[0] == 'B' && data[1] == 'M') return true;
+        return false;
     }
 }

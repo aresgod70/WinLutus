@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 
 import com.winlator.core.FileUtils;
+import com.winlator.core.NativeCoverArt;
 import com.winlator.win32.PEParser;
 
 import org.json.JSONException;
@@ -156,7 +157,9 @@ public class MkxpGame {
 
     public void remove(Context context) {
         getFile(context).delete();
-        new File(getGamesDir(context), id + ".png").delete();
+        File dir = getGamesDir(context);
+        new File(dir, id + ".png").delete();
+        NativeCoverArt.deleteCovers(dir, id);
     }
 
     public static MkxpGame load(File file) {

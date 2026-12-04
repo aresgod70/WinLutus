@@ -30,6 +30,8 @@ import com.winlator.contentdialog.ContentDialog;
 import com.winlator.core.AppUtils;
 import com.winlator.core.EvbUnpacker;
 import com.winlator.core.FileUtils;
+import com.winlator.core.NativeCoverArt;
+import com.winlator.core.UnitUtils;
 import com.winlator.html5.Html5Game;
 import com.winlator.html5.Html5GameActivity;
 import com.winlator.html5.Html5GameScanner;
@@ -58,11 +60,11 @@ import java.util.concurrent.Executors;
 public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragment.NativeGameEntry> {
     private static final String PAYLOAD_SELECTION = "selection";
     private static final int REQUEST_MKXP_GAME = 201;
-    /** Process-wide icon cache so scrolling and switching tabs never flash back to the default icon. */
-    private static final LruCache<String, Bitmap> ICON_CACHE = new LruCache<>(128);
+    /** Process-wide cover/icon cache so scrolling and switching tabs never flash back to the default icon. */
+    private static final LruCache<String, NativeCoverArt.Result> ICON_CACHE = new LruCache<>(128);
     private static final HashSet<String> MISSING_ICONS = new HashSet<>();
 
-    private final ExecutorService iconLoader = Executors.newSingleThreadExecutor();
+    private final ExecutorService iconLoader = Executors.newFixedThreadPool(2);
     /** ids of the selected games (prefixed by runtime so HTML5 and mkxp ids never collide) */
     private final HashSet<String> selectedIds = new HashSet<>();
     private List<NativeGameEntry> games = new ArrayList<>();
@@ -144,10 +146,26 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             return html5Game.exists();
         }
 
-        Bitmap getIcon(Context context) {
-            if (isMkxp()) return mkxpGame.getIcon(context);
-            if (isKrkr()) return krkrGame.getIcon(context);
-            return html5Game.getIcon(context);
+        String getId() {
+            if (isMkxp()) return mkxpGame.id;
+            if (isKrkr()) return krkrGame.id;
+            return html5Game.id;
+        }
+
+        File getGamesDir(Context context) {
+            if (isMkxp()) return MkxpGame.getGamesDir(context);
+            if (isKrkr()) return KrkrGame.getGamesDir(context);
+            return Html5Game.getGamesDir(context);
+        }
+
+        boolean hasCustomCover(Context context) {
+            return NativeCoverArt.hasCustomCover(getGamesDir(context), getId());
+        }
+
+        NativeCoverArt.Result getCoverArt(Context context) {
+            if (isMkxp()) return NativeCoverArt.loadForMkxp(context, mkxpGame);
+            if (isKrkr()) return NativeCoverArt.loadForKrkr(context, krkrGame);
+            return NativeCoverArt.loadForHtml5(context, html5Game);
         }
 
         void remove(Context context) {
@@ -297,11 +315,24 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         HashSet<String> keys = new HashSet<>();
         for (NativeGameEntry game : games) keys.add(game.getSelectionKey());
         selectedIds.retainAll(keys);
+        int pad = viewStyle == ViewStyle.GRID ? (int) UnitUtils.dpToPx(4) : 0;
+        recyclerView.setPadding(pad, pad, pad, pad);
+        recyclerView.setClipToPadding(false);
         recyclerView.setAdapter(new GamesAdapter(games));
         updateSelectionBar();
         emptyTextView.setText(R.string.html5_no_games);
         emptyTextView.setVisibility(games.isEmpty() ? View.VISIBLE : View.GONE);
         setTitleWithBadge(getHomeTitle(), games.size());
+    }
+
+    @Override
+    public boolean onBackPressed() {
+        if (!selectedIds.isEmpty()) {
+            selectedIds.clear();
+            updateSelection();
+            return true;
+        }
+        return super.onBackPressed();
     }
 
     @Override
@@ -332,10 +363,18 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
 
     private void toggleSelection(int position, NativeGameEntry game) {
         String key = game.getSelectionKey();
+        boolean wasSelecting = !selectedIds.isEmpty();
         if (!selectedIds.remove(key)) selectedIds.add(key);
+        boolean nowSelecting = !selectedIds.isEmpty();
         RecyclerView.Adapter<?> adapter = recyclerView.getAdapter();
-        if (adapter != null && position >= 0) adapter.notifyItemChanged(position, PAYLOAD_SELECTION);
-        else if (adapter != null) adapter.notifyItemRangeChanged(0, games.size(), PAYLOAD_SELECTION);
+        if (adapter != null) {
+            if (wasSelecting != nowSelecting || position < 0) {
+                adapter.notifyItemRangeChanged(0, games.size(), PAYLOAD_SELECTION);
+            }
+            else {
+                adapter.notifyItemChanged(position, PAYLOAD_SELECTION);
+            }
+        }
         updateSelectionBar();
     }
 
@@ -655,6 +694,11 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         PopupMenu listItemMenu = new PopupMenu(context, anchorView);
         Menu menu = listItemMenu.getMenu();
         menu.add(0, 1, 0, R.string.run);
+        menu.add(0, 8, 0, R.string.native_game_select);
+        menu.add(0, 9, 0, R.string.native_game_change_cover);
+        if (game.hasCustomCover(context)) {
+            menu.add(0, 10, 0, R.string.native_game_reset_cover);
+        }
         menu.add(0, 2, 0, R.string.html5_orientation);
         if (game.isMkxp()) {
             menu.add(0, 4, 0, R.string.mkxp_settings);
@@ -670,6 +714,16 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             int itemId = menuItem.getItemId();
             if (itemId == 1) {
                 runGame(game);
+            }
+            else if (itemId == 8) {
+                int idx = games.indexOf(game);
+                toggleSelection(idx, game);
+            }
+            else if (itemId == 9) {
+                pickCustomCover(game);
+            }
+            else if (itemId == 10) {
+                resetCustomCover(game);
             }
             else if (itemId == 2) {
                 showOrientationDialog(game);
@@ -695,6 +749,54 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             return true;
         });
         listItemMenu.show();
+    }
+
+    private void pickCustomCover(final NativeGameEntry game) {
+        MainActivity activity = (MainActivity) getActivity();
+        if (activity == null) return;
+        activity.setOpenFileCallback((uri) -> {
+            if (uri == null) return;
+            final Context appContext = activity.getApplicationContext();
+            final String key = game.getSelectionKey();
+            iconLoader.execute(() -> {
+                boolean saved = NativeCoverArt.saveCustomCover(appContext, game.getGamesDir(appContext), game.getId(), uri);
+                if (saved) {
+                    ICON_CACHE.remove(key);
+                    synchronized (MISSING_ICONS) { MISSING_ICONS.remove(key); }
+                }
+                activity.runOnUiThread(() -> {
+                    if (!isAdded()) return;
+                    if (saved) {
+                        AppUtils.showToast(activity, R.string.native_game_cover_updated);
+                        RecyclerView.Adapter<?> adapter = recyclerView.getAdapter();
+                        int idx = games.indexOf(game);
+                        if (adapter != null && idx >= 0) adapter.notifyItemChanged(idx);
+                        else if (adapter != null) adapter.notifyDataSetChanged();
+                    }
+                    else {
+                        AppUtils.showToast(activity, R.string.native_game_cover_failed);
+                    }
+                });
+            });
+        });
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        activity.startActivityForResult(intent, MainActivity.OPEN_FILE_REQUEST_CODE);
+    }
+
+    private void resetCustomCover(final NativeGameEntry game) {
+        Context context = getContext();
+        if (context == null) return;
+        NativeCoverArt.clearCustomCover(game.getGamesDir(context), game.getId());
+        String key = game.getSelectionKey();
+        ICON_CACHE.remove(key);
+        synchronized (MISSING_ICONS) { MISSING_ICONS.remove(key); }
+        AppUtils.showToast(context, R.string.native_game_cover_reset);
+        RecyclerView.Adapter<?> adapter = recyclerView.getAdapter();
+        int idx = games.indexOf(game);
+        if (adapter != null && idx >= 0) adapter.notifyItemChanged(idx);
+        else if (adapter != null) adapter.notifyDataSetChanged();
     }
 
     private void showKrkrSettingsDialog(final KrkrGame game) {
@@ -849,20 +951,22 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         private final List<NativeGameEntry> data;
 
         private class ViewHolder extends RecyclerView.ViewHolder {
+            private final View cardView;
             private final ImageView runButton;
             private final ImageView menuButton;
             private final ImageView imageView;
+            private final ImageView checkView;
             private final TextView title;
             private final TextView subtitle;
-            private final TextView extra;
             private final View item;
 
             private ViewHolder(View view) {
                 super(view);
+                cardView = view.findViewById(R.id.CardView);
                 imageView = view.findViewById(R.id.ImageView);
+                checkView = view.findViewById(R.id.IVCheck);
                 title = view.findViewById(R.id.TVTitle);
                 subtitle = view.findViewById(R.id.TVSubtitle);
-                extra = view.findViewById(R.id.TVWineVersion);
                 runButton = view.findViewById(R.id.BTRun);
                 menuButton = view.findViewById(R.id.BTMenu);
                 item = view.findViewById(R.id.item_select);
@@ -881,46 +985,89 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         @NonNull
         @Override
         public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            int resource = viewType == ViewStyle.LIST.ordinal() ? R.layout.file_list_item : R.layout.file_grid_item;
+            int resource = viewType == ViewStyle.LIST.ordinal()
+                ? R.layout.native_game_list_item
+                : R.layout.native_game_card_item;
             return new ViewHolder(LayoutInflater.from(parent.getContext()).inflate(resource, parent, false));
         }
 
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position, @NonNull List<Object> payloads) {
             if (!payloads.isEmpty() && payloads.contains(PAYLOAD_SELECTION)) {
-                if (holder.item != null) {
-                    holder.item.setSelected(selectedIds.contains(data.get(position).getSelectionKey()));
-                }
+                bindSelectionState(holder, data.get(position).getSelectionKey(), getItemViewType(position) == ViewStyle.GRID.ordinal());
                 return;
             }
             onBindViewHolder(holder, position);
+        }
+
+        private void bindSelectionState(ViewHolder holder, String selectionKey, boolean isGridCard) {
+            boolean selecting = !selectedIds.isEmpty();
+            boolean selected = selectedIds.contains(selectionKey);
+            if (holder.item != null) {
+                holder.item.setSelected(selected);
+            }
+            if (holder.checkView != null) {
+                if (selecting) {
+                    holder.checkView.setVisibility(View.VISIBLE);
+                    holder.checkView.setImageResource(selected
+                        ? R.drawable.native_game_check_checked
+                        : R.drawable.native_game_check_unchecked);
+                }
+                else {
+                    holder.checkView.setVisibility(isGridCard ? View.INVISIBLE : View.GONE);
+                }
+            }
+        }
+
+        private void bindArt(ImageView imageView, NativeCoverArt.Result art, boolean isGridCard) {
+            if (art != null && art.bitmap != null) {
+                if (art.isCover) {
+                    imageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    imageView.setPadding(0, 0, 0, 0);
+                }
+                else {
+                    int pad = (int) UnitUtils.dpToPx(isGridCard ? 28 : 6);
+                    imageView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                    imageView.setPadding(pad, pad, pad, pad);
+                }
+                imageView.setImageBitmap(art.bitmap);
+            }
+            else {
+                int pad = (int) UnitUtils.dpToPx(isGridCard ? 36 : 8);
+                imageView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                imageView.setPadding(pad, pad, pad, pad);
+                imageView.setImageResource(R.drawable.icon_html5_game_default);
+            }
         }
 
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
             final NativeGameEntry game = data.get(position);
             final String selectionKey = game.getSelectionKey();
+            final boolean isGridCard = getItemViewType(position) == ViewStyle.GRID.ordinal();
             holder.imageView.setTag(selectionKey);
 
-            Bitmap cached = ICON_CACHE.get(selectionKey);
+            NativeCoverArt.Result cached = ICON_CACHE.get(selectionKey);
             if (cached != null) {
-                holder.imageView.setImageBitmap(cached);
+                bindArt(holder.imageView, cached, isGridCard);
             }
             else {
-                holder.imageView.setImageResource(R.drawable.icon_html5_game_default);
+                bindArt(holder.imageView, null, isGridCard);
                 boolean knownMissing;
                 synchronized (MISSING_ICONS) { knownMissing = MISSING_ICONS.contains(selectionKey); }
                 if (!knownMissing) {
                     final Context context = holder.imageView.getContext().getApplicationContext();
                     iconLoader.execute(() -> {
-                        Bitmap icon = game.getIcon(context);
-                        if (icon == null) {
+                        NativeCoverArt.Result art = game.getCoverArt(context);
+                        if (art == null || art.bitmap == null) {
                             synchronized (MISSING_ICONS) { MISSING_ICONS.add(selectionKey); }
                             return;
                         }
-                        ICON_CACHE.put(selectionKey, icon);
+                        ICON_CACHE.put(selectionKey, art);
                         holder.imageView.post(() -> {
-                            if (selectionKey.equals(holder.imageView.getTag())) holder.imageView.setImageBitmap(icon);
+                            if (selectionKey.equals(holder.imageView.getTag())) {
+                                bindArt(holder.imageView, art, isGridCard);
+                            }
                         });
                     });
                 }
@@ -928,33 +1075,42 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
 
             holder.title.setText(game.getName());
             holder.subtitle.setText(game.exists() ? game.getEngineTitle() : getString(R.string.html5_missing));
-            if (holder.extra != null) holder.extra.setText("");
-            holder.runButton.setImageResource(R.drawable.icon_run);
+            if (holder.runButton != null) {
+                holder.runButton.setImageResource(R.drawable.icon_run);
+                holder.runButton.setOnClickListener((v) -> {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) runGame(data.get(pos));
+                });
+            }
 
-            holder.imageView.setOnClickListener((v) -> {
-                int pos = holder.getBindingAdapterPosition();
-                if (pos != RecyclerView.NO_POSITION) runGame(data.get(pos));
-            });
-            holder.runButton.setOnClickListener((v) -> {
-                int pos = holder.getBindingAdapterPosition();
-                if (pos != RecyclerView.NO_POSITION) runGame(data.get(pos));
-            });
             holder.menuButton.setOnClickListener((v) -> {
                 int pos = holder.getBindingAdapterPosition();
                 if (pos != RecyclerView.NO_POSITION) showListItemMenu(v, data.get(pos));
             });
-            if (holder.item != null) {
-                holder.item.setSelected(selectedIds.contains(selectionKey));
-                holder.item.setOnClickListener((v) -> {
+
+            if (holder.checkView != null) {
+                holder.checkView.setOnClickListener((v) -> {
                     int pos = holder.getBindingAdapterPosition();
                     if (pos != RecyclerView.NO_POSITION) toggleSelection(pos, data.get(pos));
                 });
-                holder.item.setOnLongClickListener((v) -> {
+            }
+
+            View clickTarget = holder.cardView != null ? holder.cardView : holder.item;
+            if (clickTarget != null) {
+                clickTarget.setOnClickListener((v) -> {
                     int pos = holder.getBindingAdapterPosition();
-                    if (pos != RecyclerView.NO_POSITION) showListItemMenu(holder.menuButton, data.get(pos));
+                    if (pos == RecyclerView.NO_POSITION) return;
+                    if (!selectedIds.isEmpty()) toggleSelection(pos, data.get(pos));
+                    else runGame(data.get(pos));
+                });
+                clickTarget.setOnLongClickListener((v) -> {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) toggleSelection(pos, data.get(pos));
                     return true;
                 });
             }
+
+            bindSelectionState(holder, selectionKey, isGridCard);
         }
 
         @Override
