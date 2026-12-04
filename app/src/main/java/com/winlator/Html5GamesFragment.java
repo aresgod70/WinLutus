@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.LruCache;
 import android.view.LayoutInflater;
 import android.view.Menu;
@@ -54,6 +56,8 @@ import java.util.concurrent.Executors;
  */
 public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragment.NativeGameEntry> {
     private static final String PAYLOAD_SELECTION = "selection";
+    private static final int REQUEST_MKXP_GAME = 201;
+    private static final int REQUEST_KRKR_GAME = 202;
     /** Process-wide icon cache so scrolling and switching tabs never flash back to the default icon. */
     private static final LruCache<String, Bitmap> ICON_CACHE = new LruCache<>(128);
     private static final HashSet<String> MISSING_ICONS = new HashSet<>();
@@ -617,13 +621,47 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             return;
         }
         if (game.isMkxp()) {
-            MkxpGameActivity.start(getContext(), game.mkxpGame);
+            startActivityForResult(MkxpGameActivity.createIntent(getContext(), game.mkxpGame), REQUEST_MKXP_GAME);
         }
         else if (game.isKrkr()) {
-            KrkrGameActivity.start(getContext(), game.krkrGame);
+            Intent intent = KrkrGameActivity.createIntent(getContext(), game.krkrGame);
+            if (intent != null) startActivityForResult(intent, REQUEST_KRKR_GAME);
         }
         else {
             Html5GameActivity.start(getContext(), game.html5Game);
+        }
+    }
+
+    @Override
+    public void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (data == null) return;
+        if (requestCode == REQUEST_KRKR_GAME && resultCode == KrkrGameActivity.RESULT_RESTART) {
+            final String gameId = data.getStringExtra(KrkrGameActivity.EXTRA_GAME_ID);
+            if (gameId != null) {
+                new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                    Context ctx = getContext();
+                    if (ctx == null || !isAdded()) return;
+                    KrkrGame reloaded = KrkrGame.findById(ctx, gameId);
+                    if (reloaded != null && reloaded.exists()) {
+                        Intent intent = KrkrGameActivity.createIntent(ctx, reloaded);
+                        if (intent != null) startActivityForResult(intent, REQUEST_KRKR_GAME);
+                    }
+                }, 250);
+            }
+        }
+        else if (requestCode == REQUEST_MKXP_GAME && resultCode == MkxpGameActivity.RESULT_RESTART) {
+            final String gameId = data.getStringExtra(MkxpGameActivity.EXTRA_GAME_ID);
+            if (gameId != null) {
+                new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                    Context ctx = getContext();
+                    if (ctx == null || !isAdded()) return;
+                    MkxpGame reloaded = MkxpGame.findById(ctx, gameId);
+                    if (reloaded != null && reloaded.exists()) {
+                        startActivityForResult(MkxpGameActivity.createIntent(ctx, reloaded), REQUEST_MKXP_GAME);
+                    }
+                }, 250);
+            }
         }
     }
 

@@ -56,6 +56,7 @@ import java.util.concurrent.CountDownLatch;
  */
 public class KrkrGameActivity extends SDLActivity {
     public static final String EXTRA_GAME_ID = "game_id";
+    public static final int RESULT_RESTART = 1001;
     private static final String TAG = "WinlatorKrkr2";
 
     private static final int DIALOG_MESSAGE = 0;
@@ -70,6 +71,7 @@ public class KrkrGameActivity extends SDLActivity {
     private static final int MENU_VIRTUAL_MOUSE = 4;
     private static final int MENU_SHOW_FPS = 5;
     private static final int MENU_FORCE_FONT = 6;
+    private static final int MENU_RESTART = 8;
     private static final int MENU_EXIT = 7;
 
     private KrkrGame game;
@@ -92,14 +94,19 @@ public class KrkrGameActivity extends SDLActivity {
 
     private static native boolean requestGameClose();
 
-    public static void start(Context context, KrkrGame game) {
+    public static Intent createIntent(Context context, KrkrGame game) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             AppUtils.showToast(context, R.string.krkr_requires_android_9);
-            return;
+            return null;
         }
         Intent intent = new Intent(context, KrkrGameActivity.class);
         intent.putExtra(EXTRA_GAME_ID, game.id);
-        context.startActivity(intent);
+        return intent;
+    }
+
+    public static void start(Context context, KrkrGame game) {
+        Intent intent = createIntent(context, game);
+        if (intent != null) context.startActivity(intent);
     }
 
     @Override
@@ -276,6 +283,7 @@ public class KrkrGameActivity extends SDLActivity {
         menu.add(0, MENU_VIRTUAL_MOUSE, 0, R.string.krkr_virtual_mouse).setCheckable(true).setChecked(game.virtualMouse);
         menu.add(0, MENU_SHOW_FPS, 0, R.string.krkr_show_fps).setCheckable(true).setChecked(game.showFps);
         menu.add(0, MENU_FORCE_FONT, 0, R.string.krkr_force_default_font).setCheckable(true).setChecked(game.forceDefaultFont);
+        menu.add(0, MENU_RESTART, 0, R.string.restart);
         menu.add(0, MENU_EXIT, 0, R.string.exit);
 
         popupMenu.setOnMenuItemClickListener((item) -> {
@@ -312,6 +320,9 @@ public class KrkrGameActivity extends SDLActivity {
                     game.forceDefaultFont = !game.forceDefaultFont;
                     game.save(this);
                     AppUtils.showToast(this, R.string.mkxp_restart_required);
+                    break;
+                case MENU_RESTART:
+                    restartGame();
                     break;
                 case MENU_EXIT:
                     exitGame();
@@ -394,6 +405,21 @@ public class KrkrGameActivity extends SDLActivity {
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private void restartGame() {
+        if (game != null) {
+            Intent data = new Intent();
+            data.putExtra(EXTRA_GAME_ID, game.id);
+            setResult(RESULT_RESTART, data);
+        }
+        try {
+            if (!mBrokenLibraries) requestGameClose();
+        }
+        catch (UnsatisfiedLinkError ignored) {}
+        closeLog();
+        finish();
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     private void exitGame() {
