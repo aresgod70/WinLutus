@@ -1103,9 +1103,10 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
                     imageView.setPadding(0, 0, 0, 0);
                 }
                 else {
-                    int pad = (int) UnitUtils.dpToPx(isGridCard ? 44 : 6);
+                    int padH = (int) UnitUtils.dpToPx(isGridCard ? 58 : 8);
+                    int padV = (int) UnitUtils.dpToPx(isGridCard ? 76 : 8);
                     imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                    imageView.setPadding(pad, pad, pad, pad);
+                    imageView.setPadding(padH, padV, padH, padV);
                 }
                 imageView.setImageBitmap(art.bitmap);
             }
