@@ -115,6 +115,9 @@ public class Html5GameActivity extends AppCompatActivity {
         webView.setOnTouchListener((v, event) -> {
             if (!game.touchInput) return true;
             if (gameInput.isSending()) return false;
+            // Let physical mouse events reach WebView directly with their real button state
+            // instead of rewriting them as touchscreen finger events.
+            if (Html5GameInput.isMouseEvent(event)) return false;
             gameInput.onTouch(event);
             return true;
         });

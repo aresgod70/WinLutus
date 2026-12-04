@@ -79,9 +79,27 @@ class Html5GameInput implements InputControlsView.InputTarget {
         return String.format(Locale.ENGLISH, "%.3f", value);
     }
 
+    static boolean isMouseEvent(MotionEvent event) {
+        return event != null && (
+            event.isFromSource(InputDevice.SOURCE_MOUSE) ||
+            (event.getPointerCount() > 0 && event.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE)
+        );
+    }
+
     /** passes one finger at a time to the game; fingers on the controls stay out of it */
     @Override
     public void onTouch(MotionEvent event) {
+        if (isMouseEvent(event)) {
+            sending = true;
+            try {
+                webView.dispatchTouchEvent(event);
+            }
+            finally {
+                sending = false;
+            }
+            return;
+        }
+
         int action = event.getActionMasked();
         int index = event.getActionIndex();
 

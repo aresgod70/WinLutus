@@ -318,7 +318,7 @@ class Html5GameServer {
             config.put("autoplay", "on");
             config.put("unmuteOverlay", "hidden");
             config.put("splashScreen", false);
-            config.put("contextMenu", "rightClickOnly");
+            config.put("contextMenu", "off");
             config.put("preferredRenderer", renderer);
             config.put("scale", scaleMode);
             config.put("letterbox", letterbox);
@@ -348,6 +348,7 @@ class Html5GameServer {
         html.append("if(!player)return;");
         html.append("try{player.config=Object.assign({},player.config,{scale:on?'exactFit':'showAll',letterbox:on?'off':'on'});window.dispatchEvent(new Event('resize'));}catch(e){}");
         html.append("};");
+        html.append("document.addEventListener('contextmenu',function(e){e.preventDefault();});");
         html.append("window.addEventListener('load',function(){");
         html.append("var ruffle=window.RufflePlayer&&window.RufflePlayer.newest();");
         html.append("if(!ruffle){console.error('Ruffle failed to initialize');return;}");
