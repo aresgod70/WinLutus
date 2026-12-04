@@ -538,6 +538,1151 @@ def patch_android_window_props(root: pathlib.Path) -> None:
         print(f"Patched {win_impl}")
 
 
+def patch_android_multi_window(root: pathlib.Path) -> None:
+    sdl_host = root / "cpp" / "core" / "environ" / "sdl3" / "SdlHost.cpp"
+    text = sdl_host.read_text(encoding="utf-8")
+    if "AcquireAndroidWindow" in text:
+        return
+
+    replacements = [
+        # 1. Forward declarations for Android shared-window overlay helpers
+        (
+            """        class Window;
+        void PumpFrame();
+        Window *focusedWindow = nullptr;
+        Window *modalWindow = nullptr;""",
+            """        class Window;
+        void PumpFrame();
+        Window *focusedWindow = nullptr;
+        Window *modalWindow = nullptr;
+#ifdef __ANDROID__
+        std::shared_ptr<SDL_Window> AcquireAndroidWindow(const char *caption,
+                                                         int w, int h,
+                                                         SDL_WindowFlags flags);
+        std::shared_ptr<SDL_Renderer>
+        AcquireAndroidRenderer(SDL_Window *window, const char *driver);
+        Window *BaseAndroidWindow();
+        Window *TargetAndroidWindow();
+        bool AnyVisibleAndroidWindowExcept(const Window *excluded);
+        void MarkAndroidCompositionDirty();
+        void SyncAndroidLogicalPresentation(const Window &base);
+        void RestoreAndroidFocusIfNeeded();
+        void PresentAndroidFrame(bool swap = true);
+#endif""",
+        ),
+        # 2. Shared ownership for SDL_Window / SDL_Renderer handles
+        (
+            """            using WindowPtr =
+                std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)>;
+            using RendererPtr =
+                std::unique_ptr<SDL_Renderer, decltype(&SDL_DestroyRenderer)>;""",
+            """            using WindowPtr = std::shared_ptr<SDL_Window>;
+            using RendererPtr = std::shared_ptr<SDL_Renderer>;""",
+        ),
+        (
+            """            WindowPtr window{ nullptr, SDL_DestroyWindow };
+            RendererPtr renderer{ nullptr, SDL_DestroyRenderer };""",
+            """            WindowPtr window;
+            RendererPtr renderer;""",
+        ),
+        # 3. Per-window min/max constraints on Android so secondary windows cannot clash
+        (
+            """#ifdef __ANDROID__
+            int requestedLeft = 0, requestedTop = 0;
+            bool requestedFullScreen = false;
+            bool requestedStayOnTop = false;
+            bool requestedFocusable = true;""",
+            """#ifdef __ANDROID__
+            int requestedLeft = 0, requestedTop = 0;
+            int requestedMinWidth = 0, requestedMinHeight = 0;
+            int requestedMaxWidth = 0, requestedMaxHeight = 0;
+            bool requestedFullScreen = false;
+            bool requestedStayOnTop = false;
+            bool requestedFocusable = true;""",
+        ),
+        # 4. Reuse the single SDL_Window + SDL_Renderer on Android
+        (
+            """                window.reset(
+                    SDL_CreateWindow(caption.c_str(), width, height, flags));
+                check(window != nullptr);
+                // Android, Wayland and Cocoa use GPU presentation to upload
+                // the engine's CPU-rendered frames.
+                const char *driver = "software";
+                if(UsesCocoa())
+                    driver = "metal";
+                else if(wayland)
+                    driver = "opengles2,opengl";
+                else if(android)
+                    driver = "opengles2";
+                renderer.reset(SDL_CreateRenderer(window.get(), driver));
+                check(renderer != nullptr);""",
+            """#ifdef __ANDROID__
+                if(android) {
+                    window = AcquireAndroidWindow(caption.c_str(), width,
+                                                  height, flags);
+                    renderer =
+                        AcquireAndroidRenderer(window.get(), "opengles2");
+                } else
+#endif
+                {
+                    window.reset(
+                        SDL_CreateWindow(caption.c_str(), width, height, flags),
+                        SDL_DestroyWindow);
+                    check(window != nullptr);
+                    // Android, Wayland and Cocoa use GPU presentation to upload
+                    // the engine's CPU-rendered frames.
+                    const char *driver = "software";
+                    if(UsesCocoa())
+                        driver = "metal";
+                    else if(wayland)
+                        driver = "opengles2,opengl";
+                    else if(android)
+                        driver = "opengles2";
+                    renderer.reset(SDL_CreateRenderer(window.get(), driver),
+                                   SDL_DestroyRenderer);
+                    check(renderer != nullptr);
+                }""",
+        ),
+        # 5. Overlay geometry, coordinate mapping, and composite rendering helpers
+        (
+            """            bool Live() const { return native != nullptr; }
+            bool Main() const { return Live() && native->IsMainWindow(); }""",
+            """            bool Live() const { return native != nullptr; }
+            bool Main() const { return Live() && native->IsMainWindow(); }
+            int LayerWidth() const { return layerWidth; }
+            int LayerHeight() const { return layerHeight; }
+#ifdef __ANDROID__
+            bool IsAndroidOverlay() const {
+                if(!android)
+                    return false;
+                const auto *base = BaseAndroidWindow();
+                return base && base != this;
+            }
+            bool IsMinimized() const { return minimized; }
+            bool IsDirty() const { return dirty; }
+            void ClearDirty() {
+                dirty = std::exchange(drawableCommitPending, false);
+            }
+            void FocusFromHost(bool active) { SetFocused(active); }
+            SDL_FRect OverlayRect(const Window &base) const {
+                const float bw =
+                    static_cast<float>(std::max(1, base.layerWidth));
+                const float bh =
+                    static_cast<float>(std::max(1, base.layerHeight));
+                const float ow = static_cast<float>(std::max(1, layerWidth));
+                const float oh = static_cast<float>(std::max(1, layerHeight));
+                float scale = std::min(1.0f, std::min(bw / ow, bh / oh));
+                if(scale >= 1.0f && ow < bw * 0.45f && oh < bh * 0.45f) {
+                    scale = std::min(1.5f,
+                                     std::min((bw * 0.75f) / ow,
+                                              (bh * 0.75f) / oh));
+                }
+                const float dw = ow * scale;
+                const float dh = oh * scale;
+                return { (bw - dw) * 0.5f, (bh - dh) * 0.5f, dw, dh };
+            }
+            bool ContainsWindowPoint(float wx, float wy) const {
+                float lx = 0.0f, ly = 0.0f;
+                WindowToLayer(wx, wy, lx, ly);
+                return lx >= 0.0f && ly >= 0.0f && lx < layerWidth &&
+                    ly < layerHeight;
+            }
+            bool UpdateFpsCounter(bool swap) {
+                if(showFps && swap) {
+                    const auto now = SDL_GetTicksNS();
+                    const auto elapsed = now - fpsSample;
+                    if(elapsed >= SDL_NS_PER_SECOND) {
+                        displayedFps =
+                            framesPresented * SDL_NS_PER_SECOND / elapsed;
+                        framesPresented = 0;
+                        fpsSample = now;
+                        dirty = true;
+                    }
+                }
+                return dirty;
+            }
+            void DrawFpsCounter() {
+                if(!showFps)
+                    return;
+                check(SDL_SetRenderDrawColor(renderer.get(), 0, 0, 0, 255));
+                const SDL_FRect background{ 0, 0, 88, 14 };
+                check(SDL_RenderFillRect(renderer.get(), &background));
+                check(SDL_SetRenderDrawColor(renderer.get(), 255, 255, 255,
+                                             255));
+                check(SDL_RenderDebugTextFormat(renderer.get(), 3, 3, "%u FPS",
+                                                displayedFps));
+            }
+            void NotePresented() { ++framesPresented; }
+            void DrawBaseContent(bool drawCursor) {
+                auto *r = renderer.get();
+                check(SDL_SetRenderDrawColor(r, 0, 0, 0, 255));
+                check(SDL_RenderClear(r));
+                if(texture) {
+                    const SDL_FRect crop{
+                        0, 0,
+                        static_cast<float>(
+                            std::min<unsigned>(layerWidth, textureWidth)),
+                        static_cast<float>(
+                            std::min<unsigned>(layerHeight, textureHeight))
+                    };
+                    check(SDL_RenderTexture(r, texture.get(), &crop, nullptr));
+                }
+                if(!videos.empty() || (drawCursor && showKeyboardCursor)) {
+                    const SDL_Rect clip{ 0, 0, layerWidth, layerHeight };
+                    check(SDL_SetRenderClipRect(r, &clip));
+                    for(const auto &video : videos) {
+                        if(video->visible && video->pictureVisible &&
+                           video->picture && video->bounds.w > 0 &&
+                           video->bounds.h > 0)
+                            check(SDL_RenderTexture(r, video->picture.get(),
+                                                    nullptr, &video->bounds));
+                    }
+                    if(drawCursor && showKeyboardCursor &&
+                       MouseCursorState == mcsVisible) {
+                        const float size = 6.0f + cursorScale * 18.0f;
+                        const SDL_FPoint pointer[] = {
+                            { float(mouseX), mouseY + size },
+                            { float(mouseX), float(mouseY) },
+                            { mouseX + size * (2.0f / 3.0f),
+                              mouseY + size * (2.0f / 3.0f) },
+                        };
+                        check(SDL_SetRenderDrawColor(r, 255, 255, 255, 255));
+                        check(SDL_RenderLines(r, pointer, 3));
+                    }
+                    check(SDL_SetRenderClipRect(r, nullptr));
+                }
+            }
+            void DrawOverlayContent(const Window &base, bool drawScrim,
+                                    bool drawCursor) {
+                auto *r = renderer.get();
+                if(drawScrim) {
+                    check(SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND));
+                    check(SDL_SetRenderDrawColor(r, 0, 0, 0, 128));
+                    const SDL_FRect scrim{
+                        0.0f, 0.0f,
+                        static_cast<float>(std::max(1, base.layerWidth)),
+                        static_cast<float>(std::max(1, base.layerHeight))
+                    };
+                    check(SDL_RenderFillRect(r, &scrim));
+                }
+                const SDL_FRect dst = OverlayRect(base);
+                check(SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE));
+                check(SDL_SetRenderDrawColor(r, 24, 24, 24, 255));
+                check(SDL_RenderFillRect(r, &dst));
+                if(texture) {
+                    const SDL_FRect crop{
+                        0, 0,
+                        static_cast<float>(
+                            std::min<unsigned>(layerWidth, textureWidth)),
+                        static_cast<float>(
+                            std::min<unsigned>(layerHeight, textureHeight))
+                    };
+                    check(SDL_SetTextureScaleMode(texture.get(),
+                                                  SDL_SCALEMODE_LINEAR));
+                    check(SDL_RenderTexture(r, texture.get(), &crop, &dst));
+                }
+                if(!videos.empty() || (drawCursor && showKeyboardCursor)) {
+                    const SDL_Rect clip{
+                        static_cast<int>(std::floor(dst.x)),
+                        static_cast<int>(std::floor(dst.y)),
+                        std::max(1, static_cast<int>(std::ceil(dst.w))),
+                        std::max(1, static_cast<int>(std::ceil(dst.h)))
+                    };
+                    const float sx =
+                        dst.w / static_cast<float>(std::max(1, layerWidth));
+                    const float sy =
+                        dst.h / static_cast<float>(std::max(1, layerHeight));
+                    check(SDL_SetRenderClipRect(r, &clip));
+                    for(const auto &video : videos) {
+                        if(video->visible && video->pictureVisible &&
+                           video->picture && video->bounds.w > 0 &&
+                           video->bounds.h > 0) {
+                            const SDL_FRect vdst{
+                                dst.x + video->bounds.x * sx,
+                                dst.y + video->bounds.y * sy,
+                                video->bounds.w * sx,
+                                video->bounds.h * sy
+                            };
+                            check(SDL_RenderTexture(r, video->picture.get(),
+                                                    nullptr, &vdst));
+                        }
+                    }
+                    if(drawCursor && showKeyboardCursor &&
+                       MouseCursorState == mcsVisible) {
+                        const float size = 6.0f + cursorScale * 18.0f;
+                        const float cx = dst.x + mouseX * sx;
+                        const float cy = dst.y + mouseY * sy;
+                        const SDL_FPoint pointer[] = {
+                            { cx, cy + size },
+                            { cx, cy },
+                            { cx + size * (2.0f / 3.0f),
+                              cy + size * (2.0f / 3.0f) },
+                        };
+                        check(SDL_SetRenderDrawColor(r, 255, 255, 255, 255));
+                        check(SDL_RenderLines(r, pointer, 3));
+                    }
+                    check(SDL_SetRenderClipRect(r, nullptr));
+                }
+                check(SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND));
+                check(SDL_SetRenderDrawColor(r, 220, 220, 220, 180));
+                const SDL_FRect border{ dst.x - 1.0f, dst.y - 1.0f,
+                                        dst.w + 2.0f, dst.h + 2.0f };
+                check(SDL_RenderRect(r, &border));
+                check(SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE));
+            }
+#endif
+            void LayerToWindow(float x, float y, float &wx, float &wy) const {
+#ifdef __ANDROID__
+                if(const auto *base = BaseAndroidWindow();
+                   android && base && base != this) {
+                    const auto rect = OverlayRect(*base);
+                    const float bx = rect.x +
+                        x * (rect.w /
+                             static_cast<float>(std::max(1, layerWidth)));
+                    const float by = rect.y +
+                        y * (rect.h /
+                             static_cast<float>(std::max(1, layerHeight)));
+                    check(SDL_RenderCoordinatesToWindow(renderer.get(), bx, by,
+                                                        &wx, &wy));
+                    return;
+                }
+#endif
+                check(SDL_RenderCoordinatesToWindow(renderer.get(), x, y, &wx,
+                                                    &wy));
+            }
+            void WindowToLayer(float wx, float wy, float &x, float &y) const {
+#ifdef __ANDROID__
+                if(const auto *base = BaseAndroidWindow();
+                   android && base && base != this) {
+                    const auto rect = OverlayRect(*base);
+                    float bx = 0.0f, by = 0.0f;
+                    check(SDL_RenderCoordinatesFromWindow(renderer.get(), wx,
+                                                          wy, &bx, &by));
+                    x = (bx - rect.x) *
+                        (static_cast<float>(std::max(1, layerWidth)) / rect.w);
+                    y = (by - rect.y) *
+                        (static_cast<float>(std::max(1, layerHeight)) / rect.h);
+                    return;
+                }
+#endif
+                check(SDL_RenderCoordinatesFromWindow(renderer.get(), wx, wy,
+                                                      &x, &y));
+            }""",
+        ),
+        # 6. SetCursorPos uses LayerToWindow
+        (
+            """            void SetCursorPos(tjs_int x, tjs_int y) override {
+                float windowX, windowY;
+                check(SDL_RenderCoordinatesToWindow(renderer.get(), x, y,
+                                                    &windowX, &windowY));
+                SDL_WarpMouseInWindow(window.get(), windowX, windowY);
+                mouseX = x;
+                mouseY = y;
+            }""",
+            """            void SetCursorPos(tjs_int x, tjs_int y) override {
+                float windowX, windowY;
+                LayerToWindow(static_cast<float>(x), static_cast<float>(y),
+                              windowX, windowY);
+                SDL_WarpMouseInWindow(window.get(), windowX, windowY);
+                mouseX = x;
+                mouseY = y;
+            }""",
+        ),
+        # 7. Guard BringToFront, ShowWindowAsModal, SetVisible, SetCaption on Android
+        (
+            """            void BringToFront() override {
+                check(SDL_RaiseWindow(window.get()));
+            }
+            void ShowWindowAsModal() override {
+                if(modalWindow == this)
+                    TVPThrowExceptionMessage(TJS_W("Window is already modal"));
+                auto lifetime = shared_from_this();
+                auto previousFocus = focusedWindow && focusedWindow != this
+                    ? focusedWindow->shared_from_this()
+                    : nullptr;
+                if(previousFocus)
+                    previousFocus->SetFocused(false);
+                auto *previousModal = std::exchange(modalWindow, this);
+                try {
+                    SetVisible(true);
+                    BringToFront();
+                    while(Live() && GetVisible() && !Application->IsTarminate())
+                        PumpFrame();
+                } catch(...) {
+                    modalWindow = previousModal;
+                    throw;
+                }
+                modalWindow = previousModal;
+                if(previousFocus && previousFocus->GetFormEnabled()) {
+                    previousFocus->BringToFront();
+                    previousFocus->SetFocused(
+                        previousFocus->Owns(SDL_GetKeyboardFocus()));
+                }
+            }
+            bool GetVisible() override { return visible; }
+            void SetVisible(bool value) override {
+                if(visible == value)
+                    return;
+                check(value ? SDL_ShowWindow(window.get())
+                            : SDL_HideWindow(window.get()));
+                UpdateVisibility(value);
+            }
+            const char *GetCaption() override { return caption.c_str(); }
+            void SetCaption(const std::string &value) override {
+                check(SDL_SetWindowTitle(window.get(), value.c_str()));
+                caption = value;
+            }""",
+            """            void BringToFront() override {
+#ifdef __ANDROID__
+                if(android) {
+                    MarkAndroidCompositionDirty();
+                    if(!IsAndroidOverlay())
+                        check(SDL_RaiseWindow(window.get()));
+                    return;
+                }
+#endif
+                check(SDL_RaiseWindow(window.get()));
+            }
+            void ShowWindowAsModal() override {
+                if(modalWindow == this)
+                    TVPThrowExceptionMessage(TJS_W("Window is already modal"));
+                auto lifetime = shared_from_this();
+                auto previousFocus = focusedWindow && focusedWindow != this
+                    ? focusedWindow->shared_from_this()
+                    : nullptr;
+                if(previousFocus)
+                    previousFocus->SetFocused(false);
+                auto *previousModal = std::exchange(modalWindow, this);
+                try {
+                    SetVisible(true);
+                    BringToFront();
+                    while(Live() && GetVisible() && !Application->IsTarminate())
+                        PumpFrame();
+                } catch(...) {
+                    modalWindow = previousModal;
+#ifdef __ANDROID__
+                    MarkAndroidCompositionDirty();
+#endif
+                    throw;
+                }
+                modalWindow = previousModal;
+#ifdef __ANDROID__
+                MarkAndroidCompositionDirty();
+#endif
+                if(previousFocus && previousFocus->GetFormEnabled()) {
+                    previousFocus->BringToFront();
+                    previousFocus->SetFocused(
+                        previousFocus->Owns(SDL_GetKeyboardFocus()));
+                }
+#ifdef __ANDROID__
+                else {
+                    RestoreAndroidFocusIfNeeded();
+                }
+#endif
+            }
+            bool GetVisible() override { return visible; }
+            void SetVisible(bool value) override {
+                if(visible == value)
+                    return;
+#ifdef __ANDROID__
+                if(android) {
+                    if(value) {
+                        if(SDL_GetWindowFlags(window.get()) &
+                           SDL_WINDOW_HIDDEN)
+                            check(SDL_ShowWindow(window.get()));
+                    } else if(!AnyVisibleAndroidWindowExcept(this)) {
+                        check(SDL_HideWindow(window.get()));
+                    }
+                    UpdateVisibility(value);
+                    return;
+                }
+#endif
+                check(value ? SDL_ShowWindow(window.get())
+                            : SDL_HideWindow(window.get()));
+                UpdateVisibility(value);
+            }
+            const char *GetCaption() override { return caption.c_str(); }
+            void SetCaption(const std::string &value) override {
+#ifdef __ANDROID__
+                if(!IsAndroidOverlay())
+#endif
+                    check(SDL_SetWindowTitle(window.get(), value.c_str()));
+                caption = value;
+            }""",
+        ),
+        # 8. Virtualize min/max size per window on Android
+        (
+            """            void SetMinSize(tjs_int w, tjs_int h) override {
+                // SDL records Android size constraints even though the final
+                // native resize cannot be performed on this Activity.
+                const bool applied =
+                    SDL_SetWindowMinimumSize(window.get(), w, h);
+                check(applied ||
+                      (android && w == GetMinWidth() && h == GetMinHeight()));
+            }
+            void SetMaxSize(tjs_int w, tjs_int h) override {
+                const bool applied =
+                    SDL_SetWindowMaximumSize(window.get(), w, h);
+                check(applied ||
+                      (android && w == GetMaxWidth() && h == GetMaxHeight()));
+            }
+            void SetMinWidth(tjs_int w) override {
+                SetMinSize(w, GetMinHeight());
+            }
+            void SetMinHeight(tjs_int h) override {
+                SetMinSize(GetMinWidth(), h);
+            }
+            void SetMaxWidth(tjs_int w) override {
+                SetMaxSize(w, GetMaxHeight());
+            }
+            void SetMaxHeight(tjs_int h) override {
+                SetMaxSize(GetMaxWidth(), h);
+            }
+            tjs_int GetMinWidth() const override {
+                int w;
+                check(SDL_GetWindowMinimumSize(window.get(), &w, nullptr));
+                return w;
+            }
+            tjs_int GetMinHeight() const override {
+                int h;
+                check(SDL_GetWindowMinimumSize(window.get(), nullptr, &h));
+                return h;
+            }
+            tjs_int GetMaxWidth() const override {
+                int w;
+                check(SDL_GetWindowMaximumSize(window.get(), &w, nullptr));
+                return w;
+            }
+            tjs_int GetMaxHeight() const override {
+                int h;
+                check(SDL_GetWindowMaximumSize(window.get(), nullptr, &h));
+                return h;
+            }""",
+            """            void SetMinSize(tjs_int w, tjs_int h) override {
+#ifdef __ANDROID__
+                if(w < 0 || h < 0)
+                    TVPThrowExceptionMessage(
+                        TJS_W("Window size must be non-negative"));
+                requestedMinWidth = w;
+                requestedMinHeight = h;
+#else
+                const bool applied =
+                    SDL_SetWindowMinimumSize(window.get(), w, h);
+                check(applied ||
+                      (android && w == GetMinWidth() && h == GetMinHeight()));
+#endif
+            }
+            void SetMaxSize(tjs_int w, tjs_int h) override {
+#ifdef __ANDROID__
+                if(w < 0 || h < 0)
+                    TVPThrowExceptionMessage(
+                        TJS_W("Window size must be non-negative"));
+                requestedMaxWidth = w;
+                requestedMaxHeight = h;
+#else
+                const bool applied =
+                    SDL_SetWindowMaximumSize(window.get(), w, h);
+                check(applied ||
+                      (android && w == GetMaxWidth() && h == GetMaxHeight()));
+#endif
+            }
+            void SetMinWidth(tjs_int w) override {
+                SetMinSize(w, GetMinHeight());
+            }
+            void SetMinHeight(tjs_int h) override {
+                SetMinSize(GetMinWidth(), h);
+            }
+            void SetMaxWidth(tjs_int w) override {
+                SetMaxSize(w, GetMaxHeight());
+            }
+            void SetMaxHeight(tjs_int h) override {
+                SetMaxSize(GetMaxWidth(), h);
+            }
+            tjs_int GetMinWidth() const override {
+#ifdef __ANDROID__
+                return requestedMinWidth;
+#else
+                int w;
+                check(SDL_GetWindowMinimumSize(window.get(), &w, nullptr));
+                return w;
+#endif
+            }
+            tjs_int GetMinHeight() const override {
+#ifdef __ANDROID__
+                return requestedMinHeight;
+#else
+                int h;
+                check(SDL_GetWindowMinimumSize(window.get(), nullptr, &h));
+                return h;
+#endif
+            }
+            tjs_int GetMaxWidth() const override {
+#ifdef __ANDROID__
+                return requestedMaxWidth;
+#else
+                int w;
+                check(SDL_GetWindowMaximumSize(window.get(), &w, nullptr));
+                return w;
+#endif
+            }
+            tjs_int GetMaxHeight() const override {
+#ifdef __ANDROID__
+                return requestedMaxHeight;
+#else
+                int h;
+                check(SDL_GetWindowMaximumSize(window.get(), nullptr, &h));
+                return h;
+#endif
+            }""",
+        ),
+        # 9. InvalidateClose notifies composite renderer & restores focus if needed
+        (
+            """                texture.reset();
+                renderer.reset();
+                window.reset();
+            }""",
+            """                texture.reset();
+                renderer.reset();
+                window.reset();
+#ifdef __ANDROID__
+                MarkAndroidCompositionDirty();
+                RestoreAndroidFocusIfNeeded();
+#endif
+            }""",
+        ),
+        # 10. Capture uses composite frame on Android
+        (
+            """                dirty = true;
+                Present(false);""",
+            """                dirty = true;
+#ifdef __ANDROID__
+                if(android) {
+                    MarkAndroidCompositionDirty();
+                    PresentAndroidFrame(false);
+                } else
+#endif
+                Present(false);""",
+        ),
+        # 11. Window::Handle guards for shared Android SDL_Window
+        (
+            """                    case SDL_EVENT_WINDOW_SHOWN:
+                    case SDL_EVENT_WINDOW_HIDDEN:
+                        if(event.window.windowID == id)
+                            UpdateVisibility(
+                                !(SDL_GetWindowFlags(window.get()) &
+                                  SDL_WINDOW_HIDDEN));
+                        break;
+                    case SDL_EVENT_WINDOW_MINIMIZED:
+                    case SDL_EVENT_WINDOW_MAXIMIZED:
+                    case SDL_EVENT_WINDOW_RESTORED:
+                        if(event.window.windowID == id) {
+                            minimized =
+                                event.type == SDL_EVENT_WINDOW_MINIMIZED;
+                            if(minimized) {
+                                droppedFiles.clear();
+                                QueueTouchCancellation();
+                            }
+                            SetFocused(SDL_GetWindowFlags(window.get()) &
+                                       SDL_WINDOW_INPUT_FOCUS);
+                            dirty = true;
+                        }
+                        break;
+                    case SDL_EVENT_WINDOW_RESIZED:
+                        if(event.window.windowID == id) {
+                            if(!android) {
+                                width = event.window.data1;
+                                height = event.window.data2;
+                            }
+                            dirty = true;
+                            drawableCommitPending = wayland;
+                            UpdatePresentation();
+                            TVPPostInputEvent(
+                                new tTVPOnResizeInputEvent(native));
+                        }
+                        break;
+                    case SDL_EVENT_WINDOW_EXPOSED:
+                    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+                    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+                    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+                        if(event.window.windowID == id) {
+                            if(!texture)
+                                RequestRepaint();
+                            dirty = true;
+                            drawableCommitPending = wayland;
+                            UpdatePresentation();
+                        }
+                        break;
+#ifdef __ANDROID__
+                    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+                        SetFocused(false);
+                        break;
+                    case SDL_EVENT_DID_ENTER_FOREGROUND:
+                        SetFocused(SDL_GetWindowFlags(window.get()) &
+                                   SDL_WINDOW_INPUT_FOCUS);
+                        dirty = true;
+                        break;""",
+            """                    case SDL_EVENT_WINDOW_SHOWN:
+                    case SDL_EVENT_WINDOW_HIDDEN:
+#ifndef __ANDROID__
+                        if(event.window.windowID == id)
+                            UpdateVisibility(
+                                !(SDL_GetWindowFlags(window.get()) &
+                                  SDL_WINDOW_HIDDEN));
+#endif
+                        break;
+                    case SDL_EVENT_WINDOW_MINIMIZED:
+                    case SDL_EVENT_WINDOW_MAXIMIZED:
+                    case SDL_EVENT_WINDOW_RESTORED:
+                        if(event.window.windowID == id) {
+                            minimized =
+                                event.type == SDL_EVENT_WINDOW_MINIMIZED;
+                            if(minimized) {
+                                droppedFiles.clear();
+                                QueueTouchCancellation();
+                            }
+#ifdef __ANDROID__
+                            if(minimized || this == TargetAndroidWindow())
+#endif
+                                SetFocused(SDL_GetWindowFlags(window.get()) &
+                                           SDL_WINDOW_INPUT_FOCUS);
+                            dirty = true;
+                        }
+                        break;
+                    case SDL_EVENT_WINDOW_RESIZED:
+                        if(event.window.windowID == id) {
+                            if(!android) {
+                                width = event.window.data1;
+                                height = event.window.data2;
+                            }
+                            dirty = true;
+                            drawableCommitPending = wayland;
+                            UpdatePresentation();
+#ifdef __ANDROID__
+                            if(!IsAndroidOverlay())
+#endif
+                                TVPPostInputEvent(
+                                    new tTVPOnResizeInputEvent(native));
+                        }
+                        break;
+                    case SDL_EVENT_WINDOW_EXPOSED:
+                    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+                    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+                    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+                        if(event.window.windowID == id) {
+                            if(!texture)
+                                RequestRepaint();
+                            dirty = true;
+                            drawableCommitPending = wayland;
+                            UpdatePresentation();
+                        }
+                        break;
+#ifdef __ANDROID__
+                    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+                        SetFocused(false);
+                        break;
+                    case SDL_EVENT_DID_ENTER_FOREGROUND:
+                        if(this == TargetAndroidWindow())
+                            SetFocused(SDL_GetWindowFlags(window.get()) &
+                                       SDL_WINDOW_INPUT_FOCUS);
+                        dirty = true;
+                        break;""",
+        ),
+        # 12. Finger touch coordinates go through WindowToLaye
+        (
+            """                            tjs_int surfaceWidth, surfaceHeight;
+                            GetWinSize(surfaceWidth, surfaceHeight);
+                            check(SDL_RenderCoordinatesFromWindow(
+                                renderer.get(), touch.x * surfaceWidth,
+                                touch.y * surfaceHeight, &touch.x, &touch.y));""",
+            """                            tjs_int surfaceWidth, surfaceHeight;
+                            GetWinSize(surfaceWidth, surfaceHeight);
+                            WindowToLayer(touch.x * surfaceWidth,
+                                          touch.y * surfaceHeight, touch.x,
+                                          touch.y);""",
+        ),
+        # 13. UpdatePresentation, UpdateVisibility, WindowPoint, SetPointe
+        (
+            """            void UpdatePresentation() {
+                check(SDL_SetRenderLogicalPresentation(
+                    renderer.get(), layerWidth, layerHeight,
+                    SDL_LOGICAL_PRESENTATION_LETTERBOX));
+                UpdateAttentionPoint();
+            }
+
+            void UpdateVisibility(bool shown) {
+                if(visible == shown)
+                    return;
+                visible = shown;
+                droppedFiles.clear();
+                if(visible) {
+                    RequestRepaint();
+                    drawableCommitPending = wayland;
+                } else
+                    QueueTouchCancellation();
+                SetFocused(SDL_GetWindowFlags(window.get()) &
+                           SDL_WINDOW_INPUT_FOCUS);
+                dirty = true;
+            }""",
+            """            void UpdatePresentation() {
+#ifdef __ANDROID__
+                if(android) {
+                    if(!IsAndroidOverlay())
+                        SyncAndroidLogicalPresentation(*this);
+                    MarkAndroidCompositionDirty();
+                    UpdateAttentionPoint();
+                    return;
+                }
+#endif
+                check(SDL_SetRenderLogicalPresentation(
+                    renderer.get(), layerWidth, layerHeight,
+                    SDL_LOGICAL_PRESENTATION_LETTERBOX));
+                UpdateAttentionPoint();
+            }
+
+            void UpdateVisibility(bool shown) {
+                if(visible == shown)
+                    return;
+                visible = shown;
+                droppedFiles.clear();
+                if(visible) {
+                    RequestRepaint();
+                    drawableCommitPending = wayland;
+                } else
+                    QueueTouchCancellation();
+                SetFocused(SDL_GetWindowFlags(window.get()) &
+                           SDL_WINDOW_INPUT_FOCUS);
+                dirty = true;
+#ifdef __ANDROID__
+                MarkAndroidCompositionDirty();
+                if(!visible)
+                    RestoreAndroidFocusIfNeeded();
+#endif
+            }""",
+        ),
+        (
+            """            input::PointerPixel WindowPoint(float x, float y) const {
+                input::PointerPosition point;
+                check(SDL_RenderCoordinatesToWindow(renderer.get(), x, y,
+                                                    &point.x, &point.y));
+                return input::pointerPixel(point);
+            }""",
+            """            input::PointerPixel WindowPoint(float x, float y) const {
+                input::PointerPosition point;
+                LayerToWindow(x, y, point.x, point.y);
+                return input::pointerPixel(point);
+            }""",
+        ),
+        (
+            """            bool SetPointer(float x, float y) {
+                input::PointerPosition position;
+                check(SDL_RenderCoordinatesFromWindow(
+                    renderer.get(), x, y, &position.x, &position.y));""",
+            """            bool SetPointer(float x, float y) {
+                input::PointerPosition position;
+                WindowToLayer(x, y, position.x, position.y);""",
+        ),
+        # 14. Session fields + Android helper implementations
+        (
+            """        struct Session {
+            VideoSubsystem video;
+            Gamepads gamepads;""",
+            """        struct Session {
+            VideoSubsystem video;
+#ifdef __ANDROID__
+            std::shared_ptr<SDL_Window> sharedWindow;
+            std::shared_ptr<SDL_Renderer> sharedRenderer;
+            int presentedWidth = 0;
+            int presentedHeight = 0;
+            bool compositionDirty = true;
+#endif
+            Gamepads gamepads;""",
+        ),
+        (
+            """        Session *session = nullptr;
+
+        void PumpFrame() {""",
+            """        Session *session = nullptr;
+
+#ifdef __ANDROID__
+        std::shared_ptr<SDL_Window> AcquireAndroidWindow(const char *caption,
+                                                         int w, int h,
+                                                         SDL_WindowFlags flags) {
+            if(!session->sharedWindow) {
+                SDL_Window *created = SDL_CreateWindow(caption, w, h, flags);
+                check(created != nullptr);
+                session->sharedWindow.reset(created, SDL_DestroyWindow);
+            }
+            return session->sharedWindow;
+        }
+
+        std::shared_ptr<SDL_Renderer>
+        AcquireAndroidRenderer(SDL_Window *window, const char *driver) {
+            if(!session->sharedRenderer) {
+                SDL_Renderer *created = SDL_CreateRenderer(window, driver);
+                check(created != nullptr);
+                session->sharedRenderer.reset(created, SDL_DestroyRenderer);
+            }
+            return session->sharedRenderer;
+        }
+
+        Window *BaseAndroidWindow() {
+            if(!session)
+                return nullptr;
+            for(const auto &w : session->windows)
+                if(w->Live() && w->GetVisible() && w->Main())
+                    return w.get();
+            for(const auto &w : session->windows)
+                if(w->Live() && w->GetVisible())
+                    return w.get();
+            for(const auto &w : session->windows)
+                if(w->Live() && w->Main())
+                    return w.get();
+            for(const auto &w : session->windows)
+                if(w->Live())
+                    return w.get();
+            return nullptr;
+        }
+
+        Window *TargetAndroidWindow() {
+            if(modalWindow && modalWindow->Live() && modalWindow->GetVisible())
+                return modalWindow;
+            if(focusedWindow && focusedWindow->Live() &&
+               focusedWindow->GetVisible())
+                return focusedWindow;
+            if(session) {
+                for(auto it = session->windows.rbegin();
+                    it != session->windows.rend(); ++it) {
+                    if((*it)->Live() && (*it)->GetVisible())
+                        return it->get();
+                }
+            }
+            return BaseAndroidWindow();
+        }
+
+        bool AnyVisibleAndroidWindowExcept(const Window *excluded) {
+            if(!session)
+                return false;
+            for(const auto &w : session->windows)
+                if(w.get() != excluded && w->Live() && w->GetVisible())
+                    return true;
+            return false;
+        }
+
+        void MarkAndroidCompositionDirty() {
+            if(session)
+                session->compositionDirty = true;
+        }
+
+        void SyncAndroidLogicalPresentation(const Window &base) {
+            if(!session || !session->sharedRenderer)
+                return;
+            const int w = std::max(1, base.LayerWidth());
+            const int h = std::max(1, base.LayerHeight());
+            if(session->presentedWidth != w || session->presentedHeight != h) {
+                check(SDL_SetRenderLogicalPresentation(
+                    session->sharedRenderer.get(), w, h,
+                    SDL_LOGICAL_PRESENTATION_LETTERBOX));
+                session->presentedWidth = w;
+                session->presentedHeight = h;
+            }
+        }
+
+        void RestoreAndroidFocusIfNeeded() {
+            if(!session || !session->sharedWindow || modalWindow ||
+               focusedWindow)
+                return;
+            if(!(SDL_GetWindowFlags(session->sharedWindow.get()) &
+                 SDL_WINDOW_INPUT_FOCUS))
+                return;
+            if(auto *target = TargetAndroidWindow())
+                target->FocusFromHost(true);
+        }
+
+        bool IsAndroidTargetedEvent(Uint32 type) {
+            switch(type) {
+                case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                case SDL_EVENT_KEY_DOWN:
+                case SDL_EVENT_KEY_UP:
+                case SDL_EVENT_TEXT_INPUT:
+                case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+                case SDL_EVENT_MOUSE_MOTION:
+                case SDL_EVENT_MOUSE_BUTTON_DOWN:
+                case SDL_EVENT_MOUSE_BUTTON_UP:
+                case SDL_EVENT_MOUSE_WHEEL:
+                case SDL_EVENT_DROP_BEGIN:
+                case SDL_EVENT_DROP_FILE:
+                case SDL_EVENT_DROP_COMPLETE:
+                case SDL_EVENT_FINGER_DOWN:
+                case SDL_EVENT_FINGER_MOTION:
+                case SDL_EVENT_FINGER_UP:
+                case SDL_EVENT_FINGER_CANCELED:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        Window *ResolveAndroidPointerTarget(const SDL_Event &event) {
+            if(modalWindow && modalWindow->Live() && modalWindow->GetVisible())
+                return modalWindow;
+            if(session &&
+               (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                event.type == SDL_EVENT_FINGER_DOWN)) {
+                float wx = 0.0f, wy = 0.0f;
+                if(event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                    wx = event.button.x;
+                    wy = event.button.y;
+                } else if(session->sharedWindow) {
+                    int sw = 0, sh = 0;
+                    SDL_GetWindowSize(session->sharedWindow.get(), &sw, &sh);
+                    wx = event.tfinger.x * sw;
+                    wy = event.tfinger.y * sh;
+                }
+                auto *base = BaseAndroidWindow();
+                Window *hit = nullptr;
+                for(auto it = session->windows.rbegin();
+                    it != session->windows.rend(); ++it) {
+                    auto *w = it->get();
+                    if(!w->Live() || !w->GetVisible() || w == base)
+                        continue;
+                    if(w->ContainsWindowPoint(wx, wy)) {
+                        hit = w;
+                        break;
+                    }
+                }
+                if(!hit && base && base->Live() && base->GetVisible())
+                    hit = base;
+                if(hit && hit != focusedWindow && session->sharedWindow &&
+                   (SDL_GetWindowFlags(session->sharedWindow.get()) &
+                    SDL_WINDOW_INPUT_FOCUS)) {
+                    hit->FocusFromHost(true);
+                }
+                if(hit)
+                    return hit;
+            }
+            return TargetAndroidWindow();
+        }
+
+        void PresentAndroidFrame(bool swap) {
+            if(!session || !session->sharedRenderer)
+                return;
+            Window *base = BaseAndroidWindow();
+            if(!base || !base->Live() || !base->GetVisible() ||
+               base->IsMinimized())
+                return;
+
+            std::vector<Window *> overlays;
+            for(const auto &w : session->windows) {
+                if(w.get() == base || w.get() == modalWindow)
+                    continue;
+                if(w->Live() && w->GetVisible() && !w->IsMinimized())
+                    overlays.push_back(w.get());
+            }
+            if(modalWindow && modalWindow != base && modalWindow->Live() &&
+               modalWindow->GetVisible() && !modalWindow->IsMinimized()) {
+                overlays.push_back(modalWindow);
+            }
+
+            bool needsRender =
+                session->compositionDirty || base->UpdateFpsCounter(swap);
+            for(Window *ov : overlays)
+                needsRender |= ov->IsDirty();
+            if(!needsRender)
+                return;
+
+            SyncAndroidLogicalPresentation(*base);
+            base->DrawBaseContent(overlays.empty());
+            for(std::size_t i = 0; i < overlays.size(); ++i) {
+                overlays[i]->DrawOverlayContent(*base, i == 0,
+                                                i + 1 == overlays.size());
+            }
+            if(swap) {
+                base->DrawFpsCounter();
+                check(SDL_RenderPresent(session->sharedRenderer.get()));
+                base->NotePresented();
+            }
+            base->ClearDirty();
+            for(Window *ov : overlays)
+                ov->ClearDirty();
+            session->compositionDirty = false;
+        }
+#endif
+
+        void PumpFrame() {""",
+        ),
+        # 15. PumpFrame event routing and composite presentation on Android
+        (
+            """                        } else {
+                            for(const auto &window : windows)
+                                window->Handle(event);
+                        }""",
+            """                        } else {
+#ifdef __ANDROID__
+                            if(IsAndroidTargetedEvent(event.type)) {
+                                if(auto *winTarget =
+                                       ResolveAndroidPointerTarget(event))
+                                    winTarget->Handle(event);
+                            } else {
+                                const auto snapshot = windows;
+                                for(const auto &window : snapshot)
+                                    window->Handle(event);
+                            }
+#else
+                            for(const auto &window : windows)
+                                window->Handle(event);
+#endif
+                        }""",
+        ),
+        (
+            """            const auto snapshot = windows;
+            for(const auto &window : snapshot) {
+                window->TickVideos(now);
+                window->Present();
+            }""",
+            """            const auto snapshot = windows;
+            for(const auto &window : snapshot) {
+                window->TickVideos(now);
+#ifndef __ANDROID__
+                window->Present();
+#endif
+            }
+#ifdef __ANDROID__
+            PresentAndroidFrame(true);
+#endif""",
+        ),
+        # 16. DrawOnce uses composite frame on Android
+        (
+            """                if(session) {
+                    const auto windows = session->windows;
+                    for(const auto &window : windows)
+                        window->Present();
+                }""",
+            """                if(session) {
+#ifdef __ANDROID__
+                    PresentAndroidFrame(true);
+#else
+                    const auto windows = session->windows;
+                    for(const auto &window : windows)
+                        window->Present();
+#endif
+                }""",
+        ),
+    ]
+
+    for idx, (old, new) in enumerate(replacements, 1):
+        if old not in text:
+            raise RuntimeError(
+                f"Expected SdlHost multi-window block #{idx} not found in {sdl_host}"
+            )
+        text = text.replace(old, new, 1)
+
+    sdl_host.write_text(text, encoding="utf-8")
+    print(f"Patched {sdl_host} (Android multi-window overlay support)")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sources.py <krkr2_source_dir>")
@@ -548,6 +1693,7 @@ def main() -> None:
     patch_android_main(root)
     patch_android_case_paths(root)
     patch_android_window_props(root)
+    patch_android_multi_window(root)
 
 
 if __name__ == "__main__":
