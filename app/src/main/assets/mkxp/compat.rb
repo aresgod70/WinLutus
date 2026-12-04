@@ -1,4 +1,5 @@
-# Winlator mkxp-z Ruby 1.8/1.9 compatibility preload shim.
+# encoding: utf-8
+# Winlator mkxp-z Android compatibility preload shim.
 # Loaded before the game's own preload scripts via --conf launcher config.
 
 class File
@@ -18,3 +19,177 @@ Object.const_set(:Bignum, Integer) unless Object.const_defined?(:Bignum)
 Object.const_set(:TRUE, true) unless Object.const_defined?(:TRUE)
 Object.const_set(:FALSE, false) unless Object.const_defined?(:FALSE)
 Object.const_set(:NIL, nil) unless Object.const_defined?(:NIL)
+
+# Windows DLL functions (kernel32, user32, winmm, custom Windows .dlls) do not
+# exist on Android. Replace Win32API with a pure-Ruby Android shim that implements
+# the common calls RPG Maker XP/VX/Ace scripts depend on and returns 0 for the rest.
+Object.send(:remove_const, :Win32API) if Object.const_defined?(:Win32API)
+
+class Win32API
+  INI_CACHE = {}
+
+  def initialize(dll, func, *_args)
+    @dll = dll.to_s.downcase
+    @func = func.to_s
+  end
+
+  def call(*a)
+    case @func
+    when "MultiByteToWideChar"
+      cp, _flags, src, src_len, dst, dst_chars = a
+      return 0 unless src.is_a?(String)
+      raw_bin = src.dup.force_encoding(Encoding::BINARY)
+      raw = if src_len.to_i >= 0
+              raw_bin.byteslice(0, src_len.to_i) || "".b
+            else
+              nul = raw_bin.index("\0".b)
+              nul ? raw_bin.byteslice(0, nul + 1) : (raw_bin + "\0".b)
+            end
+      enc = Win32API.codepage_to_encoding(cp.to_i)
+      utf16 = raw.force_encoding(enc).encode(Encoding::UTF_16LE, invalid: :replace, undef: :replace)
+      chars = utf16.bytesize / 2
+      return chars if dst_chars.to_i <= 0 || !dst.is_a?(String)
+      copied = Win32API.write_bytes(dst, utf16, dst_chars.to_i * 2)
+      copied / 2
+    when "WideCharToMultiByte"
+      cp, _flags, src, src_chars, dst, dst_bytes = a
+      return 0 unless src.is_a?(String)
+      raw_bin = src.dup.force_encoding(Encoding::BINARY)
+      raw = if src_chars.to_i >= 0
+              raw_bin.byteslice(0, src_chars.to_i * 2) || "".b
+            else
+              idx = raw_bin.bytes.each_slice(2).find_index { |b0, b1| b0 == 0 && (b1 || 0) == 0 }
+              idx ? raw_bin.byteslice(0, (idx + 1) * 2) : (raw_bin + "\0\0".b)
+            end
+      enc = Win32API.codepage_to_encoding(cp.to_i)
+      out = raw.force_encoding(Encoding::UTF_16LE).encode(enc, invalid: :replace, undef: :replace)
+      return out.bytesize if dst_bytes.to_i <= 0 || !dst.is_a?(String)
+      Win32API.write_bytes(dst, out, dst_bytes.to_i)
+    when "GetPrivateProfileString", "GetPrivateProfileStringA", "GetPrivateProfileStringW"
+      section, key, default, buf, size, file = a
+      val = Win32API.ini_value(file.to_s, section.to_s, key.to_s) || default.to_s
+      Win32API.write_cstr(buf, val, size)
+    when "GetPrivateProfileInt", "GetPrivateProfileIntA", "GetPrivateProfileIntW"
+      section, key, default, file = a
+      val = Win32API.ini_value(file.to_s, section.to_s, key.to_s)
+      val ? val.to_i : default.to_i
+    when "WritePrivateProfileString", "WritePrivateProfileStringA", "WritePrivateProfileStringW"
+      1
+    when "GetCurrentDirectory", "GetCurrentDirectoryA"
+      size, buf = a
+      dir = (Dir.pwd rescue ".").to_s
+      Win32API.write_cstr(buf, dir, size)
+    when "GetModuleFileName", "GetModuleFileNameA"
+      _mod, buf, size = a
+      path = ((Dir.pwd rescue ".") + "/Game.exe").to_s
+      Win32API.write_cstr(buf, path, size)
+    when "GetAsyncKeyState", "GetKeyState"
+      0
+    when "GetKeyboardState"
+      1
+    when "FindWindow", "FindWindowA", "FindWindowW", "FindWindowEx", "FindWindowExA",
+         "GetActiveWindow", "GetForegroundWindow", "GetDesktopWindow"
+      1
+    when "GetClientRect", "GetWindowRect"
+      buf = a.find { |x| x.is_a?(String) }
+      if buf && buf.bytesize >= 16
+        w = (Graphics.width rescue 640).to_i
+        h = (Graphics.height rescue 480).to_i
+        Win32API.write_bytes(buf, [0, 0, w, h].pack("llll"), 16)
+      end
+      1
+    when "GetSystemMetrics"
+      case a[0].to_i
+      when 0 then (Graphics.width rescue 640).to_i
+      when 1 then (Graphics.height rescue 480).to_i
+      else 0
+      end
+    when "GetCursorPos", "ScreenToClient"
+      buf = a.find { |x| x.is_a?(String) }
+      if buf && buf.bytesize >= 8
+        mx = (Input.mouse_x rescue 0).to_i
+        my = (Input.mouse_y rescue 0).to_i
+        Win32API.write_bytes(buf, [mx, my].pack("ll"), 8)
+      end
+      1
+    when "ShowCursor"
+      0
+    when "MessageBox", "MessageBoxA", "MessageBoxW"
+      print(a[1].to_s) rescue nil
+      1
+    when "GetTickCount", "timeGetTime"
+      (Time.now.to_f * 1000).to_i & 0x7fffffff
+    when "Sleep"
+      sleep(a[0].to_i / 1000.0) rescue 0
+      0
+    when "GetUserName", "GetUserNameA"
+      buf = a[0]
+      name = (System.user_name rescue "Winlator").to_s
+      Win32API.write_cstr(buf, name, buf.is_a?(String) ? buf.bytesize : name.bytesize + 1)
+      1
+    else
+      0
+    end
+  end
+  alias Call call
+
+  def self.write_bytes(dst, bytes, max_bytes = nil)
+    return 0 unless dst.is_a?(String) && !dst.frozen?
+    src = bytes.dup.force_encoding(Encoding::BINARY)
+    orig_enc = dst.encoding
+    dst.force_encoding(Encoding::BINARY)
+    limit = max_bytes ? [src.bytesize, max_bytes, dst.bytesize].min : [src.bytesize, dst.bytesize].min
+    dst[0, limit] = src.byteslice(0, limit) if limit > 0
+    dst.force_encoding(orig_enc)
+    limit
+  end
+
+  def self.write_cstr(dst, str, max_size)
+    src = str.to_s.dup.force_encoding(Encoding::BINARY)
+    cap = [max_size.to_i - 1, 0].max
+    s = src.byteslice(0, cap) || "".b
+    if dst.is_a?(String) && !dst.frozen?
+      orig_enc = dst.encoding
+      dst.force_encoding(Encoding::BINARY)
+      n = [s.bytesize, dst.bytesize].min
+      dst[0, n] = s.byteslice(0, n) if n > 0
+      dst.setbyte(n, 0) if dst.bytesize > n
+      dst.force_encoding(orig_enc)
+      n
+    else
+      s.bytesize
+    end
+  end
+
+  def self.codepage_to_encoding(cp)
+    case cp
+    when 65001 then Encoding::UTF_8
+    when 932, 0 then Encoding::Windows_31J
+    when 936 then Encoding::GBK
+    when 949 then Encoding::CP949
+    when 950 then Encoding::Big5
+    else Encoding::UTF_8
+    end
+  end
+
+  def self.ini_value(file, section, key)
+    path = file.empty? ? "Game.ini" : file.sub(/^\.[\\\/]/, "")
+    INI_CACHE[path] ||= begin
+      h = {}
+      cur = nil
+      File.read(path).force_encoding("UTF-8").each_line do |l|
+        l = l.strip
+        if l =~ /^\[(.+)\]$/
+          cur = $1.downcase
+        elsif cur && l.include?("=")
+          k, v = l.split("=", 2)
+          (h[cur] ||= {})[k.strip.downcase] = v.strip
+        end
+      end
+      h
+    rescue StandardError
+      {}
+    end
+    (INI_CACHE[path][section.downcase] || {})[key.downcase]
+  end
+end

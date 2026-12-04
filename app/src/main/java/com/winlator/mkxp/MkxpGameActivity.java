@@ -286,7 +286,7 @@ public class MkxpGameActivity extends SDLActivity {
             if (profiles.get(i).id == game.controlsProfile) selected = i;
         }
 
-        new AlertDialog.Builder(this)
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(R.string.html5_gamepad_profile)
             .setSingleChoiceItems(names, selected, (dialog, which) -> {
                 dialog.dismiss();
@@ -333,7 +333,7 @@ public class MkxpGameActivity extends SDLActivity {
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
             if (event.getAction() == KeyEvent.ACTION_UP) {
-                new AlertDialog.Builder(this)
+                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setMessage(R.string.html5_exit_game)
                     .setPositiveButton(android.R.string.ok, (d, w) -> exitGame())
                     .setNegativeButton(android.R.string.cancel, (d, w) -> hideSystemUI())
@@ -359,10 +359,100 @@ public class MkxpGameActivity extends SDLActivity {
 
     @Override
     public int messageboxShowMessageBox(
-            int flags, String title, String message,
-            int[] buttonFlags, int[] buttonIds, String[] buttonTexts, int[] colors) {
+            final int flags, final String title, final String message,
+            final int[] buttonFlags, final int[] buttonIds, final String[] buttonTexts, final int[] colors) {
         log("SDL MessageBox [" + title + "]: " + message);
-        return super.messageboxShowMessageBox(flags, title, message, buttonFlags, buttonIds, buttonTexts, colors);
+
+        // Render SDL message boxes with a dark system dialog theme so text is always readable
+        // (AppThemeFullscreenDark inherits Theme.AppCompat.Light which renders white text on white).
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            return -1;
+        }
+        final int[] result = {-1};
+        final boolean[] done = {false};
+        final Object lock = new Object();
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                synchronized (lock) {
+                    done[0] = true;
+                    lock.notifyAll();
+                }
+                return;
+            }
+            AlertDialog.Builder builder = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(title != null && !title.isEmpty() ? title : "mkxp-z")
+                .setMessage(message != null ? message : "")
+                .setCancelable(true)
+                .setOnCancelListener(d -> {
+                    synchronized (lock) {
+                        done[0] = true;
+                        lock.notifyAll();
+                    }
+                });
+
+            if (buttonTexts != null && buttonTexts.length > 0 && buttonIds != null && buttonIds.length == buttonTexts.length) {
+                for (int i = 0; i < Math.min(buttonTexts.length, 3); i++) {
+                    final int btnId = buttonIds[i];
+                    String label = buttonTexts[i];
+                    if (i == 0) {
+                        builder.setPositiveButton(label, (d, w) -> {
+                            synchronized (lock) {
+                                result[0] = btnId;
+                                done[0] = true;
+                                lock.notifyAll();
+                            }
+                        });
+                    }
+                    else if (i == 1) {
+                        builder.setNegativeButton(label, (d, w) -> {
+                            synchronized (lock) {
+                                result[0] = btnId;
+                                done[0] = true;
+                                lock.notifyAll();
+                            }
+                        });
+                    }
+                    else {
+                        builder.setNeutralButton(label, (d, w) -> {
+                            synchronized (lock) {
+                                result[0] = btnId;
+                                done[0] = true;
+                                lock.notifyAll();
+                            }
+                        });
+                    }
+                }
+            }
+            else {
+                builder.setPositiveButton(android.R.string.ok, (d, w) -> {
+                    synchronized (lock) {
+                        result[0] = 0;
+                        done[0] = true;
+                        lock.notifyAll();
+                    }
+                });
+            }
+
+            try {
+                builder.show();
+            }
+            catch (Exception e) {
+                synchronized (lock) {
+                    done[0] = true;
+                    lock.notifyAll();
+                }
+            }
+        });
+
+        synchronized (lock) {
+            while (!done[0]) {
+                try {
+                    lock.wait();
+                }
+                catch (InterruptedException ignored) {}
+            }
+        }
+        return result[0];
     }
 
     @Override
