@@ -54,6 +54,45 @@ endforeach()
     print(f"Patched {portfile}")
 
 
+def patch_libiconv_port(root: pathlib.Path) -> None:
+    port_dir = root / "vcpkg" / "ports" / "libiconv"
+    portfile = port_dir / "portfile.cmake"
+    if not portfile.is_file():
+        raise RuntimeError(f"Expected overlay copy at {portfile}")
+
+    text = portfile.read_text(encoding="utf-8")
+    marker = "# Winlator: always build GNU libiconv on Android (Bionic API 28+ iconv lacks CP932/Shift-JIS)"
+    if marker not in text:
+        old = 'if(VCPKG_DETECTED_CMAKE_SYSTEM_VERSION VERSION_LESS "28")'
+        if old not in text:
+            raise RuntimeError(f"Expected Android API 28 guard in {portfile}")
+        text = text.replace(
+            old,
+            f"{marker}\n        if(TRUE)",
+            1,
+        )
+        portfile.write_text(text, encoding="utf-8")
+        print(f"Patched {portfile}")
+
+    wrapper = port_dir / "vcpkg-cmake-wrapper.cmake"
+    wtext = wrapper.read_text(encoding="utf-8")
+    wmarker = "# Winlator: prefer GNU libiconv over Bionic UTF-only stub on Android"
+    if wmarker not in wtext:
+        anchor = "_find_package(${ARGS})"
+        if anchor not in wtext:
+            raise RuntimeError(f"Expected {anchor} in {wrapper}")
+        snippet = f"""{wmarker}
+if(ANDROID AND EXISTS "${{_VCPKG_INSTALLED_DIR}}/${{VCPKG_TARGET_TRIPLET}}/include/iconv.h")
+    set(Iconv_IS_BUILT_IN FALSE CACHE BOOL "Use GNU libiconv on Android" FORCE)
+    set(Iconv_INCLUDE_DIR "${{_VCPKG_INSTALLED_DIR}}/${{VCPKG_TARGET_TRIPLET}}/include" CACHE PATH "GNU libiconv include directory" FORCE)
+    find_library(Iconv_LIBRARY NAMES iconv libiconv NAMES_PER_DIR PATHS "${{_VCPKG_INSTALLED_DIR}}/${{VCPKG_TARGET_TRIPLET}}/lib" NO_DEFAULT_PATH)
+endif()
+
+{anchor}"""
+        wrapper.write_text(wtext.replace(anchor, snippet, 1), encoding="utf-8")
+        print(f"Patched {wrapper}")
+
+
 def patch_native_host(root: pathlib.Path) -> None:
     path = root / "cpp" / "core" / "environ" / "sdl3" / "android" / "NativeHost.cpp"
     text = path.read_text(encoding="utf-8")
@@ -184,6 +223,7 @@ def main() -> None:
         raise SystemExit("Usage: patch_sources.py <krkr2_source_dir>")
     root = pathlib.Path(sys.argv[1])
     patch_sdl3_portfile(root)
+    patch_libiconv_port(root)
     patch_native_host(root)
     patch_android_main(root)
 

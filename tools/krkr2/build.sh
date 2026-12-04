@@ -64,8 +64,10 @@ if [[ ! -d "$SRC_DIR/.git" ]]; then
     git clone --depth 1 "$UPSTREAM_REPO" "$SRC_DIR"
 fi
 git -C "$SRC_DIR" checkout -- vcpkg/ports/sdl3/portfile.cmake cpp/core/environ/sdl3/android/NativeHost.cpp platforms/android/cpp/main.cpp
+rm -rf "$SRC_DIR/vcpkg/ports/libiconv"
+cp -r "$VCPKG_ROOT/ports/libiconv" "$SRC_DIR/vcpkg/ports/libiconv"
 
-echo "== [2/5] Applying Winlator Android patches (org.libsdl3.app shading + krkr2/ assets)"
+echo "== [2/5] Applying Winlator Android patches (org.libsdl3.app shading + GNU libiconv + krkr2/ assets)"
 python3 "$SCRIPT_DIR/patch_sources.py" "$SRC_DIR"
 
 BUILD_DIR="$WORK/build-$ABI"
@@ -185,6 +187,14 @@ if ! grep -q "Java_com_winlator_krkr2_KrkrGameActivity_requestGameClose" <<<"$NM
     echo "ERROR: Missing KrkrGameActivity_requestGameClose symbol!" >&2
     exit 1
 fi
+if ! grep -q " T libiconv_open" <<<"$NM_OUT"; then
+    echo "ERROR: libkrkr2.so is missing GNU libiconv_open!" >&2
+    exit 1
+fi
+if ! grep -qx "CP932" <<<"$STR_OUT"; then
+    echo "ERROR: Missing CP932 charset table from GNU libiconv in libkrkr2.so!" >&2
+    exit 1
+fi
 
 cp "$SRC_DIR/assets/locale/en_us.json" "$OUT_ASSETS/locale/en_us.json"
 cp "$SRC_DIR/assets/default.cur" "$OUT_ASSETS/default.cur"
@@ -197,7 +207,9 @@ if [[ "$DO_INSTALL" -eq 1 ]]; then
     cp "$OUT_LIBS/libkrkr2.so" "$REPO_ROOT/app/src/main/jniLibs/$ABI/libkrkr2.so"
     rm -f "$REPO_ROOT/app/src/main/java/org/libsdl3/app/"*.java
     cp "$OUT_JAVA/"*.java "$REPO_ROOT/app/src/main/java/org/libsdl3/app/"
-    cp "$OUT_ASSETS/locale/en_us.json" "$REPO_ROOT/app/src/main/assets/krkr2/locale/en_us.json"
+    if [[ ! -f "$REPO_ROOT/app/src/main/assets/krkr2/locale/en_us.json" ]]; then
+        cp "$OUT_ASSETS/locale/en_us.json" "$REPO_ROOT/app/src/main/assets/krkr2/locale/en_us.json"
+    fi
     cp "$OUT_ASSETS/default.cur" "$REPO_ROOT/app/src/main/assets/krkr2/default.cur"
     echo "Installed libkrkr2.so, org.libsdl3.app Java glue, and krkr2 assets!"
 else
