@@ -32,7 +32,7 @@ import java.util.regex.Pattern;
  */
 class Html5GameServer {
     static final String SHIM_PATH = "/__winlator/shim.js";
-    static final String RUFFLE_PLAYER_PATH = "/__winlator/ruffle_player.html";
+    static final String RUFFLE_PLAYER_PATH = "/__winlator_ruffle_player.html";
     static final String RUFFLE_ASSET_PREFIX = "/__winlator/ruffle/";
     static final String RUFFLE_PROJECTOR_SWF_PATH = "/__winlator_projector.swf";
     static final String RUFFLE_CJK_FONT_PREFIX = "/__winlator/cjk_font";
@@ -328,6 +328,8 @@ class Html5GameServer {
         String swfUrl = projectorSwfRange != null
             ? RUFFLE_PROJECTOR_SWF_PATH
             : "/" + Uri.encode(game.entry, "/");
+        int lastSlash = swfUrl.lastIndexOf('/');
+        String baseUrl = lastSlash >= 0 ? swfUrl.substring(0, lastSlash + 1) : "/";
         String renderer = "canvas".equals(game.renderer) ? "canvas" : "webgl";
         String scaleMode = game.stretch ? "exactFit" : "showAll";
         String letterbox = game.stretch ? "off" : "on";
@@ -379,7 +381,8 @@ class Html5GameServer {
         html.append("<script src=\"").append(RUFFLE_ASSET_PREFIX).append("ruffle.js\"></script>");
         html.append("</head><body><div id=\"stage\"></div><script>");
         html.append("(function(){");
-        html.append("var player=null,swfUrl=").append(JSONObject.quote(swfUrl)).append(";");
+        html.append("var player=null,swfUrl=").append(JSONObject.quote(swfUrl))
+            .append(",baseUrl=").append(JSONObject.quote(baseUrl)).append(";");
         html.append("window.__winlatorStretch=function(on){");
         html.append("if(!player)return;");
         html.append("try{player.config=Object.assign({},player.config,{scale:on?'exactFit':'showAll',letterbox:on?'off':'on'});window.dispatchEvent(new Event('resize'));}catch(e){}");
@@ -391,9 +394,7 @@ class Html5GameServer {
         html.append("player.style.width='100%';player.style.height='100%';");
         html.append("document.getElementById('stage').appendChild(player);");
         html.append("player.addEventListener('pointerdown',function(){try{player.focus();}catch(e){}});");
-        html.append("var opts={url:swfUrl};");
-        if (projectorSwfRange != null) html.append("opts.base='/';");
-        html.append("player.load(opts).then(function(){try{player.focus();}catch(e){}},function(err){console.error('Ruffle load error:',err);});");
+        html.append("player.load({url:swfUrl,base:baseUrl}).then(function(){try{player.focus();}catch(e){}},function(err){console.error('Ruffle load error:',err);});");
         html.append("});})();</script></body></html>");
 
         byte[] bytes = html.toString().getBytes(StandardCharsets.UTF_8);
