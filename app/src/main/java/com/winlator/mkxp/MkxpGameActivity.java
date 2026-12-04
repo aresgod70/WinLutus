@@ -48,6 +48,7 @@ import java.util.Locale;
  */
 public class MkxpGameActivity extends SDLActivity {
     public static final String EXTRA_GAME_ID = "game_id";
+    public static final int RESULT_RESTART = 1001;
     private static final String TAG = "WinlatorMkxp";
 
     private static final int MENU_CONTROLS = 1;
@@ -57,6 +58,7 @@ public class MkxpGameActivity extends SDLActivity {
     private static final int MENU_SMOOTH_SCALING = 5;
     private static final int MENU_VSYNC = 6;
     private static final int MENU_SOFT_RESET = 7;
+    private static final int MENU_RESTART = 9;
     private static final int MENU_EXIT = 8;
 
     /** Read natively by mkxp-z src/main.cpp via JNI before reading Game.ini / mkxp.json. */
@@ -74,10 +76,14 @@ public class MkxpGameActivity extends SDLActivity {
 
     private static native void nativeRequestQuit();
 
-    public static void start(Context context, MkxpGame game) {
+    public static Intent createIntent(Context context, MkxpGame game) {
         Intent intent = new Intent(context, MkxpGameActivity.class);
         intent.putExtra(EXTRA_GAME_ID, game.id);
-        context.startActivity(intent);
+        return intent;
+    }
+
+    public static void start(Context context, MkxpGame game) {
+        context.startActivity(createIntent(context, game));
     }
 
     @Override
@@ -222,6 +228,7 @@ public class MkxpGameActivity extends SDLActivity {
         menu.add(0, MENU_SMOOTH_SCALING, 0, R.string.mkxp_smooth_scaling).setCheckable(true).setChecked(game.smoothScaling);
         menu.add(0, MENU_VSYNC, 0, R.string.mkxp_vsync).setCheckable(true).setChecked(game.vsync);
         menu.add(0, MENU_SOFT_RESET, 0, R.string.mkxp_soft_reset);
+        menu.add(0, MENU_RESTART, 0, R.string.restart);
         menu.add(0, MENU_EXIT, 0, R.string.exit);
 
         popupMenu.setOnMenuItemClickListener((item) -> {
@@ -261,6 +268,9 @@ public class MkxpGameActivity extends SDLActivity {
                     break;
                 case MENU_SOFT_RESET:
                     if (gameInput != null) gameInput.sendTapKey(KeyEvent.KEYCODE_F12);
+                    break;
+                case MENU_RESTART:
+                    restartGame();
                     break;
                 case MENU_EXIT:
                     exitGame();
@@ -343,6 +353,17 @@ public class MkxpGameActivity extends SDLActivity {
             return true;
         }
         return super.dispatchKeyEvent(event);
+    }
+
+    private void restartGame() {
+        if (game != null) {
+            Intent data = new Intent();
+            data.putExtra(EXTRA_GAME_ID, game.id);
+            setResult(RESULT_RESTART, data);
+        }
+        closeLog();
+        finish();
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     private void exitGame() {
