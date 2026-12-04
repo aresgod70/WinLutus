@@ -117,6 +117,16 @@ public class KrkrGameActivity extends SDLActivity {
             return;
         }
 
+        // Auto-repair stale entry (e.g. sound.xp3 picked before XP3 index scanning) if another target has startup.tjs.
+        if (!KrkrGameScanner.isValidLaunchTarget(game.getLaunchTarget())) {
+            KrkrGameScanner.Candidate repaired = KrkrGameScanner.detect(game.gameDir, null);
+            if (repaired != null) {
+                log("Auto-repaired launch target: " + game.entry + " -> " + repaired.entry);
+                game.entry = repaired.entry != null ? repaired.entry : "";
+                game.save(this);
+            }
+        }
+
         launchArgs = buildLaunchArguments(game);
         log("krkr2 runtime: " + game.name + " args=" + Arrays.toString(launchArgs));
 

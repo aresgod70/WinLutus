@@ -80,11 +80,10 @@ public class KrkrGame {
     }
 
     public boolean exists() {
-        if (gameDir == null || !gameDir.isDirectory()) return false;
-        if (entry != null && !entry.isEmpty()) {
-            return new File(gameDir, entry).isFile();
-        }
-        return KrkrGameScanner.hasStartupTjs(gameDir);
+        File target = getLaunchTarget();
+        if (target == null) return false;
+        if (target.isDirectory()) return KrkrGameScanner.hasStartupTjs(target);
+        return target.isFile();
     }
 
     public Bitmap getIcon(Context context) {

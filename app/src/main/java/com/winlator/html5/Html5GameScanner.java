@@ -397,7 +397,8 @@ public class Html5GameScanner {
     }
 
     private static boolean looksLikeKrkrFolder(File dir) {
-        if (new File(dir, "startup.tjs").isFile() || new File(dir, "data.xp3").isFile() || new File(dir, "Data.xp3").isFile()) {
+        if (new File(dir, "startup.tjs").isFile() || new File(dir, "data/startup.tjs").isFile() ||
+            new File(dir, "data.xp3").isFile() || new File(dir, "Data.xp3").isFile()) {
             return true;
         }
         File[] xp3 = dir.listFiles((p, n) -> n.toLowerCase(Locale.ENGLISH).endsWith(".xp3"));
