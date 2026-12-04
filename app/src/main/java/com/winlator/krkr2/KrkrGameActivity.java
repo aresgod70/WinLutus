@@ -413,27 +413,15 @@ public class KrkrGameActivity extends SDLActivity {
             data.putExtra(EXTRA_GAME_ID, game.id);
             setResult(RESULT_RESTART, data);
         }
-        try {
-            if (!mBrokenLibraries) requestGameClose();
-        }
-        catch (UnsatisfiedLinkError ignored) {}
         closeLog();
         finish();
         android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     private void exitGame() {
-        try {
-            if (!mBrokenLibraries) requestGameClose();
-        }
-        catch (UnsatisfiedLinkError ignored) {}
+        closeLog();
         finish();
-        if (mLayout != null) {
-            mLayout.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 500);
-        }
-        else {
-            android.os.Process.killProcess(android.os.Process.myPid());
-        }
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     /**
@@ -624,8 +612,8 @@ public class KrkrGameActivity extends SDLActivity {
             gameInput = null;
         }
         closeLog();
-        super.onDestroy();
         android.os.Process.killProcess(android.os.Process.myPid());
+        super.onDestroy();
     }
 
     private void openLog() {

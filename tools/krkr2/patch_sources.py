@@ -214,8 +214,188 @@ def patch_android_main(root: pathlib.Path) -> None:
 
     if old_open not in text:
         raise RuntimeError(f"Expected ApkAssets block not found in {path}")
-    path.write_text(text.replace(old_open, new_open, 1), encoding="utf-8")
+    text = text.replace(old_open, new_open, 1)
+
+    old_launch = """        const auto result =
+            krkr::launch::PrepareDesktopLaunch(argc, argv.data());"""
+    new_launch = """        extern void TVPRegisterAndroidPathPrefix(const std::string &path);
+        TVPRegisterAndroidPathPrefix(files);
+        for(size_t i = 1; i < arguments.size(); ++i) {
+            const auto &a = arguments[i];
+            if((a == "--game" || a == "--xp3") && i + 1 < arguments.size()) {
+                TVPRegisterAndroidPathPrefix(arguments[i + 1]);
+            } else if(a.rfind("default_font=", 0) == 0) {
+                TVPRegisterAndroidPathPrefix(a.substr(13));
+            } else if(!a.empty() && a[0] == '/') {
+                TVPRegisterAndroidPathPrefix(a);
+            }
+        }
+        const auto result =
+            krkr::launch::PrepareDesktopLaunch(argc, argv.data());"""
+    if old_launch not in text:
+        raise RuntimeError(f"Expected PrepareDesktopLaunch block not found in {path}")
+    text = text.replace(old_launch, new_launch, 1)
+    path.write_text(text, encoding="utf-8")
     print(f"Patched {path}")
+
+
+def patch_android_case_paths(root: pathlib.Path) -> None:
+    fm = root / "cpp" / "core" / "storage" / "impl" / "FileMedia.cpp"
+    text = fm.read_text(encoding="utf-8")
+    if "TVPRegisterAndroidPathPrefix" in text:
+        return
+
+    old_inc = """#include <dirent.h>
+#include <functional>
+#include <sys/stat.h>"""
+    new_inc = """#include <algorithm>
+#include <dirent.h>
+#include <functional>
+#include <mutex>
+#include <sys/stat.h>
+#include <vector>"""
+    if old_inc not in text:
+        raise RuntimeError(f"Expected includes block in {fm}")
+    text = text.replace(old_inc, new_inc, 1)
+
+    old_ios = "#if defined(TVP_PLATFORM_IOS)"
+    android_helper = """#if defined(__ANDROID__)
+namespace {
+    std::mutex g_androidPrefixMutex;
+    std::vector<std::string> g_androidCasePrefixes;
+}
+
+void TVPRegisterAndroidPathPrefix(const std::string &rawPath) {
+    if(rawPath.empty() || rawPath[0] != '/')
+        return;
+    std::lock_guard<std::mutex> lock(g_androidPrefixMutex);
+    std::string cur = rawPath;
+    while(cur.size() > 1 && cur.back() == '/')
+        cur.pop_back();
+    while(cur.size() > 1) {
+        if(std::find(g_androidCasePrefixes.begin(), g_androidCasePrefixes.end(),
+                     cur) == g_androidCasePrefixes.end()) {
+            g_androidCasePrefixes.push_back(cur);
+        }
+        auto slash = cur.rfind('/');
+        if(slash == std::string::npos || slash == 0)
+            break;
+        cur.resize(slash);
+    }
+    std::sort(g_androidCasePrefixes.begin(), g_androidCasePrefixes.end(),
+              [](const std::string &a, const std::string &b) {
+                  return a.size() > b.size();
+              });
+}
+#endif
+
+#if defined(TVP_PLATFORM_IOS)"""
+    if old_ios not in text:
+        raise RuntimeError(f"Expected iOS prefix block in {fm}")
+    text = text.replace(old_ios, android_helper, 1)
+
+    old_loop = """    while(*ptr) {
+        const tjs_char *ptr_end = ptr;
+        while(*ptr_end && *ptr_end != TJS_W('/'))
+            ++ptr_end;
+        if(ptr_end == ptr)
+            break;
+        const tjs_char *ptr_cur = ptr;
+        tTJSNarrowStringHolder walker(ttstr(ptr, ptr_end - ptr).c_str());
+        while(*ptr_end && *ptr_end == TJS_W('/'))
+            ++ptr_end;
+        ptr = ptr_end;
+
+        DIR *dirp;
+        struct dirent *direntp;
+        newname += "/";
+        if((dirp = opendir(tTJSNarrowStringHolder(newname.c_str())))) {
+            bool found = false;
+            while((direntp = readdir(dirp)) != nullptr) {
+                if(!_utf8_strcasecmp(walker, direntp->d_name)) {
+                    newname += direntp->d_name;
+                    found = true;
+                    break;
+                }
+            }
+            closedir(dirp);
+            if(!found) {
+                newname += ptr_cur;
+                break;
+            }
+        } else {
+            newname += ptr_cur;
+            break;
+        }
+    }"""
+
+    new_loop = """#if defined(__ANDROID__)
+    {
+        std::string probe = "/";
+        probe += tTJSNarrowStringHolder(ptr).Buf;
+        std::lock_guard<std::mutex> lock(g_androidPrefixMutex);
+        for(const std::string &prefix : g_androidCasePrefixes) {
+            if(probe.size() < prefix.size())
+                continue;
+            if(probe.size() > prefix.size() && probe[prefix.size()] != '/')
+                continue;
+            std::string head = probe.substr(0, prefix.size());
+            if(!_utf8_strcasecmp(head.c_str(), prefix.c_str())) {
+                newname = ttstr(prefix.c_str());
+                // Advance ptr past the matched UTF-16 prefix (minus leading '/').
+                ttstr matched(prefix.c_str());
+                size_t advance = matched.length() > 0 ? matched.length() - 1 : 0;
+                ptr += advance;
+                while(*ptr && *ptr == TJS_W('/'))
+                    ++ptr;
+                break;
+            }
+        }
+    }
+#endif
+    while(*ptr) {
+        const tjs_char *ptr_end = ptr;
+        while(*ptr_end && *ptr_end != TJS_W('/'))
+            ++ptr_end;
+        if(ptr_end == ptr)
+            break;
+        const tjs_char *ptr_cur = ptr;
+        size_t comp_len = static_cast<size_t>(ptr_end - ptr);
+        tTJSNarrowStringHolder walker(ttstr(ptr, comp_len).c_str());
+        while(*ptr_end && *ptr_end == TJS_W('/'))
+            ++ptr_end;
+        ptr = ptr_end;
+
+        DIR *dirp;
+        struct dirent *direntp;
+        newname += "/";
+        if((dirp = opendir(tTJSNarrowStringHolder(newname.c_str())))) {
+            bool found = false;
+            while((direntp = readdir(dirp)) != nullptr) {
+                if(!_utf8_strcasecmp(walker, direntp->d_name)) {
+                    newname += direntp->d_name;
+                    found = true;
+                    break;
+                }
+            }
+            closedir(dirp);
+            if(!found) {
+                newname += ptr_cur;
+                break;
+            }
+        } else {
+            // On Android, parent dirs like /, /mnt, /mnt/media_rw, /storage are
+            // unlistable under SELinux even when deeper dirs are accessible.
+            // Keep advancing one component at a time instead of aborting early.
+            newname += ttstr(ptr_cur, comp_len);
+        }
+    }"""
+
+    if old_loop not in text:
+        raise RuntimeError(f"Expected POSIX path walk loop in {fm}")
+    text = text.replace(old_loop, new_loop, 1)
+    fm.write_text(text, encoding="utf-8")
+    print(f"Patched {fm}")
 
 
 def patch_android_window_props(root: pathlib.Path) -> None:
@@ -366,6 +546,7 @@ def main() -> None:
     patch_libiconv_port(root)
     patch_native_host(root)
     patch_android_main(root)
+    patch_android_case_paths(root)
     patch_android_window_props(root)
 
 

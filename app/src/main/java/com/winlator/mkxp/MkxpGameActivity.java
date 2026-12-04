@@ -361,25 +361,15 @@ public class MkxpGameActivity extends SDLActivity {
             data.putExtra(EXTRA_GAME_ID, game.id);
             setResult(RESULT_RESTART, data);
         }
-        try {
-            nativeRequestQuit();
-        }
-        catch (UnsatisfiedLinkError ignored) {}
         closeLog();
         finish();
         android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     private void exitGame() {
-        try {
-            nativeRequestQuit();
-        }
-        catch (UnsatisfiedLinkError ignored) {}
-        try {
-            SDLActivity.nativeSendQuit();
-        }
-        catch (UnsatisfiedLinkError ignored) {}
+        closeLog();
         finish();
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     @Override
@@ -487,9 +477,9 @@ public class MkxpGameActivity extends SDLActivity {
             gameInput = null;
         }
         closeLog();
+        // Terminate the isolated :mkxp process immediately so SDLActivity.onDestroy() never deadlocks.
+        android.os.Process.killProcess(android.os.Process.myPid());
         super.onDestroy();
-        // Terminate the isolated :mkxp process cleanly so CRuby static state is never reused.
-        System.exit(0);
     }
 
     private void openLog() {
