@@ -236,13 +236,90 @@
         };
     }
 
+    var FS_CACHE_TTL = 2000;
+    var FS_TEXT_CACHE_MAX_LEN = 524288;
+    var FS_TEXT_CACHE_MAX_ENTRIES = 32;
+    var fsGen = 0;
+    var dirCache = Object.create(null);
+    var statCache = Object.create(null);
+    var textCache = Object.create(null);
+    var textCacheKeys = [];
+
+    function invalidateFsCache() {
+        fsGen++;
+        dirCache = Object.create(null);
+        statCache = Object.create(null);
+        textCache = Object.create(null);
+        textCacheKeys = [];
+    }
+
+    function getStatRaw(file) {
+        var now = Date.now();
+        var cached = statCache[file];
+        if (cached && (now - cached.ts) < FS_CACHE_TTL) return cached.info;
+        var info = bridge.stat(file);
+        statCache[file] = {ts: now, info: info != null ? info : null};
+        return info != null ? info : null;
+    }
+
+    function getDirEntry(dir) {
+        var now = Date.now();
+        var cached = dirCache[dir];
+        if (cached && (now - cached.ts) < FS_CACHE_TTL) return cached;
+        var raw = bridge.readdir(dir);
+        if (raw == null) {
+            cached = {ts: now, names: null, exact: null, lower: null};
+            dirCache[dir] = cached;
+            return cached;
+        }
+        var names = JSON.parse(raw);
+        var exact = Object.create(null);
+        var lower = Object.create(null);
+        for (var i = 0; i < names.length; i++) {
+            exact[names[i]] = true;
+            lower[names[i].toLowerCase()] = true;
+        }
+        cached = {ts: now, names: names, exact: exact, lower: lower};
+        dirCache[dir] = cached;
+        return cached;
+    }
+
+    function readTextCached(file) {
+        var now = Date.now();
+        var cached = textCache[file];
+        if (cached && (now - cached.ts) < FS_CACHE_TTL) return cached.text;
+        var text = bridge.readText(file);
+        if (text != null && text.length <= FS_TEXT_CACHE_MAX_LEN) {
+            if (!textCache[file]) {
+                textCacheKeys.push(file);
+                if (textCacheKeys.length > FS_TEXT_CACHE_MAX_ENTRIES) {
+                    delete textCache[textCacheKeys.shift()];
+                }
+            }
+            textCache[file] = {ts: now, text: text};
+        }
+        return text;
+    }
+
     var fs = {
         constants: {F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1},
 
-        existsSync: function (p) { return bridge.stat(toPath(p)) != null; },
+        existsSync: function (p) {
+            var file = toPath(p);
+            if (file === "/") return getStatRaw("/") != null;
+            var now = Date.now();
+            var sc = statCache[file];
+            if (sc && (now - sc.ts) < FS_CACHE_TTL) return sc.info != null;
+            var de = getDirEntry(path.dirname(file));
+            if (de.names == null) return false;
+            var base = path.basename(file);
+            if (de.exact[base]) return true;
+            if (!de.lower[base.toLowerCase()]) return false;
+            return getStatRaw(file) != null;
+        },
 
         statSync: function (p, options) {
-            var info = bridge.stat(toPath(p));
+            var info = getStatRaw(toPath(p));
             if (info == null) {
                 if (options && options.throwIfNoEntry === false) return undefined;
                 throw fsError("ENOENT", "stat", p);
@@ -251,14 +328,14 @@
         },
 
         accessSync: function (p) {
-            if (bridge.stat(toPath(p)) == null) throw fsError("ENOENT", "access", p);
+            if (!fs.existsSync(p)) throw fsError("ENOENT", "access", p);
         },
 
         readFileSync: function (p, options) {
             var encoding = encodingOf(options);
             var file = toPath(p);
             if (encoding === "utf8" || encoding === "utf-8") {
-                var text = bridge.readText(file);
+                var text = readTextCached(file);
                 if (text == null) throw fsError("ENOENT", "open", p);
                 return text;
             }
@@ -288,24 +365,28 @@
                 var bytes = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
                 ok = bridge.writeBase64(file, bytesToBase64(bytes), append);
             }
+            invalidateFsCache();
             if (!ok) throw fsError("ENOENT", "open", p);
         },
 
         mkdirSync: function (p, options) {
             var recursive = !!(options && typeof options === "object" && options.recursive);
             var file = toPath(p);
-            if (!bridge.mkdir(file, recursive)) {
-                throw fsError(bridge.stat(file) != null ? "EEXIST" : "ENOENT", "mkdir", p);
+            var ok = bridge.mkdir(file, recursive);
+            invalidateFsCache();
+            if (!ok) {
+                throw fsError(getStatRaw(file) != null ? "EEXIST" : "ENOENT", "mkdir", p);
             }
         },
 
         readdirSync: function (p, options) {
-            var names = bridge.readdir(toPath(p));
-            if (names == null) throw fsError("ENOENT", "scandir", p);
-            names = JSON.parse(names);
+            var dir = toPath(p);
+            var de = getDirEntry(dir);
+            if (de.names == null) throw fsError("ENOENT", "scandir", p);
+            var names = de.names.slice();
             if (options && options.withFileTypes) {
                 return names.map(function (name) {
-                    var stats = fs.statSync(path.join(toPath(p), name));
+                    var stats = fs.statSync(path.join(dir, name));
                     return {name: name, isFile: stats.isFile, isDirectory: stats.isDirectory, isSymbolicLink: stats.isSymbolicLink};
                 });
             }
@@ -313,15 +394,19 @@
         },
 
         unlinkSync: function (p) {
-            if (!bridge.unlink(toPath(p))) throw fsError("ENOENT", "unlink", p);
+            var ok = bridge.unlink(toPath(p));
+            invalidateFsCache();
+            if (!ok) throw fsError("ENOENT", "unlink", p);
         },
 
         rmdirSync: function (p) {
-            if (!bridge.rmdir(toPath(p))) throw fsError("ENOENT", "rmdir", p);
+            var ok = bridge.rmdir(toPath(p));
+            invalidateFsCache();
+            if (!ok) throw fsError("ENOENT", "rmdir", p);
         },
 
         rmSync: function (p, options) {
-            var file = toPath(p), info = bridge.stat(file);
+            var file = toPath(p), info = getStatRaw(file);
             if (info == null) {
                 if (options && options.force) return;
                 throw fsError("ENOENT", "rm", p);
@@ -334,7 +419,9 @@
         },
 
         renameSync: function (from, to) {
-            if (!bridge.rename(toPath(from), toPath(to))) throw fsError("ENOENT", "rename", from);
+            var ok = bridge.rename(toPath(from), toPath(to));
+            invalidateFsCache();
+            if (!ok) throw fsError("ENOENT", "rename", from);
         },
 
         copyFileSync: function (from, to) {
@@ -1173,6 +1260,85 @@
     window.close = function () { bridge.exit(); };
     if (!window.chrome) window.chrome = {};
     if (!window.chrome.runtime) window.chrome.runtime = {reload: function () { location.reload(); }};
+
+    // RPG Maker MV save-list optimization: avoid O(N^2) LZString decompression and
+    // DataManager.loadGlobalInfo() re-parsing when drawing 50-100+ save slots.
+    window.addEventListener("load", function () {
+        if (window.LZString && typeof window.LZString.decompressFromBase64 === "function" && !window.LZString.__winlatorCached) {
+            window.LZString.__winlatorCached = true;
+            var origDecompress = window.LZString.decompressFromBase64;
+            var lzCache = new Map();
+            window.LZString.decompressFromBase64 = function (input) {
+                if (typeof input === "string" && input.length > 0 && input.length <= FS_TEXT_CACHE_MAX_LEN) {
+                    if (lzCache.has(input)) return lzCache.get(input);
+                    var out = origDecompress.call(this, input);
+                    if (lzCache.size >= 8) lzCache.delete(lzCache.keys().next().value);
+                    lzCache.set(input, out);
+                    return out;
+                }
+                return origDecompress.apply(this, arguments);
+            };
+        }
+
+        if (window.DataManager && typeof window.DataManager.loadGlobalInfo === "function" && !window.DataManager.__winlatorCached) {
+            window.DataManager.__winlatorCached = true;
+            var origLoadGlobal = window.DataManager.loadGlobalInfo;
+            var globalCache = null;
+            var globalGen = -1;
+            var globalTs = 0;
+            var globalMax = -1;
+
+            function clearGlobalCache() {
+                globalCache = null;
+                globalGen = -1;
+            }
+
+            window.DataManager.loadGlobalInfo = function () {
+                var now = Date.now();
+                var max = typeof this.maxSavefiles === "function" ? this.maxSavefiles() : -1;
+                if (globalCache && globalGen === fsGen && globalMax === max && (now - globalTs) < FS_CACHE_TTL) {
+                    return globalCache.slice();
+                }
+                var res = origLoadGlobal.apply(this, arguments);
+                if (Array.isArray(res)) {
+                    globalCache = res.slice();
+                    globalGen = fsGen;
+                    globalMax = max;
+                    globalTs = now;
+                    return res;
+                }
+                clearGlobalCache();
+                return res;
+            };
+
+            if (typeof window.DataManager.saveGlobalInfo === "function") {
+                var origSaveGlobal = window.DataManager.saveGlobalInfo;
+                window.DataManager.saveGlobalInfo = function () {
+                    clearGlobalCache();
+                    try { return origSaveGlobal.apply(this, arguments); }
+                    finally { clearGlobalCache(); }
+                };
+            }
+            if (window.StorageManager) {
+                if (typeof window.StorageManager.save === "function") {
+                    var origSave = window.StorageManager.save;
+                    window.StorageManager.save = function () {
+                        clearGlobalCache();
+                        try { return origSave.apply(this, arguments); }
+                        finally { clearGlobalCache(); }
+                    };
+                }
+                if (typeof window.StorageManager.remove === "function") {
+                    var origRemove = window.StorageManager.remove;
+                    window.StorageManager.remove = function () {
+                        clearGlobalCache();
+                        try { return origRemove.apply(this, arguments); }
+                        finally { clearGlobalCache(); }
+                    };
+                }
+            }
+        }
+    });
 
     console.log("Winlator HTML5 runtime: " + entryPath);
     if (electronMain && window === window.top) startElectron(electronMain);
