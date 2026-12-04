@@ -41,8 +41,6 @@ public abstract class MSBitmap {
                     pixels.put(j+0, r);
                     pixels.put(j+3, a);
                 }
-
-                i += width % 4;
             }
         }
         else if (bitCount == 24) {
@@ -86,7 +84,7 @@ public abstract class MSBitmap {
                     pixels.put(j+3, (byte)255);
                 }
 
-                i += width % 4;
+                i += (4 - (width % 4)) % 4;
             }
         }
 

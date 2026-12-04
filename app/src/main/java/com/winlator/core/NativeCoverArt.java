@@ -9,6 +9,7 @@ import com.winlator.container.Shortcut;
 import com.winlator.html5.Html5Game;
 import com.winlator.krkr2.KrkrGame;
 import com.winlator.mkxp.MkxpGame;
+import com.winlator.win32.MSLink;
 import com.winlator.win32.PEParser;
 
 import java.io.ByteArrayOutputStream;
@@ -16,6 +17,8 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Locale;
 
 /**
@@ -137,17 +140,92 @@ public final class NativeCoverArt {
         Result cover = loadCustomOrFolderCover(coversDir, id, gameDir);
         if (cover != null) return cover;
 
-        if (exeFile != null && exeFile.isFile()) {
-            try {
-                Bitmap exeIcon = PEParser.extractIcon(exeFile);
-                return exeIcon != null ? new Result(exeIcon, false) : null;
-            }
-            catch (Exception ignored) {
-                return null;
-            }
-        }
+        Bitmap exeIcon = extractExeIconFromFolder(gameDir, exeFile);
+        if (exeIcon != null) return new Result(exeIcon, false);
+
         Bitmap icon = shortcut.getIcon();
         return icon != null ? new Result(icon, false) : null;
+    }
+
+    /**
+     * Extracts an icon from preferredExe first, then falls back to other candidate .exe files
+     * in gameDir (and parent folder if gameDir is www/data/bin).
+     */
+    public static Bitmap extractExeIconFromFolder(File gameDir, File preferredExe) {
+        HashSet<String> tried = new HashSet<>();
+        Bitmap bmp = tryExtractFromExe(preferredExe, tried);
+        if (bmp != null) return bmp;
+
+        bmp = tryExtractFromDir(gameDir, tried);
+        if (bmp != null) return bmp;
+
+        if (gameDir != null) {
+            String dirLower = gameDir.getName().toLowerCase(Locale.ENGLISH);
+            if (dirLower.equals("www") || dirLower.equals("data") || dirLower.equals("bin")) {
+                bmp = tryExtractFromDir(gameDir.getParentFile(), tried);
+                if (bmp != null) return bmp;
+            }
+        }
+        return null;
+    }
+
+    private static Bitmap tryExtractFromExe(File exe, HashSet<String> tried) {
+        if (exe == null || !exe.isFile()) return null;
+        if (!exe.getName().toLowerCase(Locale.ENGLISH).endsWith(".exe")) return null;
+        String key;
+        try { key = exe.getCanonicalPath(); }
+        catch (Exception e) { key = exe.getAbsolutePath(); }
+        if (!tried.add(key)) return null;
+        try {
+            return PEParser.extractIcon(exe);
+        }
+        catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Bitmap tryExtractFromDir(File dir, HashSet<String> tried) {
+        if (dir == null || !dir.isDirectory()) return null;
+        File[] files = dir.listFiles((d, name) -> {
+            String lower = name.toLowerCase(Locale.ENGLISH);
+            return lower.endsWith(".exe")
+                && !lower.startsWith("unins")
+                && !lower.startsWith("setup")
+                && !lower.startsWith("crash")
+                && !lower.startsWith("config")
+                && !lower.startsWith("krkrconf")
+                && !lower.startsWith("notification_helper")
+                && !lower.startsWith("nwjc")
+                && !lower.startsWith("payload")
+                && !lower.startsWith("unitycrashhandler")
+                && !lower.startsWith("vc_redist")
+                && !lower.startsWith("dxsetup");
+        });
+        if (files == null || files.length == 0) return null;
+
+        final String folderLower = dir.getName().toLowerCase(Locale.ENGLISH);
+        ArrayList<File> sorted = new ArrayList<>(files.length);
+        for (File f : files) if (f.isFile()) sorted.add(f);
+        sorted.sort((a, b) -> {
+            int pa = exePriority(a, folderLower);
+            int pb = exePriority(b, folderLower);
+            if (pa != pb) return Integer.compare(pb, pa);
+            return Long.compare(b.length(), a.length());
+        });
+
+        for (File exe : sorted) {
+            Bitmap bmp = tryExtractFromExe(exe, tried);
+            if (bmp != null) return bmp;
+        }
+        return null;
+    }
+
+    private static int exePriority(File exe, String folderLower) {
+        String base = exe.getName().toLowerCase(Locale.ENGLISH);
+        if (base.endsWith(".exe")) base = base.substring(0, base.length() - 4);
+        if (base.equals("game")) return 2;
+        if (base.equals(folderLower)) return 1;
+        return 0;
     }
 
     private static Result loadCustomOrFolderCover(File cacheDir, String id, File gameDir) {
@@ -186,8 +264,21 @@ public final class NativeCoverArt {
         if (shortcut == null || shortcut.path == null || shortcut.path.isEmpty() || shortcut.container == null) return null;
         try {
             String unixPath = WineUtils.dosToUnixPath(shortcut.path, shortcut.container);
+            if ((unixPath == null || unixPath.isEmpty()) && shortcut.path.startsWith("/")) {
+                unixPath = shortcut.path;
+            }
             if (unixPath != null && !unixPath.isEmpty()) {
                 File f = new File(unixPath);
+                if (unixPath.toLowerCase(Locale.ENGLISH).endsWith(".lnk") && f.isFile()) {
+                    MSLink.LinkInfo linkInfo = MSLink.extractLinkInfo(f);
+                    if (linkInfo != null && linkInfo.targetPath != null && !linkInfo.targetPath.isEmpty()) {
+                        String targetUnix = WineUtils.dosToUnixPath(linkInfo.targetPath, shortcut.container);
+                        if (targetUnix != null && !targetUnix.isEmpty()) {
+                            File target = new File(targetUnix);
+                            if (target.exists()) return target;
+                        }
+                    }
+                }
                 if (f.exists()) return f;
             }
         }

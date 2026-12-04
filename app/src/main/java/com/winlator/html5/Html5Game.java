@@ -123,28 +123,21 @@ public class Html5Game {
             if (iconBitmap != null) return iconBitmap;
         }
 
-        File cached = new File(getGamesDir(context), id + "_icon32.png");
+        File cached = new File(getGamesDir(context), id + "_icon_v2.png");
         if (cached.isFile()) {
             iconBitmap = BitmapFactory.decodeFile(cached.getPath());
             if (iconBitmap != null) return iconBitmap;
         }
 
-        File exe = (engine == Html5Engine.FLASH && entry != null && entry.toLowerCase(Locale.ENGLISH).endsWith(".exe"))
-            ? new File(gameDir, entry) : findExe();
-        if (exe != null && !exe.isFile()) exe = findExe();
-        if (exe != null) {
-            try {
-                iconBitmap = PEParser.extractIcon(exe);
+        File preferredExe = (engine == Html5Engine.FLASH && entry != null && entry.toLowerCase(Locale.ENGLISH).endsWith(".exe"))
+            ? new File(gameDir, entry) : null;
+        iconBitmap = com.winlator.core.NativeCoverArt.extractExeIconFromFolder(gameDir, preferredExe);
+        if (iconBitmap != null) {
+            try (FileOutputStream output = new FileOutputStream(cached)) {
+                iconBitmap.compress(Bitmap.CompressFormat.PNG, 100, output);
             }
-            catch (Exception e) {
-                iconBitmap = null;
-            }
-            if (iconBitmap != null) {
-                try (FileOutputStream output = new FileOutputStream(cached)) {
-                    iconBitmap.compress(Bitmap.CompressFormat.PNG, 100, output);
-                }
-                catch (IOException e) {}
-            }
+            catch (IOException e) {}
+            new File(getGamesDir(context), id + "_icon32.png").delete();
         }
         return iconBitmap;
     }
@@ -193,6 +186,7 @@ public class Html5Game {
         File dir = getGamesDir(context);
         new File(dir, id + ".png").delete();
         new File(dir, id + "_icon32.png").delete();
+        new File(dir, id + "_icon_v2.png").delete();
         NativeCoverArt.deleteCovers(dir, id);
     }
 

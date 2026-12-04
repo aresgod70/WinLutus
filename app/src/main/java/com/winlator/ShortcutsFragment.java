@@ -506,45 +506,13 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         File gameFolder = exeFile.getParentFile();
         if (gameFolder == null) return "";
 
-        Bitmap icon = null;
-        File[] icoFiles = gameFolder.listFiles((dir, fileName)-> {
-            String name = fileName.toLowerCase();
-            return name.endsWith(".ico") || name.endsWith(".png") ||  name.endsWith(".jpg") || name.endsWith(".bmp");
-        });
-
-        if(icoFiles != null){
-
-            for (File item : icoFiles) {
-                String name = item.getName();
-                if(name.toLowerCase().endsWith(".ico")){
-                    icon = com.winlator.win32.MSIcon.decodeFile(item);
-                    break;
-                }
-
-                if(name.toLowerCase().endsWith(".bmp")){
-                    icon = com.winlator.win32.MSBitmap.decodeFile(item);
-                    break;
-                }
-
-                if(name.toLowerCase().endsWith(".png") || name.toLowerCase().endsWith(".jpg")){
-                    icon = BitmapFactory.decodeFile(item.getPath());
-                    break;
-                }
-            }
-        }
-
-
+        Bitmap icon = NativeCoverArt.extractExeIconFromFolder(gameFolder, exeFile);
         if (icon == null) {
-            if (exeFile.getName().toLowerCase(Locale.ENGLISH).endsWith(".exe")) {
-                icon = PEParser.extractIcon(exeFile);
-            }
-            else {
-                File[] siblingExes = gameFolder.listFiles((dir, name) -> name.toLowerCase(Locale.ENGLISH).endsWith(".exe"));
-                if (siblingExes != null) {
-                    for (File sibling : siblingExes) {
-                        icon = PEParser.extractIcon(sibling);
-                        if (icon != null) break;
-                    }
+            File[] icoFiles = gameFolder.listFiles((dir, fileName) -> fileName.toLowerCase(Locale.ENGLISH).endsWith(".ico"));
+            if (icoFiles != null) {
+                for (File item : icoFiles) {
+                    icon = com.winlator.win32.MSIcon.decodeFile(item);
+                    if (icon != null) break;
                 }
             }
         }
