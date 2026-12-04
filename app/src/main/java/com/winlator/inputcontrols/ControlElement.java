@@ -1011,8 +1011,13 @@ public class ControlElement {
                     }
                 }
 
-                XServer xServer = inputControlsView.getXServer();
-                if (xServer != null && (cursorDx != 0 || cursorDy != 0)) xServer.injectPointerMoveDelta(cursorDx, cursorDy);
+                if (cursorDx != 0 || cursorDy != 0) {
+                    XServer xServer = inputControlsView.getXServer();
+                    if (xServer != null) xServer.injectPointerMoveDelta(cursorDx, cursorDy);
+                    else if (inputControlsView.getInputTarget() != null) {
+                        inputControlsView.getInputTarget().onMouseMove(cursorDx, -cursorDy);
+                    }
+                }
             }
             else {
                 final boolean[] states = new boolean[4];

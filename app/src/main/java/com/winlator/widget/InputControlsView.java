@@ -73,10 +73,17 @@ public class InputControlsView extends View {
 
         /** a touch that did not land on a control */
         void onTouch(MotionEvent event);
+
+        /** relative mouse movement from MOUSE_MOVE_* bindings */
+        default void onMouseMove(float dx, float dy) {}
     }
 
     public void setInputTarget(InputTarget inputTarget) {
         this.inputTarget = inputTarget;
+    }
+
+    public InputTarget getInputTarget() {
+        return inputTarget;
     }
     private final Bitmap[] icons = new Bitmap[18];
     private Timer mouseMoveTimer;
@@ -300,9 +307,23 @@ public class InputControlsView extends View {
             mouseMoveTimer.schedule(new TimerTask() {
                 @Override
                 public void run() {
-                    xServer.injectPointerMoveDelta((int)(mouseMoveOffset.x * 10 * cursorSpeed), (int)(mouseMoveOffset.y * 10 * cursorSpeed));
+                    if (xServer != null) {
+                        xServer.injectPointerMoveDelta((int)(mouseMoveOffset.x * 10 * cursorSpeed), (int)(mouseMoveOffset.y * 10 * cursorSpeed));
+                    }
+                    else if (inputTarget != null && (mouseMoveOffset.x != 0 || mouseMoveOffset.y != 0)) {
+                        inputTarget.onMouseMove(mouseMoveOffset.x * 10f * cursorSpeed, mouseMoveOffset.y * 10f * cursorSpeed);
+                    }
                 }
             }, 0, 1000 / 60);
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        if (mouseMoveTimer != null) {
+            mouseMoveTimer.cancel();
+            mouseMoveTimer = null;
         }
     }
 
@@ -559,8 +580,15 @@ public class InputControlsView extends View {
             else if (winHandler != null) winHandler.gamepadHandler.sendGamepadState(profile);
         }
         else if (inputTarget != null) {
-            // mouse movement has no meaning outside a Wine session
-            if (!binding.isMouseMove()) inputTarget.onKey(binding, isActionDown);
+            if (binding == Binding.MOUSE_MOVE_LEFT || binding == Binding.MOUSE_MOVE_RIGHT) {
+                mouseMoveOffset.x = isActionDown ? (offset != 0 ? offset : (binding == Binding.MOUSE_MOVE_LEFT ? -1 : 1)) : 0;
+                if (isActionDown) createMouseMoveTimer();
+            }
+            else if (binding == Binding.MOUSE_MOVE_DOWN || binding == Binding.MOUSE_MOVE_UP) {
+                mouseMoveOffset.y = isActionDown ? (offset != 0 ? offset : (binding == Binding.MOUSE_MOVE_UP ? -1 : 1)) : 0;
+                if (isActionDown) createMouseMoveTimer();
+            }
+            else inputTarget.onKey(binding, isActionDown);
         }
         else {
             if (binding == Binding.MOUSE_MOVE_LEFT || binding == Binding.MOUSE_MOVE_RIGHT) {

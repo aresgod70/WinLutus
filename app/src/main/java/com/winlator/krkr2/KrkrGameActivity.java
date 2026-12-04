@@ -79,6 +79,7 @@ public class KrkrGameActivity extends SDLActivity {
     private String[] launchArgs = new String[0];
     private InputControlsView inputControlsView;
     private InputControlsManager inputControlsManager;
+    private KrkrCursorView cursorView;
     private KrkrGameInput gameInput;
     private PrintStream logStream;
     private Process logcatProcess;
@@ -187,13 +188,24 @@ public class KrkrGameActivity extends SDLActivity {
             return;
         }
 
+        cursorView = new KrkrCursorView(this);
+        mLayout.addView(cursorView, new RelativeLayout.LayoutParams(
+            RelativeLayout.LayoutParams.MATCH_PARENT,
+            RelativeLayout.LayoutParams.MATCH_PARENT
+        ));
+
         inputControlsManager = new InputControlsManager(this);
         inputControlsView = new InputControlsView(this);
         inputControlsView.setOverlayOpacity(
             PreferenceManager.getDefaultSharedPreferences(this).getFloat("overlay_opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY)
         );
-        gameInput = new KrkrGameInput(mSurface);
+        gameInput = new KrkrGameInput(mSurface, cursorView);
+        gameInput.setTouchInputEnabled(game.touchInput);
+        gameInput.setVirtualMouseEnabled(game.virtualMouse);
         inputControlsView.setInputTarget(gameInput);
+        mSurface.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (gameInput != null) gameInput.onSurfaceResized(right - left, bottom - top);
+        });
 
         inputControlsView.setFocusable(false);
         inputControlsView.setFocusableInTouchMode(false);
@@ -231,10 +243,6 @@ public class KrkrGameActivity extends SDLActivity {
         if (g.showFps) {
             args.add("--set");
             args.add("showfps=1");
-        }
-        if (g.virtualMouse) {
-            args.add("--set");
-            args.add("virtual_mouse=1");
         }
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
         if (prefs.getBoolean("save_logs_to_file", false)) {
@@ -344,12 +352,14 @@ public class KrkrGameActivity extends SDLActivity {
                 case MENU_TOUCH_INPUT:
                     game.touchInput = !game.touchInput;
                     game.save(this);
+                    if (gameInput != null) gameInput.setTouchInputEnabled(game.touchInput);
                     AppUtils.showToast(this, game.touchInput ? R.string.html5_touch_input_on : R.string.html5_touch_input_off);
                     break;
                 case MENU_VIRTUAL_MOUSE:
                     game.virtualMouse = !game.virtualMouse;
                     game.save(this);
-                    AppUtils.showToast(this, R.string.mkxp_restart_required);
+                    if (gameInput != null) gameInput.setVirtualMouseEnabled(game.virtualMouse);
+                    AppUtils.showToast(this, game.virtualMouse ? R.string.krkr_virtual_mouse_on : R.string.krkr_virtual_mouse_off);
                     break;
                 case MENU_SHOW_FPS:
                     game.showFps = !game.showFps;
