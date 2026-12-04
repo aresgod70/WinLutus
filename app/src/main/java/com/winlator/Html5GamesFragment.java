@@ -953,6 +953,8 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
 
         private class ViewHolder extends RecyclerView.ViewHolder {
             private final View cardView;
+            private final View coverArea;
+            private final View footerArea;
             private final ImageView runButton;
             private final ImageView menuButton;
             private final ImageView imageView;
@@ -964,6 +966,8 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             private ViewHolder(View view) {
                 super(view);
                 cardView = view.findViewById(R.id.CardView);
+                coverArea = view.findViewById(R.id.FLCover);
+                footerArea = view.findViewById(R.id.LLFooter);
                 imageView = view.findViewById(R.id.ImageView);
                 checkView = view.findViewById(R.id.IVCheck);
                 title = view.findViewById(R.id.TVTitle);
@@ -1002,17 +1006,14 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         }
 
         private void bindSelectionState(ViewHolder holder, String selectionKey, boolean isGridCard) {
-            boolean selecting = !selectedIds.isEmpty();
             boolean selected = selectedIds.contains(selectionKey);
             if (holder.item != null) {
                 holder.item.setSelected(selected);
             }
             if (holder.checkView != null) {
-                if (selecting) {
+                if (selected) {
                     holder.checkView.setVisibility(View.VISIBLE);
-                    holder.checkView.setImageResource(selected
-                        ? R.drawable.native_game_check_checked
-                        : R.drawable.native_game_check_unchecked);
+                    holder.checkView.setImageResource(R.drawable.native_game_check_checked);
                 }
                 else {
                     holder.checkView.setVisibility(isGridCard ? View.INVISIBLE : View.GONE);
@@ -1100,18 +1101,38 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
                 });
             }
 
-            View clickTarget = holder.cardView != null ? holder.cardView : holder.item;
-            if (clickTarget != null) {
-                clickTarget.setOnClickListener((v) -> {
+            View selectTarget = holder.footerArea != null ? holder.footerArea : holder.title;
+            if (selectTarget != null) {
+                selectTarget.setOnClickListener((v) -> {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) toggleSelection(pos, data.get(pos));
+                });
+                selectTarget.setOnLongClickListener((v) -> {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) showListItemMenu(holder.menuButton, data.get(pos));
+                    return true;
+                });
+            }
+
+            View launchTarget = holder.coverArea != null ? holder.coverArea : holder.imageView;
+            if (launchTarget != null) {
+                launchTarget.setOnClickListener((v) -> {
                     int pos = holder.getBindingAdapterPosition();
                     if (pos == RecyclerView.NO_POSITION) return;
                     if (!selectedIds.isEmpty()) toggleSelection(pos, data.get(pos));
                     else runGame(data.get(pos));
                 });
-                clickTarget.setOnLongClickListener((v) -> {
+                launchTarget.setOnLongClickListener((v) -> {
                     int pos = holder.getBindingAdapterPosition();
                     if (pos != RecyclerView.NO_POSITION) toggleSelection(pos, data.get(pos));
                     return true;
+                });
+            }
+
+            if (holder.cardView != null) {
+                holder.cardView.setOnClickListener((v) -> {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) toggleSelection(pos, data.get(pos));
                 });
             }
 
