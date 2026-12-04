@@ -1733,6 +1733,37 @@ def patch_transition_fallback(root: pathlib.Path) -> None:
     print(f"Patched {path} (silent crossfade fallback for missing transitions)")
 
 
+def patch_json_empty_key(root: pathlib.Path) -> None:
+    path = root / "cpp" / "plugins" / "json" / "jsonPlugin.cpp"
+    text = path.read_text(encoding="utf-8")
+    if "if(name.IsEmpty())" in text:
+        return
+
+    old_loop = """                for(const auto &item : value.items()) {
+                    tTJSVariant member;
+                    VariantFromJson(item.value(), member);
+                    const ttstr name{ item.key() };
+                    target->PropSet(TJS_MEMBERENSURE, name.c_str(), nullptr,
+                                    &member, target);
+                }"""
+    new_loop = """                for(const auto &item : value.items()) {
+                    const ttstr name{ item.key() };
+                    // TJS2 Dictionary cannot store empty-string keys (PropSet
+                    // throws TJSIDExpected / "Specify an ID", whereas original
+                    // Windows json.dll's PropSetByVS ignored empty keys).
+                    if(name.IsEmpty())
+                        continue;
+                    tTJSVariant member;
+                    VariantFromJson(item.value(), member);
+                    target->PropSet(TJS_MEMBERENSURE, name.c_str(), nullptr,
+                                    &member, target);
+                }"""
+    if old_loop not in text:
+        raise RuntimeError(f"Expected JSON object loop in {path}")
+    path.write_text(text.replace(old_loop, new_loop, 1), encoding="utf-8")
+    print(f"Patched {path} (ignore empty JSON keys like original json.dll)")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sources.py <krkr2_source_dir>")
@@ -1746,6 +1777,7 @@ def main() -> None:
     patch_android_multi_window(root)
     patch_android_exit(root)
     patch_transition_fallback(root)
+    patch_json_empty_key(root)
 
 
 if __name__ == "__main__":
