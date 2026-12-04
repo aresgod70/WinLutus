@@ -2,6 +2,11 @@ package com.winlator.mkxp;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.fonts.Font;
+import android.graphics.fonts.FontStyle;
+import android.graphics.fonts.SystemFonts;
+import android.os.Build;
+import android.os.LocaleList;
 import android.system.Os;
 
 import androidx.preference.PreferenceManager;
@@ -14,10 +19,14 @@ import com.winlator.core.TarCompressorUtils;
 import java.io.File;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.util.AbstractMap;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -147,16 +156,35 @@ public class MkxpRtpManager {
             }
         }
 
-        String[] candidates = {
-            "/system/fonts/NotoSansCJK-Regular.ttc",
+        List<File> cjkFonts = discoverSystemCjkFonts();
+        List<File> toLink = new ArrayList<>(cjkFonts);
+
+        // Also link secondary serif/Latin system fonts when available.
+        for (String extra : new String[]{
             "/system/fonts/NotoSerifCJK-Regular.ttc",
-            "/system/fonts/NotoSansJP-Regular.otf",
-            "/system/fonts/NotoSansSC-Regular.otf",
-            "/system/fonts/DroidSansFallback.ttf",
             "/system/fonts/Roboto-Regular.ttf"
-        };
-        for (String fontPath : candidates) {
-            File src = new File(fontPath);
+        }) {
+            File f = new File(extra);
+            if (f.isFile() && !toLink.contains(f)) {
+                toLink.add(f);
+            }
+        }
+
+        // If no system CJK font was found on this ROM, borrow fonts (only font files, not assets)
+        // from configured VX Ace / VX RTP folders so RPG Maker XP games still have CJK glyphs.
+        if (cjkFonts.isEmpty()) {
+            for (int rtpVer : new int[]{3, 2}) {
+                for (String rtpDir : getRtpDirsForVersion(context, rtpVer)) {
+                    for (File fontFile : findFontFiles(new File(rtpDir))) {
+                        if (!toLink.contains(fontFile)) {
+                            toLink.add(fontFile);
+                        }
+                    }
+                }
+            }
+        }
+
+        for (File src : toLink) {
             if (!src.isFile()) continue;
             String linkName = src.getName();
             if (linkName.toLowerCase(Locale.ENGLISH).endsWith(".ttc")) {
@@ -174,48 +202,149 @@ public class MkxpRtpManager {
     }
 
     /**
-     * Returns the real face-0 font family name of the primary CJK system font available via
-     * sysfonts (reading its OpenType name table so CN/JP/global ROM variants all match
-     * TTF_FontFaceFamilyName exactly), or falls back to a CJK font in RTP dirs, or null.
+     * Discovers readable system CJK font files across standard AOSP paths and Android 10+'s
+     * SystemFonts API (covering OEM ROMs like Samsung, Xiaomi, Huawei, Oppo/Vivo, etc.).
      */
-    public static String getPrimaryCjkFontFamily(List<String> rtpDirs) {
-        String[] systemCandidates = {
+    private static List<File> discoverSystemCjkFonts() {
+        Map<String, File> found = new LinkedHashMap<>();
+        String[] staticCandidates = {
             "/system/fonts/NotoSansCJK-Regular.ttc",
+            "/product/fonts/NotoSansCJK-Regular.ttc",
+            "/system_ext/fonts/NotoSansCJK-Regular.ttc",
             "/system/fonts/NotoSansJP-Regular.otf",
             "/system/fonts/NotoSansSC-Regular.otf",
             "/system/fonts/DroidSansFallback.ttf"
         };
-        for (String path : systemCandidates) {
+        for (String path : staticCandidates) {
             File f = new File(path);
-            if (!f.isFile()) continue;
+            if (f.isFile() && f.canRead()) {
+                found.put(f.getAbsolutePath(), f);
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                List<Map.Entry<Integer, File>> scored = new ArrayList<>();
+                for (Font font : SystemFonts.getAvailableFonts()) {
+                    File f = font.getFile();
+                    if (f == null || !f.isFile() || !f.canRead()) continue;
+                    if (found.containsKey(f.getAbsolutePath())) continue;
+
+                    String name = f.getName().toLowerCase(Locale.ENGLISH);
+                    if (!(name.endsWith(".ttf") || name.endsWith(".otf") || name.endsWith(".ttc"))) continue;
+                    if (name.contains("emoji") || name.contains("symbol") || name.contains("color")) continue;
+
+                    FontStyle style = font.getStyle();
+                    if (style.getSlant() != FontStyle.FONT_SLANT_UPRIGHT) continue;
+                    int weight = style.getWeight();
+                    if (weight < 300 || weight > 500) continue;
+
+                    int score = scoreSystemCjkFont(name, font.getLocaleList(), weight);
+                    if (score > 0) {
+                        scored.add(new AbstractMap.SimpleEntry<>(score, f));
+                    }
+                }
+                Collections.sort(scored, (a, b) -> Integer.compare(b.getKey(), a.getKey()));
+                int added = 0;
+                for (Map.Entry<Integer, File> entry : scored) {
+                    File f = entry.getValue();
+                    if (!found.containsKey(f.getAbsolutePath())) {
+                        found.put(f.getAbsolutePath(), f);
+                        if (++added >= 2) break;
+                    }
+                }
+            }
+            catch (Throwable ignored) {}
+        }
+
+        return new ArrayList<>(found.values());
+    }
+
+    private static int scoreSystemCjkFont(String lowerFileName, LocaleList locales, int weight) {
+        int score = 0;
+        if (locales != null && !locales.isEmpty()) {
+            for (int i = 0; i < locales.size(); i++) {
+                String lang = locales.get(i).getLanguage();
+                if ("ja".equalsIgnoreCase(lang)) {
+                    score = Math.max(score, 100);
+                }
+                else if ("zh".equalsIgnoreCase(lang)) {
+                    score = Math.max(score, 90);
+                }
+                else if ("ko".equalsIgnoreCase(lang)) {
+                    score = Math.max(score, 80);
+                }
+            }
+        }
+        if (score == 0) {
+            if (lowerFileName.contains("cjk") || lowerFileName.contains("hans") || lowerFileName.contains("hant")
+                    || lowerFileName.contains("fallback") || lowerFileName.contains("misans")
+                    || lowerFileName.contains("harmonyos") || lowerFileName.contains("gothic")) {
+                score = 60;
+            }
+        }
+        if (score == 0) return 0;
+
+        if (lowerFileName.contains("cjk")) score += 20;
+        if (lowerFileName.contains("regular")) score += 10;
+        if (weight == 400) score += 10;
+        if (lowerFileName.contains("serif")) score -= 25;
+        if (lowerFileName.contains("bold") || lowerFileName.contains("thin") || lowerFileName.contains("light")) score -= 20;
+        return score;
+    }
+
+    /**
+     * Returns the real face-0 font family name of the primary CJK font available to mkxp-z:
+     * 1) system CJK font (discovered across AOSP + OEM paths via SystemFonts),
+     * 2) CJK font from the game's configured RTP dirs,
+     * 3) any CJK/RTP font already linked into sysfonts/Fonts/ (e.g. borrowed from VX Ace/VX RTP).
+     */
+    public static String getPrimaryCjkFontFamily(Context context, List<String> rtpDirs) {
+        for (File f : discoverSystemCjkFonts()) {
             String family = readFontFamilyName(f);
             if (family != null && !family.isEmpty()) {
                 return family;
             }
         }
 
-        if (rtpDirs != null) {
-            for (String rtpDir : rtpDirs) {
-                Set<String> families = collectFontFamilies(new File(rtpDir));
-                for (String preferred : new String[]{"VL Gothic", "VL PGothic", "UmePlus Gothic"}) {
-                    for (String fam : families) {
-                        if (fam.equalsIgnoreCase(preferred)) return fam;
-                    }
+        String rtpFamily = findPreferredFontFamily(rtpDirs);
+        if (rtpFamily != null) return rtpFamily;
+
+        if (context != null) {
+            Set<String> sysFamilies = collectFontFamilies(getSysFontsRtpDir(context));
+            for (String preferred : new String[]{"VL Gothic", "VL PGothic", "UmePlus Gothic"}) {
+                for (String fam : sysFamilies) {
+                    if (fam.equalsIgnoreCase(preferred)) return fam;
                 }
-                if (!families.isEmpty()) {
-                    return families.iterator().next();
-                }
+            }
+            for (String fam : sysFamilies) {
+                if (!fam.equalsIgnoreCase("Roboto")) return fam;
             }
         }
         return null;
     }
 
-    /** Scans a game or RTP root directory's Fonts/ folder for TTF/OTF family names. */
-    public static Set<String> collectFontFamilies(File rootDir) {
-        Set<String> families = new LinkedHashSet<>();
-        if (rootDir == null || !rootDir.isDirectory()) return families;
+    private static String findPreferredFontFamily(List<String> dirs) {
+        if (dirs == null) return null;
+        for (String dir : dirs) {
+            Set<String> families = collectFontFamilies(new File(dir));
+            for (String preferred : new String[]{"VL Gothic", "VL PGothic", "UmePlus Gothic"}) {
+                for (String fam : families) {
+                    if (fam.equalsIgnoreCase(preferred)) return fam;
+                }
+            }
+            if (!families.isEmpty()) {
+                return families.iterator().next();
+            }
+        }
+        return null;
+    }
+
+    private static List<File> findFontFiles(File rootDir) {
+        List<File> result = new ArrayList<>();
+        if (rootDir == null || !rootDir.isDirectory()) return result;
         File[] children = rootDir.listFiles();
-        if (children == null) return families;
+        if (children == null) return result;
         for (File child : children) {
             if (child.isDirectory() && child.getName().equalsIgnoreCase("Fonts")) {
                 File[] fonts = child.listFiles();
@@ -224,12 +353,21 @@ public class MkxpRtpManager {
                     if (!f.isFile()) continue;
                     String low = f.getName().toLowerCase(Locale.ENGLISH);
                     if (low.endsWith(".ttf") || low.endsWith(".otf")) {
-                        String fam = readFontFamilyName(f);
-                        if (fam != null && !fam.isEmpty()) {
-                            families.add(fam);
-                        }
+                        result.add(f);
                     }
                 }
+            }
+        }
+        return result;
+    }
+
+    /** Scans a game or RTP root directory's Fonts/ folder for TTF/OTF family names. */
+    public static Set<String> collectFontFamilies(File rootDir) {
+        Set<String> families = new LinkedHashSet<>();
+        for (File f : findFontFiles(rootDir)) {
+            String fam = readFontFamilyName(f);
+            if (fam != null && !fam.isEmpty()) {
+                families.add(fam);
             }
         }
         return families;
@@ -298,7 +436,7 @@ public class MkxpRtpManager {
                 int length = raf.readUnsignedShort();
                 int offset = raf.readUnsignedShort();
 
-                if (nameId != 1 || length <= 0 || length > 512) continue;
+                if ((nameId != 1 && nameId != 16) || length <= 0 || length > 512) continue;
 
                 int priority = -1;
                 if (platformId == 3 && (encodingId == 1 || encodingId == 10)) {
@@ -309,6 +447,9 @@ public class MkxpRtpManager {
                 }
                 else if (platformId == 0) {
                     priority = 2;
+                }
+                if (priority > 0 && nameId == 16) {
+                    priority += 10;
                 }
 
                 if (priority > bestPriority) {

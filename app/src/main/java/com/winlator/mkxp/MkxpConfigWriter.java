@@ -106,7 +106,7 @@ public class MkxpConfigWriter {
         // CJK font substitutions (mkxp-z format: "FromFamily>ToFamily").
         // Only substitute families not already physically shipped in the game's or RTP's Fonts/ dir
         // so bundled/RTP fonts (e.g. VL Gothic, UmePlus Gothic, custom pixel fonts) remain native.
-        String cjkFamily = MkxpRtpManager.getPrimaryCjkFontFamily(rtpDirs);
+        String cjkFamily = MkxpRtpManager.getPrimaryCjkFontFamily(context, rtpDirs);
         if (cjkFamily != null && !cjkFamily.isEmpty()) {
             Set<String> presentLower = new HashSet<>();
             for (String fam : MkxpRtpManager.collectFontFamilies(game.gameDir)) {
