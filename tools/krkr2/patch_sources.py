@@ -2091,6 +2091,355 @@ std::string checkTextEncoding(const void *buf, size_t size,
     print(f"Patched {path} (robust UTF-8/Shift-JIS encoding detection)")
 
 
+def patch_json_lenient_parser(root: pathlib.Path) -> None:
+    plugin_path = root / "cpp" / "plugins" / "json" / "jsonPlugin.cpp"
+    plugin_text = plugin_path.read_text(encoding="utf-8")
+    if "json parse error in " not in plugin_text:
+        old_parse_text = """    JsonValue ParseText(const std::string &text) {
+        try {
+            return krkr::json::Parse(text);
+        } catch(const krkr::json::ParseError &) {
+            TVPThrowExceptionMessage(
+                TJS_W("JSONファイル のパースに失敗しました"));
+            throw;
+        }
+    }"""
+        new_parse_text = """    JsonValue ParseText(const std::string &text, const ttstr &source = {}) {
+        try {
+            return krkr::json::Parse(text);
+        } catch(const krkr::json::ParseError &e) {
+            const ttstr detail{ e.what() };
+            if(!source.IsEmpty()) {
+                TVPAddLog(TJS_W("json parse error in ") + source +
+                          TJS_W(": ") + detail);
+            } else {
+                TVPAddLog(TJS_W("json parse error: ") + detail);
+            }
+            TVPThrowExceptionMessage(
+                TJS_W("JSONファイル のパースに失敗しました"));
+            throw;
+        }
+    }"""
+        old_eval_storage = """        const JsonValue value = ParseText(ReadStorage(filename, utf8));"""
+        new_eval_storage = """        const JsonValue value = ParseText(ReadStorage(filename, utf8), filename);"""
+        if old_parse_text not in plugin_text:
+            raise RuntimeError(f"Expected ParseText block in {plugin_path}")
+        if old_eval_storage not in plugin_text:
+            raise RuntimeError(f"Expected evalJSONStorage ParseText call in {plugin_path}")
+        plugin_text = plugin_text.replace(old_parse_text, new_parse_text, 1)
+        plugin_text = plugin_text.replace(old_eval_storage, new_eval_storage, 1)
+        plugin_path.write_text(plugin_text, encoding="utf-8")
+        print(f"Patched {plugin_path} (log detailed JSON parse errors)")
+
+    fmt_path = root / "cpp" / "plugins" / "json" / "jsonFormat.cpp"
+    fmt_text = fmt_path.read_text(encoding="utf-8")
+    if "FailAt(" in fmt_text:
+        return
+
+    replacements = [
+        (
+            """                Value Parse() {
+                    Value value;
+                    ParseValue(value);
+                    return value;
+                }
+
+            private:""",
+            """                Value Parse() {
+                    const int ch = Next();
+                    if(ch == EndOfText)
+                        return Value(nullptr);
+                    Unget();
+                    Value value;
+                    ParseValue(value);
+                    return value;
+                }
+
+            private:
+                [[noreturn]] void FailAt(const char *message) const {
+                    size_t line = 1;
+                    size_t col = 1;
+                    const size_t limit = pos_ <= text_.size() ? pos_ : text_.size();
+                    for(size_t i = 0; i < limit; ++i) {
+                        if(text_[i] == '\\n') {
+                            ++line;
+                            col = 1;
+                        } else if(text_[i] != '\\r') {
+                            ++col;
+                        }
+                    }
+                    const size_t start = limit > 24 ? limit - 24 : 0;
+                    const size_t end =
+                        (limit + 24 < text_.size()) ? (limit + 24) : text_.size();
+                    std::string snippet;
+                    for(size_t i = start; i < end; ++i) {
+                        const unsigned char c = static_cast<unsigned char>(text_[i]);
+                        if(c == '\\n')
+                            snippet += "\\\\n";
+                        else if(c == '\\r')
+                            snippet += "\\\\r";
+                        else if(c == '\\t')
+                            snippet += "\\\\t";
+                        else if(c < 0x20)
+                            snippet += '?';
+                        else
+                            snippet += static_cast<char>(c);
+                    }
+                    std::string full = std::string(message) + " @line " +
+                        std::to_string(line) + ":" + std::to_string(col) +
+                        " near [" + snippet + "]";
+                    throw ParseError(full);
+                }""",
+        ),
+        (
+            """                        } else if(ch == EndOfText || ch > ' ') {
+                            return ch;
+                        }""",
+            """                        } else if(ch == 0xEF && pos_ + 1 < text_.size() &&
+                                  static_cast<unsigned char>(text_[pos_]) == 0xBB &&
+                                  static_cast<unsigned char>(text_[pos_ + 1]) == 0xBF) {
+                            pos_ += 2;
+                        } else if(ch == 0xE3 && pos_ + 1 < text_.size() &&
+                                  static_cast<unsigned char>(text_[pos_]) == 0x80 &&
+                                  static_cast<unsigned char>(text_[pos_ + 1]) == 0x80) {
+                            pos_ += 2;
+                        } else if(ch == EndOfText || ch > ' ') {
+                            return ch;
+                        }""",
+        ),
+        (
+            """                        if(ch == EndOfText)
+                            Fail("コメントが閉じていません");""",
+            """                        if(ch == EndOfText)
+                            FailAt("コメントが閉じていません");""",
+        ),
+        (
+            """                        else
+                            Fail("16進数のエスケープが不正です");""",
+            """                        else {
+                            if(ch != EndOfText)
+                                Unget();
+                            break;
+                        }""",
+        ),
+        (
+            """                        if(ch == EndOfText || ch == 0 || ch == '\\n' ||
+                           ch == '\\r')
+                            Fail("文字列が終端していません");""",
+            """                        if(ch == EndOfText || ch == 0)
+                            FailAt("文字列が終端していません");
+                        // Original Windows json.dll's IFileStorage::addNextLine
+                        // stripped CR/LF from every file line before parsing,
+                        // so multi-line strings in .json files succeeded.
+                        if(ch == '\\r' || ch == '\\n')
+                            continue;""",
+        ),
+        (
+            """                            case EndOfText:
+                                Fail("文字列が終端していません");
+                            default:
+                                out += static_cast<char>(ch);
+                                break;""",
+            """                            case '\\r':
+                                if(pos_ < text_.size() && text_[pos_] == '\\n')
+                                    ++pos_;
+                                break;
+                            case '\\n':
+                                break;
+                            case EndOfText:
+                                FailAt("文字列が終端していません");
+                            default:
+                                out += static_cast<char>(ch);
+                                break;""",
+        ),
+        (
+            """                void ParseNumber(int ch, Value &value) {
+                    bool real = false;
+                    std::string token;
+                    while(IsNumberChar(ch)) {
+                        if(ch == '.')
+                            real = true;
+                        token += static_cast<char>(ch);
+                        ch = Get();
+                    }
+                    Unget();
+                    if(real) {
+                        value = std::strtod(token.c_str(), nullptr);
+                    } else {
+                        // The original plugin never inspects the exponent, so
+                        // "1e5" stops at 'e' and stays an integer.
+                        value = static_cast<std::int64_t>(
+                            std::strtoll(token.c_str(), nullptr, 10));
+                    }
+                }""",
+            """                void ParseNumber(int ch, Value &value) {
+                    if(ch == '0' && pos_ < text_.size() &&
+                       (text_[pos_] == 'x' || text_[pos_] == 'X')) {
+                        Get();
+                        std::string hex;
+                        for(;;) {
+                            const int h = Get();
+                            if((h >= '0' && h <= '9') ||
+                               (h >= 'a' && h <= 'f') ||
+                               (h >= 'A' && h <= 'F')) {
+                                hex += static_cast<char>(h);
+                            } else {
+                                if(h != EndOfText)
+                                    Unget();
+                                break;
+                            }
+                        }
+                        value = static_cast<std::int64_t>(
+                            std::strtoll(hex.c_str(), nullptr, 16));
+                        return;
+                    }
+                    bool real = false;
+                    std::string token;
+                    while(IsNumberChar(ch)) {
+                        if(ch == '.')
+                            real = true;
+                        token += static_cast<char>(ch);
+                        ch = Get();
+                    }
+                    Unget();
+                    if(real) {
+                        value = std::strtod(token.c_str(), nullptr);
+                    } else {
+                        // The original plugin never inspects the exponent, so
+                        // "1e5" stops at 'e' and stays an integer.
+                        value = static_cast<std::int64_t>(
+                            std::strtoll(token.c_str(), nullptr, 10));
+                    }
+                }""",
+        ),
+        (
+            """                    else
+                        Fail("不明なキーワードです");""",
+            """                    else
+                        FailAt("不明なキーワードです");""",
+        ),
+        (
+            """                static std::string KeyString(const Value &key) {""",
+            """                std::string KeyString(const Value &key) const {""",
+        ),
+        (
+            """                    Fail("キーには文字列が必要です");""",
+            """                    FailAt("キーには文字列が必要です");""",
+        ),
+        (
+            """                        if(ch == EndOfText)
+                            Fail("オブジェクトは '}' で終了する必要があります");
+                        if(ch == '}')
+                            return;
+                        if(ch == ',' || ch == ';') {
+                            Unget();
+                        } else {
+                            Unget();
+                            Value key;
+                            ParseValue(key);
+                            ch = Next();
+                            if(ch == '=') {
+                                if(Get() != '>')
+                                    Unget();
+                            } else if(ch != ':') {
+                                Fail("キーの後には ':' または '=' または '=>' "
+                                     "が必要です");
+                            }
+                            Value member;
+                            ParseValue(member);
+                            value[KeyString(key)] = std::move(member);
+                        }
+                        switch(Next()) {
+                            case ';':
+                            case ',':
+                                break;
+                            case '}':
+                                return;
+                            default:
+                                Fail("',' または ';' または '}' が必要です");
+                        }""",
+            """                        if(ch == EndOfText)
+                            FailAt("オブジェクトは '}' で終了する必要があります");
+                        if(ch == '}')
+                            return;
+                        if(ch == ',' || ch == ';') {
+                            Unget();
+                        } else {
+                            Value key;
+                            if(ch == '"' || ch == '\\'' || IsNumberFirst(ch) ||
+                               ch == '{' || ch == '[') {
+                                Unget();
+                                ParseValue(key);
+                            } else {
+                                // Allow unquoted identifier keys (e.g. foo: 1)
+                                std::string bare;
+                                bare += static_cast<char>(ch);
+                                for(;;) {
+                                    const int k = Get();
+                                    if(k == EndOfText || k <= ' ' || k == ':' ||
+                                       k == '=' || k == ',' || k == ';' ||
+                                       k == '}' || k == ']') {
+                                        if(k != EndOfText)
+                                            Unget();
+                                        break;
+                                    }
+                                    bare += static_cast<char>(k);
+                                }
+                                key = std::move(bare);
+                            }
+                            ch = Next();
+                            if(ch == '=') {
+                                if(Get() != '>')
+                                    Unget();
+                            } else if(ch != ':') {
+                                FailAt("キーの後には ':' または '=' または '=>' "
+                                       "が必要です");
+                            }
+                            Value member;
+                            ParseValue(member);
+                            value[KeyString(key)] = std::move(member);
+                        }
+                        switch(Next()) {
+                            case ';':
+                            case ',':
+                                break;
+                            case '}':
+                                return;
+                            default:
+                                FailAt("',' または ';' または '}' が必要です");
+                        }""",
+        ),
+        (
+            """                        if(ch == EndOfText)
+                            Fail("配列は ']' で終了する必要があります");""",
+            """                        if(ch == EndOfText)
+                            FailAt("配列は ']' で終了する必要があります");""",
+        ),
+        (
+            """                            default:
+                                Fail("',' または ';' または ']' が必要です");""",
+            """                            default:
+                                FailAt("',' または ';' または ']' が必要です");""",
+        ),
+        (
+            """                    } else {
+                        Fail("不明な文字です");
+                    }""",
+            """                    } else {
+                        FailAt("不明な文字です");
+                    }""",
+        ),
+    ]
+
+    for idx, (old, new) in enumerate(replacements, 1):
+        if old not in fmt_text:
+            raise RuntimeError(f"Expected jsonFormat block #{idx} in {fmt_path}")
+        fmt_text = fmt_text.replace(old, new, 1)
+
+    fmt_path.write_text(fmt_text, encoding="utf-8")
+    print(f"Patched {fmt_path} (lenient JSON dialect matching original json.dll)")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sources.py <krkr2_source_dir>")
@@ -2107,6 +2456,7 @@ def main() -> None:
     patch_json_empty_key(root)
     patch_dt_plugin(root)
     patch_text_stream_encoding(root)
+    patch_json_lenient_parser(root)
 
 
 if __name__ == "__main__":
