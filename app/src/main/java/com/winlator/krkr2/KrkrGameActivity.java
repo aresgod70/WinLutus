@@ -146,12 +146,25 @@ public class KrkrGameActivity extends SDLActivity {
             return;
         }
 
-        // Auto-repair stale entry (e.g. sound.xp3 picked before XP3 index scanning) if another target has startup.tjs.
-        if (!KrkrGameScanner.isValidLaunchTarget(game.getLaunchTarget())) {
+        // Auto-repair stale entry (e.g. sound.xp3 picked before XP3 index scanning, or a partial
+        // data/ folder picked when a primary data.xp3 with startup.tjs exists in the game root).
+        File launchTarget = game.getLaunchTarget();
+        boolean manualExists = game.manualEntry && launchTarget != null && launchTarget.exists();
+        if (!manualExists && !KrkrGameScanner.isValidLaunchTarget(launchTarget)) {
             KrkrGameScanner.Candidate repaired = KrkrGameScanner.detect(game.gameDir, null);
             if (repaired != null) {
                 log("Auto-repaired launch target: " + game.entry + " -> " + repaired.entry);
                 game.entry = repaired.entry != null ? repaired.entry : "";
+                game.manualEntry = false;
+                game.save(this);
+            }
+        }
+        else if (!game.manualEntry && launchTarget != null && launchTarget.isDirectory() &&
+                 !launchTarget.equals(game.gameDir)) {
+            File primaryXp3 = KrkrGameScanner.pickPrimaryXp3(game.gameDir);
+            if (primaryXp3 != null) {
+                log("Auto-upgraded launch target: " + game.entry + " -> " + primaryXp3.getName());
+                game.entry = primaryXp3.getName();
                 game.save(this);
             }
         }

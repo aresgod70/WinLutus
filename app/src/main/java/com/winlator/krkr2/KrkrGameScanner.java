@@ -82,13 +82,25 @@ public class KrkrGameScanner {
     public static Candidate detect(File dir, Set<String> existing) {
         if (dir == null || !dir.isDirectory()) return null;
 
-        // 1) Loose startup.tjs directly in dir
+        File[] xp3Files = dir.listFiles((parent, name) -> name.toLowerCase(Locale.ENGLISH).endsWith(".xp3"));
+
+        // 1) Primary (non-patch) .xp3 archive containing startup.tjs (e.g. data.xp3).
+        // Prefer this over a data/ subfolder because many games ship a partial data/
+        // directory (overrides/config) alongside the main data.xp3 archive.
+        File primaryXp3 = pickEntryXp3(dir, xp3Files, false);
+        if (primaryXp3 != null) {
+            String entry = primaryXp3.getName();
+            String key = KrkrGame.makeKey(dir, entry);
+            return new Candidate(dir, entry, dir.getName(), existing != null && existing.contains(key));
+        }
+
+        // 2) Loose startup.tjs directly in dir
         if (hasStartupTjs(dir)) {
             String key = KrkrGame.makeKey(dir, "");
             return new Candidate(dir, "", dir.getName(), existing != null && existing.contains(key));
         }
 
-        // 2) Loose startup.tjs in data/ subfolder (common unpacked KiriKiri layout next to sound.xp3 etc.)
+        // 3) Loose startup.tjs in data/ subfolder (unpacked KiriKiri layout next to sound.xp3 etc.)
         File dataSubdir = findStartupSubdir(dir);
         if (dataSubdir != null) {
             String entry = dataSubdir.getName();
@@ -96,18 +108,15 @@ public class KrkrGameScanner {
             return new Candidate(dir, entry, dir.getName(), existing != null && existing.contains(key));
         }
 
-        // 3) .xp3 archive that actually contains startup.tjs (preferring data.xp3 / non-patch archives)
-        File[] xp3Files = dir.listFiles((parent, name) -> name.toLowerCase(Locale.ENGLISH).endsWith(".xp3"));
-        if (xp3Files != null && xp3Files.length > 0) {
-            File chosen = pickEntryXp3(dir, xp3Files);
-            if (chosen != null) {
-                String entry = chosen.getName();
-                String key = KrkrGame.makeKey(dir, entry);
-                return new Candidate(dir, entry, dir.getName(), existing != null && existing.contains(key));
-            }
+        // 4) Patch .xp3 archive containing startup.tjs (fallback if no primary archive or loose startup.tjs)
+        File patchXp3 = pickEntryXp3(dir, xp3Files, true);
+        if (patchXp3 != null) {
+            String entry = patchXp3.getName();
+            String key = KrkrGame.makeKey(dir, entry);
+            return new Candidate(dir, entry, dir.getName(), existing != null && existing.contains(key));
         }
 
-        // 4) Self-contained KiriKiri .exe with embedded XP3 archive containing startup.tjs
+        // 5) Self-contained KiriKiri .exe with embedded XP3 archive containing startup.tjs
         File[] exes = dir.listFiles((parent, name) -> {
             String lower = name.toLowerCase(Locale.ENGLISH);
             return lower.endsWith(".exe") && !lower.startsWith("unins") && !lower.startsWith("setup") &&
@@ -124,6 +133,70 @@ public class KrkrGameScanner {
             }
         }
         return null;
+    }
+
+    /** Returns the primary (non-patch) .xp3 archive containing startup.tjs in dir, or null. */
+    public static File pickPrimaryXp3(File dir) {
+        if (dir == null || !dir.isDirectory()) return null;
+        File[] xp3Files = dir.listFiles((parent, name) -> name.toLowerCase(Locale.ENGLISH).endsWith(".xp3"));
+        return pickEntryXp3(dir, xp3Files, false);
+    }
+
+    /** Lists selectable relative launch entries in dir ("" represents dir itself). */
+    public static List<String> listLaunchEntries(File dir) {
+        List<String> entries = new ArrayList<>();
+        if (dir == null || !dir.isDirectory()) return entries;
+
+        Set<String> seen = new HashSet<>();
+        String folderLower = dir.getName().toLowerCase(Locale.ENGLISH) + ".xp3";
+        File[] xp3Files = dir.listFiles((parent, name) -> name.toLowerCase(Locale.ENGLISH).endsWith(".xp3"));
+        List<File> orderedXp3 = new ArrayList<>();
+        if (xp3Files != null) {
+            for (File f : xp3Files) {
+                if (f.isFile()) orderedXp3.add(f);
+            }
+            orderedXp3.sort((a, b) -> Integer.compare(archivePriority(a.getName(), folderLower),
+                                                      archivePriority(b.getName(), folderLower)));
+        }
+
+        // Verified XP3 archives containing startup.tjs first.
+        for (File f : orderedXp3) {
+            if (xp3ContainsStartupTjs(f) && seen.add(f.getName())) {
+                entries.add(f.getName());
+            }
+        }
+
+        // Loose startup.tjs in root folder and data/ subfolder.
+        if (hasStartupTjs(dir) && seen.add("")) {
+            entries.add("");
+        }
+        File dataSubdir = findStartupSubdir(dir);
+        if (dataSubdir != null && seen.add(dataSubdir.getName())) {
+            entries.add(dataSubdir.getName());
+        }
+
+        // Embedded XP3 executables.
+        File[] exes = dir.listFiles((parent, name) -> {
+            String lower = name.toLowerCase(Locale.ENGLISH);
+            return lower.endsWith(".exe") && !lower.startsWith("unins") && !lower.startsWith("setup") &&
+                   !lower.startsWith("crash") && !lower.startsWith("config") && !lower.startsWith("krkrconf");
+        });
+        if (exes != null) {
+            Arrays.sort(exes, (a, b) -> Long.compare(b.length(), a.length()));
+            for (File exe : exes) {
+                if (exe.length() >= 256 * 1024 && xp3ContainsStartupTjs(exe) && seen.add(exe.getName())) {
+                    entries.add(exe.getName());
+                }
+            }
+        }
+
+        // Any remaining .xp3 archives (useful for encrypted-index archives).
+        for (File f : orderedXp3) {
+            if (seen.add(f.getName())) {
+                entries.add(f.getName());
+            }
+        }
+        return entries;
     }
 
     /** Returns true if target is a directory with startup.tjs or an XP3/EXE containing startup.tjs. */
@@ -157,7 +230,8 @@ public class KrkrGameScanner {
         return null;
     }
 
-    private static File pickEntryXp3(File dir, File[] xp3Files) {
+    private static File pickEntryXp3(File dir, File[] xp3Files, boolean allowPatch) {
+        if (xp3Files == null || xp3Files.length == 0) return null;
         List<File> ordered = new ArrayList<>();
         String folderLower = dir.getName().toLowerCase(Locale.ENGLISH) + ".xp3";
         for (File f : xp3Files) {
@@ -177,7 +251,7 @@ public class KrkrGameScanner {
                 if (patchMatch == null) patchMatch = f;
             }
         }
-        return patchMatch;
+        return allowPatch ? patchMatch : null;
     }
 
     private static int archivePriority(String fileName, String folderXp3Lower) {

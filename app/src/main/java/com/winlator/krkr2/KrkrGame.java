@@ -30,6 +30,7 @@ public class KrkrGame {
     public File gameDir;
     /** Relative entry file (e.g. "data.xp3" or "game.exe"), or "" for a directory with startup.tjs. */
     public String entry = "";
+    public boolean manualEntry = false;
     public String orientation = "landscape";
     public int controlsProfile = 0;
     public boolean showControls = false;
@@ -150,6 +151,7 @@ public class KrkrGame {
             data.put("name", name);
             data.put("gameDir", gameDir.getPath());
             data.put("entry", entry != null ? entry : "");
+            data.put("manualEntry", manualEntry);
             data.put("orientation", orientation);
             data.put("controlsProfile", controlsProfile);
             data.put("showControls", showControls);
@@ -175,6 +177,7 @@ public class KrkrGame {
             game.name = data.getString("name");
             game.gameDir = new File(data.getString("gameDir"));
             game.entry = data.optString("entry", "");
+            game.manualEntry = data.optBoolean("manualEntry", false);
             game.orientation = data.optString("orientation", "landscape");
             game.controlsProfile = data.optInt("controlsProfile", 0);
             game.showControls = data.optBoolean("showControls", false);

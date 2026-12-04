@@ -661,6 +661,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         }
         else if (game.isKrkr()) {
             menu.add(0, 5, 0, R.string.krkr_settings);
+            menu.add(0, 7, 0, R.string.krkr_launch_entry);
             menu.add(0, 6, 0, R.string.krkr_download_patch);
         }
         menu.add(0, 3, 0, R.string.remove);
@@ -678,6 +679,9 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             }
             else if (itemId == 5 && game.isKrkr()) {
                 showKrkrSettingsDialog(game.krkrGame);
+            }
+            else if (itemId == 7 && game.isKrkr()) {
+                showKrkrLaunchEntryDialog(game.krkrGame);
             }
             else if (itemId == 6 && game.isKrkr()) {
                 KrkrPatchDialog.show(getActivity(), game.krkrGame);
@@ -721,6 +725,53 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             game.showFps = listView.isItemChecked(1);
             game.forceDefaultFont = listView.isItemChecked(2);
             game.save(context);
+        });
+        dialog.show();
+    }
+
+    private void showKrkrLaunchEntryDialog(final KrkrGame game) {
+        final Context context = getContext();
+        if (context == null) return;
+
+        final List<String> entries = KrkrGameScanner.listLaunchEntries(game.gameDir);
+        if (entries.isEmpty()) {
+            AppUtils.showToast(context, R.string.krkr_launch_entry_none);
+            return;
+        }
+        String current = game.entry != null ? game.entry : "";
+        if (!entries.contains(current)) {
+            entries.add(0, current);
+        }
+        String[] labels = new String[entries.size()];
+        int selected = 0;
+        for (int i = 0; i < entries.size(); i++) {
+            String e = entries.get(i);
+            if (e.isEmpty()) {
+                labels[i] = getString(R.string.krkr_launch_entry_root);
+            }
+            else {
+                File f = new File(game.gameDir, e);
+                labels[i] = f.isDirectory() ? (e + "/") : e;
+            }
+            if (e.equals(current)) selected = i;
+        }
+
+        ContentDialog dialog = new ContentDialog(context);
+        dialog.setTitle(R.string.krkr_launch_entry);
+        final ListView listView = dialog.findViewById(R.id.ListView);
+        listView.getLayoutParams().width = AppUtils.getPreferredDialogWidth(context);
+        listView.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+        listView.setAdapter(new ArrayAdapter<>(context, R.layout.simple_list_item_single_choice, labels));
+        listView.setItemChecked(selected, true);
+        listView.setVisibility(View.VISIBLE);
+        dialog.setOnConfirmCallback(() -> {
+            int pos = listView.getCheckedItemPosition();
+            if (pos >= 0 && pos < entries.size()) {
+                game.entry = entries.get(pos);
+                game.manualEntry = true;
+                game.save(context);
+                AppUtils.showToast(context, getString(R.string.krkr_launch_entry_saved, labels[pos]));
+            }
         });
         dialog.show();
     }

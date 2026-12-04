@@ -499,6 +499,10 @@
     <string name="krkr_show_fps">Show FPS</string>
     <string name="krkr_force_default_font">Force system CJK font</string>
     <string name="krkr_requires_android_9">KiriKiri2 native runtime requires Android 9 or newer</string>
+    <string name="krkr_launch_entry">Launch File</string>
+    <string name="krkr_launch_entry_root">Game folder (startup.tjs)</string>
+    <string name="krkr_launch_entry_none">No launch targets found in game folder</string>
+    <string name="krkr_launch_entry_saved">Launch file set to %s</string>
     <string name="krkr_download_patch">Download Patch</string>
     <string name="krkr_patch_add_source">Add Custom Patch Page</string>
     <string name="krkr_patch_source_name_hint">Name (optional)</string>
