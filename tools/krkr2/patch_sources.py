@@ -1844,6 +1844,253 @@ NCB_PRE_REGIST_CALLBACK(InitPlugin_DT);
         print(f"Patched {cmake_path} (added dt.cpp)")
 
 
+def patch_text_stream_encoding(root: pathlib.Path) -> None:
+    path = root / "cpp" / "core" / "base" / "TextStream.cpp"
+    text = path.read_text(encoding="utf-8")
+    if "isValidUtf8Bytes(" in text:
+        return
+
+    old_detect = """std::string checkTextEncoding(const void *buf, size_t size,
+                              std::uint8_t &bomSize) {
+    auto raw = static_cast<const unsigned char *>(buf);
+    std::string encoding;
+    // --- 检查 BOM ---
+    if(size >= 2 && raw[0] == 0xFF && raw[1] == 0xFE) {
+        // UTF-16LE BOM
+        bomSize = 2;
+        encoding = "UTF-16LE";
+    } else if(size >= 2 && raw[0] == 0xFE && raw[1] == 0xFF) {
+        // UTF-16BE BOM
+        bomSize = 2;
+        encoding = "UTF-16BE";
+    } else if(size >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) {
+        // UTF-8 BOM
+        bomSize = 3;
+        encoding = "UTF-8";
+    } else if(size >= 4 && raw[0] == 0xFF && raw[1] == 0xFE && raw[2] == 0x00 &&
+              raw[3] == 0x00) {
+        // UTF-32LE BOM
+        bomSize = 4;
+        encoding = "UTF-32LE";
+    } else if(size >= 4 && raw[0] == 0x00 && raw[1] == 0x00 && raw[2] == 0xFE &&
+              raw[3] == 0xFF) {
+        // UTF-32BE BOM
+        bomSize = 4;
+        encoding = "UTF-32BE";
+    } else {
+        // ---------- 普通文本：用 uchardet 检测编码 ----------
+        uchardet_t ud = uchardet_new();
+        uchardet_handle_data(ud, reinterpret_cast<const char *>(raw), size);
+        uchardet_data_end(ud);
+        encoding = uchardet_get_charset(ud);
+        uchardet_delete(ud);
+        if(encoding == "SHIFT_JIS") {
+            encoding = "cp932";
+        } else if(encoding == "WINDOWS-1252") {
+            encoding = "ASCII";
+        }
+    }
+
+    return encoding;
+}"""
+
+    new_detect = """bool isValidUtf8Bytes(const unsigned char *data, size_t size) {
+    size_t i = 0;
+    while(i < size) {
+        const unsigned char c = data[i];
+        if(c < 0x80) {
+            ++i;
+        } else if((c & 0xE0) == 0xC0) {
+            if(i + 1 >= size || (data[i + 1] & 0xC0) != 0x80)
+                return false;
+            const unsigned int cp =
+                ((c & 0x1Fu) << 6) | (data[i + 1] & 0x3Fu);
+            if(cp < 0x80)
+                return false;
+            i += 2;
+        } else if((c & 0xF0) == 0xE0) {
+            if(i + 2 >= size || (data[i + 1] & 0xC0) != 0x80 ||
+               (data[i + 2] & 0xC0) != 0x80)
+                return false;
+            const unsigned int cp = ((c & 0x0Fu) << 12) |
+                ((data[i + 1] & 0x3Fu) << 6) | (data[i + 2] & 0x3Fu);
+            if(cp < 0x800 || (cp >= 0xD800 && cp <= 0xDFFF))
+                return false;
+            i += 3;
+        } else if((c & 0xF8) == 0xF0) {
+            if(i + 3 >= size || (data[i + 1] & 0xC0) != 0x80 ||
+               (data[i + 2] & 0xC0) != 0x80 || (data[i + 3] & 0xC0) != 0x80)
+                return false;
+            const unsigned int cp = ((c & 0x07u) << 18) |
+                ((data[i + 1] & 0x3Fu) << 12) | ((data[i + 2] & 0x3Fu) << 6) |
+                (data[i + 3] & 0x3Fu);
+            if(cp < 0x10000 || cp > 0x10FFFF)
+                return false;
+            i += 4;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool isCjkEncodingName(const std::string &enc) {
+    return enc == "cp932" || enc == "SHIFT_JIS" || enc == "GB18030" ||
+        enc == "GBK" || enc == "BIG5" || enc == "EUC-JP" || enc == "EUC-KR" ||
+        enc == "ISO-2022-JP" || enc == "UTF-16LE" || enc == "UTF-16BE";
+}
+
+std::string checkTextEncoding(const void *buf, size_t size,
+                              std::uint8_t &bomSize,
+                              std::string *fallbackEncoding = nullptr) {
+    auto raw = static_cast<const unsigned char *>(buf);
+    std::string encoding;
+    if(fallbackEncoding)
+        fallbackEncoding->clear();
+    // --- 检查 BOM (4-byte BOMs before 2-byte UTF-16LE BOM) ---
+    if(size >= 4 && raw[0] == 0xFF && raw[1] == 0xFE && raw[2] == 0x00 &&
+       raw[3] == 0x00) {
+        bomSize = 4;
+        encoding = "UTF-32LE";
+    } else if(size >= 4 && raw[0] == 0x00 && raw[1] == 0x00 && raw[2] == 0xFE &&
+              raw[3] == 0xFF) {
+        bomSize = 4;
+        encoding = "UTF-32BE";
+    } else if(size >= 2 && raw[0] == 0xFF && raw[1] == 0xFE) {
+        bomSize = 2;
+        encoding = "UTF-16LE";
+    } else if(size >= 2 && raw[0] == 0xFE && raw[1] == 0xFF) {
+        bomSize = 2;
+        encoding = "UTF-16BE";
+    } else if(size >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) {
+        bomSize = 3;
+        encoding = "UTF-8";
+    } else {
+        bool allAscii = true;
+        for(size_t i = 0; i < size; ++i) {
+            if(raw[i] >= 0x80) {
+                allAscii = false;
+                break;
+            }
+        }
+        if(allAscii)
+            return "ASCII";
+        if(isValidUtf8Bytes(raw, size))
+            return "UTF-8";
+
+        // Non-BOM, non-UTF-8 text with high bytes: use uchardet to distinguish
+        // CJK encodings, but NEVER map WINDOWS-1252 to raw-byte ASCII (which
+        // corrupts short Shift-JIS scripts like cg.ini into U+0080..U+00FF).
+        uchardet_t ud = uchardet_new();
+        uchardet_handle_data(ud, reinterpret_cast<const char *>(raw), size);
+        uchardet_data_end(ud);
+        std::string detected = uchardet_get_charset(ud);
+        uchardet_delete(ud);
+        if(detected == "SHIFT_JIS") {
+            encoding = "cp932";
+        } else if(isCjkEncodingName(detected)) {
+            encoding = detected;
+            if(fallbackEncoding)
+                *fallbackEncoding = "cp932";
+        } else {
+            // Short Shift-JIS files are often mis-guessed by uchardet as
+            // WINDOWS-1252 / ISO-8859-* / empty. Default to explicit
+            // G_DefaultReadEncoding if non-UTF-8, otherwise cp932, keeping
+            // uchardet's guess as fallback if strict cp932 decoding fails.
+            if(!G_DefaultReadEncoding.empty() &&
+               G_DefaultReadEncoding != "UTF-8" &&
+               G_DefaultReadEncoding != "ASCII") {
+                encoding = G_DefaultReadEncoding;
+            } else {
+                encoding = "cp932";
+            }
+            if(fallbackEncoding && !detected.empty() && detected != "ASCII" &&
+               detected != "UTF-8" && detected != encoding) {
+                *fallbackEncoding = detected;
+            }
+        }
+    }
+
+    return encoding;
+}"""
+
+    old_decode = """        std::uint8_t bomSize = 0;
+        std::string encoding = checkTextEncoding(raw.data(), size, bomSize);
+        raw.erase(raw.begin(), raw.begin() + bomSize);
+        size = raw.size();
+        if(size == 0)
+            return;
+
+        if(encoding.empty())
+            encoding = G_DefaultReadEncoding; // 默认回退"""
+
+    new_decode = """        std::uint8_t bomSize = 0;
+        std::string fallbackEncoding;
+        std::string encoding =
+            checkTextEncoding(raw.data(), size, bomSize, &fallbackEncoding);
+        raw.erase(raw.begin(), raw.begin() + bomSize);
+        size = raw.size();
+        if(size == 0)
+            return;
+
+        if(encoding.empty())
+            encoding = G_DefaultReadEncoding; // 默认回退"""
+
+    old_conv = """        // 其他文本字符
+        try {
+            std::wstring wide = boost::locale::conv::to_utf<wchar_t>(
+                reinterpret_cast<const char *>(raw.data()),
+                reinterpret_cast<const char *>(raw.data() + raw.size()),
+                encoding);
+            _buffer = boost::locale::conv::utf_to_utf<char16_t>(wide);
+        } catch(const std::exception &e) {
+            G_CoreLog.error(e.what());
+            TVPThrowExceptionMessage(TJSNarrowToWideConversionError);
+        }"""
+
+    new_conv = """        // 其他文本字符: try strict decoding first so genuine single-byte
+        // encodings (e.g. Windows-1252 translations) can fall back cleanly,
+        // then fall back to lenient skip mode for stray invalid bytes.
+        const auto *begin = reinterpret_cast<const char *>(raw.data());
+        const auto *end = reinterpret_cast<const char *>(raw.data() + raw.size());
+        try {
+            std::wstring wide = boost::locale::conv::to_utf<wchar_t>(
+                begin, end, encoding, boost::locale::conv::stop);
+            _buffer = boost::locale::conv::utf_to_utf<char16_t>(wide);
+            return;
+        } catch(const std::exception &) {
+        }
+        if(!fallbackEncoding.empty()) {
+            try {
+                std::wstring wide = boost::locale::conv::to_utf<wchar_t>(
+                    begin, end, fallbackEncoding, boost::locale::conv::stop);
+                _buffer = boost::locale::conv::utf_to_utf<char16_t>(wide);
+                return;
+            } catch(const std::exception &) {
+            }
+        }
+        try {
+            std::wstring wide = boost::locale::conv::to_utf<wchar_t>(
+                begin, end, encoding);
+            _buffer = boost::locale::conv::utf_to_utf<char16_t>(wide);
+        } catch(const std::exception &e) {
+            G_CoreLog.error(e.what());
+            TVPThrowExceptionMessage(TJSNarrowToWideConversionError);
+        }"""
+
+    for label, old, new in [
+        ("checkTextEncoding", old_detect, new_detect),
+        ("checkTextEncoding call", old_decode, new_decode),
+        ("fallback conversion", old_conv, new_conv),
+    ]:
+        if old not in text:
+            raise RuntimeError(f"Expected {label} block in {path}")
+        text = text.replace(old, new, 1)
+
+    path.write_text(text, encoding="utf-8")
+    print(f"Patched {path} (robust UTF-8/Shift-JIS encoding detection)")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sources.py <krkr2_source_dir>")
@@ -1859,6 +2106,7 @@ def main() -> None:
     patch_transition_fallback(root)
     patch_json_empty_key(root)
     patch_dt_plugin(root)
+    patch_text_stream_encoding(root)
 
 
 if __name__ == "__main__":
