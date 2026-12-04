@@ -2133,7 +2133,7 @@ def patch_json_lenient_parser(root: pathlib.Path) -> None:
 
     fmt_path = root / "cpp" / "plugins" / "json" / "jsonFormat.cpp"
     fmt_text = fmt_path.read_text(encoding="utf-8")
-    if "FailAt(" in fmt_text:
+    if "ch == '$'" in fmt_text:
         return
 
     replacements = [
@@ -2290,7 +2290,7 @@ def patch_json_lenient_parser(root: pathlib.Path) -> None:
                             }
                         }
                         value = static_cast<std::int64_t>(
-                            std::strtoll(hex.c_str(), nullptr, 16));
+                            std::strtoull(hex.c_str(), nullptr, 16));
                         return;
                     }
                     bool real = false;
@@ -2425,7 +2425,26 @@ def patch_json_lenient_parser(root: pathlib.Path) -> None:
             """                    } else {
                         Fail("不明な文字です");
                     }""",
-            """                    } else {
+            """                    } else if(ch == '$') {
+                        // Delphi/KiriKiri hex integer literal (e.g. $EEEEEE)
+                        std::string hex;
+                        for(;;) {
+                            const int h = Get();
+                            if((h >= '0' && h <= '9') ||
+                               (h >= 'a' && h <= 'f') ||
+                               (h >= 'A' && h <= 'F')) {
+                                hex += static_cast<char>(h);
+                            } else {
+                                if(h != EndOfText)
+                                    Unget();
+                                break;
+                            }
+                        }
+                        if(hex.empty())
+                            FailAt("16進数リテラルが不正です");
+                        value = static_cast<std::int64_t>(
+                            std::strtoull(hex.c_str(), nullptr, 16));
+                    } else {
                         FailAt("不明な文字です");
                     }""",
         ),
