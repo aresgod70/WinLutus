@@ -2459,6 +2459,562 @@ def patch_json_lenient_parser(root: pathlib.Path) -> None:
     print(f"Patched {fmt_path} (lenient JSON dialect matching original json.dll)")
 
 
+def patch_render_performance(root: pathlib.Path) -> None:
+    """
+    Accelerate KiriKiri2 software / 3D / mesh / perspective rendering on Android ARM64:
+      1. ThreadImpl.cpp: TVPExecThreadTask uses `#pragma omp parallel for` without
+         `-fopenmp` on core_utils_module, causing all multi-threaded rendering to
+         run on 1 core. Replace with a zero-alloc persistent C++17 work-stealing pool.
+      2. RenderManager.cpp & LayerBitmapIntf.cpp: clip 2-triangle AffineBlt /
+         OperateTriangles and OperatePerspective to the quad's tight bounding box
+         instead of allocating, warping, and blending the full screen rcclip per quad.
+      3. ImageOps_native.cpp: add ARM64 NEON SIMD paths for bilinear and bicubic
+         RGBA8 warp sampling (matching upstream's x86 SSE2 fast paths).
+    """
+    # 1. Persistent C++17 worker pool for TVPExecThreadTask
+    thread_path = root / "cpp" / "core" / "utils" / "impl" / "ThreadImpl.cpp"
+    thread_text = thread_path.read_text(encoding="utf-8")
+    if "TVPFastThreadTaskPool" not in thread_text:
+        old_inc = "#include <thread>"
+        new_inc = """#include <atomic>
+#include <condition_variable>
+#include <exception>
+#include <mutex>
+#include <thread>
+#include <vector>"""
+        if old_inc not in thread_text:
+            raise RuntimeError(f"Expected #include <thread> in {thread_path}")
+        thread_text = thread_text.replace(old_inc, new_inc, 1)
+
+        old_exec = """//---------------------------------------------------------------------------
+void TVPExecThreadTask(int numThreads, TVP_THREAD_TASK_FUNC func) {
+    if(numThreads == 1) {
+        func(0);
+        return;
+    }
+#if !defined(USING_THREADPOOL11)
+#pragma omp parallel for schedule(static)
+    for(int i = 0; i < numThreads; ++i)
+        func(i);
+#else
+    static threadpool11::Pool pool;
+    std::vector<std::future<void>> futures;
+    for(int i = 0; i < numThreads; ++i) {
+        futures.emplace_back(pool.postWork<void>(std::bind(func, i)));
+    }
+    for(auto &it : futures)
+        it.get();
+#endif"""
+        new_exec = """//---------------------------------------------------------------------------
+namespace {
+    class TVPFastThreadTaskPool {
+        std::mutex dispatchMutex;
+        std::mutex wakeMutex;
+        std::condition_variable wakeCv;
+        std::mutex doneMutex;
+        std::condition_variable doneCv;
+        std::mutex errorMutex;
+        std::exception_ptr firstError;
+        std::vector<std::thread> workers;
+        const std::function<void(int)> *activeFunc = nullptr;
+        int activeTotal = 0;
+        std::atomic<int> nextIndex{ 0 };
+        std::atomic<int> activeWorkers{ 0 };
+        std::uint64_t generation = 0;
+        bool stopping = false;
+
+        static thread_local bool inPoolTask;
+
+        struct ScopeGuard {
+            bool prev;
+            ScopeGuard() : prev(inPoolTask) { inPoolTask = true; }
+            ~ScopeGuard() { inPoolTask = prev; }
+        };
+
+        void recordError(std::exception_ptr err) {
+            std::lock_guard<std::mutex> lk(errorMutex);
+            if(!firstError)
+                firstError = std::move(err);
+        }
+
+    public:
+        TVPFastThreadTaskPool() {
+            const int cores = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+            const int count = std::min(cores, static_cast<int>(TVPMaxThreadNum)) - 1;
+            if(count <= 0)
+                return;
+            workers.reserve(count);
+            for(int w = 0; w < count; ++w) {
+                workers.emplace_back([this] {
+                    inPoolTask = true;
+                    std::uint64_t seen = 0;
+                    for(;;) {
+                        const std::function<void(int)> *fn = nullptr;
+                        int total = 0;
+                        {
+                            std::unique_lock<std::mutex> lk(wakeMutex);
+                            wakeCv.wait(lk, [&] { return stopping || generation != seen; });
+                            if(stopping)
+                                return;
+                            seen = generation;
+                            fn = activeFunc;
+                            total = activeTotal;
+                        }
+                        try {
+                            for(;;) {
+                                const int idx = nextIndex.fetch_add(1, std::memory_order_relaxed);
+                                if(idx >= total)
+                                    break;
+                                (*fn)(idx);
+                            }
+                        } catch(...) {
+                            recordError(std::current_exception());
+                        }
+                        if(activeWorkers.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                            std::lock_guard<std::mutex> dlk(doneMutex);
+                            doneCv.notify_one();
+                        }
+                    }
+                });
+            }
+        }
+
+        void run(int numThreads, TVP_THREAD_TASK_FUNC func) {
+            if(numThreads <= 1 || inPoolTask || workers.empty()) {
+                for(int i = 0; i < numThreads; ++i)
+                    func(i);
+                return;
+            }
+            std::lock_guard<std::mutex> dl(dispatchMutex);
+            ScopeGuard guard;
+            firstError = nullptr;
+            activeFunc = &func;
+            activeTotal = numThreads;
+            nextIndex.store(1, std::memory_order_relaxed);
+            activeWorkers.store(static_cast<int>(workers.size()), std::memory_order_release);
+            {
+                std::lock_guard<std::mutex> lk(wakeMutex);
+                ++generation;
+            }
+            wakeCv.notify_all();
+            try {
+                func(0);
+                for(;;) {
+                    const int idx = nextIndex.fetch_add(1, std::memory_order_relaxed);
+                    if(idx >= numThreads)
+                        break;
+                    func(idx);
+                }
+            } catch(...) {
+                recordError(std::current_exception());
+            }
+            if(activeWorkers.load(std::memory_order_acquire) > 0) {
+                std::unique_lock<std::mutex> dlk(doneMutex);
+                doneCv.wait(dlk, [&] {
+                    return activeWorkers.load(std::memory_order_acquire) == 0;
+                });
+            }
+            std::exception_ptr err = std::move(firstError);
+            firstError = nullptr;
+            if(err)
+                std::rethrow_exception(err);
+        }
+    };
+    thread_local bool TVPFastThreadTaskPool::inPoolTask = false;
+} // namespace
+
+void TVPExecThreadTask(int numThreads, TVP_THREAD_TASK_FUNC func) {
+    if(numThreads <= 1) {
+        if(numThreads == 1)
+            func(0);
+        return;
+    }
+    static TVPFastThreadTaskPool *pool = new TVPFastThreadTaskPool();
+    pool->run(numThreads, func);"""
+        if old_exec not in thread_text:
+            raise RuntimeError(f"Expected TVPExecThreadTask block in {thread_path}")
+        thread_text = thread_text.replace(old_exec, new_exec, 1)
+        thread_path.write_text(thread_text, encoding="utf-8")
+        print(f"Patched {thread_path} (persistent C++17 worker pool for TVPExecThreadTask)")
+
+    # 2. Tight quad bounding-box clipping in OperateTriangles and OperatePerspective
+    rm_path = root / "cpp" / "core" / "visual" / "RenderManager.cpp"
+    rm_text = rm_path.read_text(encoding="utf-8")
+    if "/* Winlator: quad bbox clip */" not in rm_text:
+        old_tri = """            const uint8_t *sdata;
+            int spitch = src->GetPitch();
+            sdata = (const uint8_t *)src->GetPixelData();
+
+            // upper-left, upper-right, bottom-right, bottom-left
+            TVPImageOps::Quad pts_src = {
+                TVPImageOps::Point(srcpt[0].x, srcpt[0].y),
+                TVPImageOps::Point(srcpt[1].x + 1, srcpt[1].y),
+                TVPImageOps::Point(srcpt[5].x + 1, srcpt[5].y + 1),
+                TVPImageOps::Point(srcpt[2].x, srcpt[2].y + 1),
+            };
+            TVPImageOps::Quad pts_dst = {
+                TVPImageOps::Point(dstpt[0].x - rcclip.left,
+                                   dstpt[0].y - rcclip.top),
+                TVPImageOps::Point(dstpt[1].x - rcclip.left,
+                                   dstpt[1].y - rcclip.top),
+                TVPImageOps::Point(dstpt[5].x - rcclip.left,
+                                   dstpt[5].y - rcclip.top),
+                TVPImageOps::Point(dstpt[2].x - rcclip.left,
+                                   dstpt[2].y - rcclip.top),
+            };"""
+        new_tri = """            /* Winlator: quad bbox clip */
+            const double qminX = std::min(std::min(dstpt[0].x, dstpt[1].x),
+                                          std::min(dstpt[5].x, dstpt[2].x));
+            const double qmaxX = std::max(std::max(dstpt[0].x, dstpt[1].x),
+                                          std::max(dstpt[5].x, dstpt[2].x));
+            const double qminY = std::min(std::min(dstpt[0].y, dstpt[1].y),
+                                          std::min(dstpt[5].y, dstpt[2].y));
+            const double qmaxY = std::max(std::max(dstpt[0].y, dstpt[1].y),
+                                          std::max(dstpt[5].y, dstpt[2].y));
+            tTVPRect quadBounds(
+                static_cast<tjs_int>(std::floor(qminX)) - 1,
+                static_cast<tjs_int>(std::floor(qminY)) - 1,
+                static_cast<tjs_int>(std::ceil(qmaxX)) + 2,
+                static_cast<tjs_int>(std::ceil(qmaxY)) + 2);
+            tTVPRect drawRect;
+            if(!TVPIntersectRect(&drawRect, rcclip, quadBounds))
+                return;
+
+            const uint8_t *sdata;
+            int spitch = src->GetPitch();
+            sdata = (const uint8_t *)src->GetPixelData();
+
+            // upper-left, upper-right, bottom-right, bottom-left
+            TVPImageOps::Quad pts_src = {
+                TVPImageOps::Point(srcpt[0].x, srcpt[0].y),
+                TVPImageOps::Point(srcpt[1].x + 1, srcpt[1].y),
+                TVPImageOps::Point(srcpt[5].x + 1, srcpt[5].y + 1),
+                TVPImageOps::Point(srcpt[2].x, srcpt[2].y + 1),
+            };
+            TVPImageOps::Quad pts_dst = {
+                TVPImageOps::Point(dstpt[0].x - drawRect.left,
+                                   dstpt[0].y - drawRect.top),
+                TVPImageOps::Point(dstpt[1].x - drawRect.left,
+                                   dstpt[1].y - drawRect.top),
+                TVPImageOps::Point(dstpt[5].x - drawRect.left,
+                                   dstpt[5].y - drawRect.top),
+                TVPImageOps::Point(dstpt[2].x - drawRect.left,
+                                   dstpt[2].y - drawRect.top),
+            };"""
+        if old_tri not in rm_text:
+            raise RuntimeError(f"Expected OperateTriangles quad setup in {rm_path}")
+        rm_text = rm_text.replace(old_tri, new_tri, 1)
+
+        old_tri_warp = """            auto dst_img = [&] {
+#ifdef USE_IMAGEOPS_AFFINE
+                if(isSrcRect && checkQuadSquared(dstpt)) {
+                    return TVPImageOps::WarpAffine(
+                        src_img, rcclip.get_width(), rcclip.get_height(),
+                        pts_src, pts_dst,
+                        static_cast<TVPImageOps::Interpolation>(StretchType));
+                }
+#endif
+                return TVPImageOps::WarpPerspective(
+                    src_img, rcclip.get_width(), rcclip.get_height(), pts_src,
+                    pts_dst,
+                    static_cast<TVPImageOps::Interpolation>(StretchType));
+            }();
+
+            iTVPTexture2D *tmp = new tTVPSoftwareTexture2D_static(
+                dst_img.data(), dst_img.pitch(), dst_img.width(),
+                dst_img.height(), TVPTextureFormat::RGBA);
+            tTVPRect rc(0, 0, dst_img.width(), dst_img.height());
+            // \t\t\tif (rc.right > dst->GetWidth()) rc.right =
+            // dst->GetWidth(); \t\t\tif (rc.bottom >
+            // dst->GetHeight()) rc.bottom = dst->GetHeight();
+
+            ((tTVPRenderMethod_Software *)method)
+                ->DoRender(target, rcclip, target, rcclip, tmp, rc, nullptr,
+                           rc);"""
+        new_tri_warp = """            auto dst_img = [&] {
+#ifdef USE_IMAGEOPS_AFFINE
+                if(isSrcRect && checkQuadSquared(dstpt)) {
+                    return TVPImageOps::WarpAffine(
+                        src_img, drawRect.get_width(), drawRect.get_height(),
+                        pts_src, pts_dst,
+                        static_cast<TVPImageOps::Interpolation>(StretchType));
+                }
+#endif
+                return TVPImageOps::WarpPerspective(
+                    src_img, drawRect.get_width(), drawRect.get_height(), pts_src,
+                    pts_dst,
+                    static_cast<TVPImageOps::Interpolation>(StretchType));
+            }();
+
+            iTVPTexture2D *tmp = new tTVPSoftwareTexture2D_static(
+                dst_img.data(), dst_img.pitch(), dst_img.width(),
+                dst_img.height(), TVPTextureFormat::RGBA);
+            tTVPRect rc(0, 0, dst_img.width(), dst_img.height());
+
+            ((tTVPRenderMethod_Software *)method)
+                ->DoRender(target, drawRect, target, drawRect, tmp, rc, nullptr,
+                           rc);"""
+        if old_tri_warp not in rm_text:
+            raise RuntimeError(f"Expected OperateTriangles warp block in {rm_path}")
+        rm_text = rm_text.replace(old_tri_warp, new_tri_warp, 1)
+
+        old_persp = """            if(!processed) {
+                const uint8_t *sdata;
+                int spitch = src->GetPitch();
+                sdata = (const uint8_t *)src->GetPixelData();
+                TVPImageOps::ConstImageView src_img{
+                    sdata, static_cast<int>(src->GetWidth()),
+                    static_cast<int>(src->GetHeight()), spitch,
+                    TVPImageOps::PixelFormat::RGBA8
+                };
+
+                // upper-left, upper-right, bottom-right, bottom-left
+                TVPImageOps::Quad pts_src = {
+                    TVPImageOps::Point(srcpt[0].x, srcpt[0].y),
+                    TVPImageOps::Point(srcpt[1].x + 1, srcpt[1].y),
+                    TVPImageOps::Point(srcpt[3].x + 1, srcpt[3].y + 1),
+                    TVPImageOps::Point(srcpt[2].x, srcpt[2].y + 1)
+                };
+                TVPImageOps::Quad pts_dst = {
+                    TVPImageOps::Point(dstpt[0].x - rcclip.left,
+                                       dstpt[0].y - rcclip.top),
+                    TVPImageOps::Point(dstpt[1].x - rcclip.left,
+                                       dstpt[1].y - rcclip.top),
+                    TVPImageOps::Point(dstpt[3].x - rcclip.left,
+                                       dstpt[3].y - rcclip.top),
+                    TVPImageOps::Point(dstpt[2].x - rcclip.left,
+                                       dstpt[2].y - rcclip.top)
+                };
+
+                auto dst_img = TVPImageOps::WarpPerspective(
+                    src_img, rcclip.get_width(), rcclip.get_height(), pts_src,
+                    pts_dst,
+                    static_cast<TVPImageOps::Interpolation>(StretchType));
+
+                iTVPTexture2D *tmp = new tTVPSoftwareTexture2D_static(
+                    dst_img.data(), dst_img.pitch(), dst_img.width(),
+                    dst_img.height(), TVPTextureFormat::RGBA);
+                tTVPRect rc(0, 0, dst_img.width(), dst_img.height());
+
+                ((tTVPRenderMethod_Software *)method)
+                    ->DoRender(target, rcclip, target, rcclip, tmp, rc, nullptr,
+                               rc);
+                tmp->Release();
+            }"""
+        new_persp = """            if(!processed) {
+                const double qminX = std::min(std::min(dstpt[0].x, dstpt[1].x),
+                                              std::min(dstpt[3].x, dstpt[2].x));
+                const double qmaxX = std::max(std::max(dstpt[0].x, dstpt[1].x),
+                                              std::max(dstpt[3].x, dstpt[2].x));
+                const double qminY = std::min(std::min(dstpt[0].y, dstpt[1].y),
+                                              std::min(dstpt[3].y, dstpt[2].y));
+                const double qmaxY = std::max(std::max(dstpt[0].y, dstpt[1].y),
+                                              std::max(dstpt[3].y, dstpt[2].y));
+                tTVPRect quadBounds(
+                    static_cast<tjs_int>(std::floor(qminX)) - 1,
+                    static_cast<tjs_int>(std::floor(qminY)) - 1,
+                    static_cast<tjs_int>(std::ceil(qmaxX)) + 2,
+                    static_cast<tjs_int>(std::ceil(qmaxY)) + 2);
+                tTVPRect drawRect;
+                if(TVPIntersectRect(&drawRect, rcclip, quadBounds)) {
+                    const uint8_t *sdata;
+                    int spitch = src->GetPitch();
+                    sdata = (const uint8_t *)src->GetPixelData();
+                    TVPImageOps::ConstImageView src_img{
+                        sdata, static_cast<int>(src->GetWidth()),
+                        static_cast<int>(src->GetHeight()), spitch,
+                        TVPImageOps::PixelFormat::RGBA8
+                    };
+
+                    // upper-left, upper-right, bottom-right, bottom-left
+                    TVPImageOps::Quad pts_src = {
+                        TVPImageOps::Point(srcpt[0].x, srcpt[0].y),
+                        TVPImageOps::Point(srcpt[1].x + 1, srcpt[1].y),
+                        TVPImageOps::Point(srcpt[3].x + 1, srcpt[3].y + 1),
+                        TVPImageOps::Point(srcpt[2].x, srcpt[2].y + 1)
+                    };
+                    TVPImageOps::Quad pts_dst = {
+                        TVPImageOps::Point(dstpt[0].x - drawRect.left,
+                                           dstpt[0].y - drawRect.top),
+                        TVPImageOps::Point(dstpt[1].x - drawRect.left,
+                                           dstpt[1].y - drawRect.top),
+                        TVPImageOps::Point(dstpt[3].x - drawRect.left,
+                                           dstpt[3].y - drawRect.top),
+                        TVPImageOps::Point(dstpt[2].x - drawRect.left,
+                                           dstpt[2].y - drawRect.top)
+                    };
+
+                    auto dst_img = TVPImageOps::WarpPerspective(
+                        src_img, drawRect.get_width(), drawRect.get_height(),
+                        pts_src, pts_dst,
+                        static_cast<TVPImageOps::Interpolation>(StretchType));
+
+                    iTVPTexture2D *tmp = new tTVPSoftwareTexture2D_static(
+                        dst_img.data(), dst_img.pitch(), dst_img.width(),
+                        dst_img.height(), TVPTextureFormat::RGBA);
+                    tTVPRect rc(0, 0, dst_img.width(), dst_img.height());
+
+                    ((tTVPRenderMethod_Software *)method)
+                        ->DoRender(target, drawRect, target, drawRect, tmp, rc,
+                                   nullptr, rc);
+                    tmp->Release();
+                }
+            }"""
+        if old_persp not in rm_text:
+            raise RuntimeError(f"Expected OperatePerspective warp block in {rm_path}")
+        rm_text = rm_text.replace(old_persp, new_persp, 1)
+        rm_path.write_text(rm_text, encoding="utf-8")
+        print(f"Patched {rm_path} (tight quad bbox clipping in OperateTriangles & OperatePerspective)")
+
+    # 3. Tight dirty rect in LayerBitmapIntf::AffineBlt when !clea
+    lb_path = root / "cpp" / "core" / "visual" / "LayerBitmapIntf.cpp"
+    lb_text = lb_path.read_text(encoding="utf-8")
+    if "/* Winlator: tight AffineBlt bounds */" not in lb_text:
+        old_ab = """    iTVPTexture2D *reftex = GetTexture();
+    mgr->OperateTriangles(
+        _method, 2, GetTextureForRender(_method->IsBlendTarget(), &destrect),
+        reftex, destrect, dstpt, tRenderTexQuadArray(src_tex));
+    if(updaterect)
+        *updaterect = destrect;
+    return true;"""
+        new_ab = """    /* Winlator: tight AffineBlt bounds */
+    tTVPRect triRect = destrect;
+    {
+        const double qminX = std::min(std::min(dstpt[0].x, dstpt[1].x),
+                                      std::min(dstpt[2].x, dstpt[5].x));
+        const double qmaxX = std::max(std::max(dstpt[0].x, dstpt[1].x),
+                                      std::max(dstpt[2].x, dstpt[5].x));
+        const double qminY = std::min(std::min(dstpt[0].y, dstpt[1].y),
+                                      std::min(dstpt[2].y, dstpt[5].y));
+        const double qmaxY = std::max(std::max(dstpt[0].y, dstpt[1].y),
+                                      std::max(dstpt[2].y, dstpt[5].y));
+        tTVPRect quadBounds(
+            static_cast<tjs_int>(std::floor(qminX)) - 1,
+            static_cast<tjs_int>(std::floor(qminY)) - 1,
+            static_cast<tjs_int>(std::ceil(qmaxX)) + 2,
+            static_cast<tjs_int>(std::ceil(qmaxY)) + 2);
+        if(!TVPIntersectRect(&triRect, destrect, quadBounds)) {
+            if(clear) {
+                if(updaterect)
+                    *updaterect = destrect;
+                return true;
+            }
+            return false;
+        }
+    }
+    iTVPTexture2D *reftex = GetTexture();
+    mgr->OperateTriangles(
+        _method, 2, GetTextureForRender(_method->IsBlendTarget(), &triRect),
+        reftex, triRect, dstpt, tRenderTexQuadArray(src_tex));
+    if(updaterect)
+        *updaterect = clear ? destrect : triRect;
+    return true;"""
+        if old_ab not in lb_text:
+            raise RuntimeError(f"Expected AffineBlt OperateTriangles block in {lb_path}")
+        lb_text = lb_text.replace(old_ab, new_ab, 1)
+        lb_path.write_text(lb_text, encoding="utf-8")
+        print(f"Patched {lb_path} (tight AffineBlt clip/dirty rect)")
+
+    # 4. ARM64 NEON SIMD fast paths in ImageOps_native.cpp
+    io_path = root / "cpp" / "core" / "imageops" / "ImageOps_native.cpp"
+    io_text = io_path.read_text(encoding="utf-8")
+    if "#include <arm_neon.h>" not in io_text:
+        old_io_inc = """#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#endif"""
+        new_io_inc = """#if defined(__SSE2__) || defined(_M_X64)
+#include <emmintrin.h>
+#elif defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif"""
+        if old_io_inc not in io_text:
+            raise RuntimeError(f"Expected SSE2 include in {io_path}")
+        io_text = io_text.replace(old_io_inc, new_io_inc, 1)
+
+        old_lin = """                    std::memcpy(out, &pixel, 4);
+                    return;
+                }
+            }
+#endif
+            const std::uint8_t zero[4]{};"""
+        new_lin = """                    std::memcpy(out, &pixel, 4);
+                    return;
+                }
+            }
+#elif defined(__ARM_NEON)
+            if constexpr(cn == 4 && mode == Interpolation::Linear) {
+                if(x >= 0 && y >= 0 && x < src.width - 1 &&
+                   y < src.height - 1) {
+                    const auto *top = src.data + y * stride + x * 4;
+                    const uint16x8_t u0 = vmovl_u8(vld1_u8(top));
+                    const uint16x8_t u1 = vmovl_u8(vld1_u8(top + stride));
+                    uint32x4_t acc = vmull_n_u16(
+                        vget_low_u16(u0),
+                        static_cast<uint16_t>((32 - fx) * (32 - fy)));
+                    acc = vmlal_n_u16(acc, vget_high_u16(u0),
+                                      static_cast<uint16_t>(fx * (32 - fy)));
+                    acc = vmlal_n_u16(acc, vget_low_u16(u1),
+                                      static_cast<uint16_t>((32 - fx) * fy));
+                    acc = vmlal_n_u16(acc, vget_high_u16(u1),
+                                      static_cast<uint16_t>(fx * fy));
+                    const uint16x4_t shifted = vrshrn_n_u32(acc, 10);
+                    const uint8x8_t packed =
+                        vqmovn_u16(vcombine_u16(shifted, shifted));
+                    const uint32_t pixel =
+                        vget_lane_u32(vreinterpret_u32_u8(packed), 0);
+                    std::memcpy(out, &pixel, 4);
+                    return;
+                }
+            }
+#endif
+            const std::uint8_t zero[4]{};"""
+        if old_lin not in io_text:
+            raise RuntimeError(f"Expected Linear sample block in {io_path}")
+        io_text = io_text.replace(old_lin, new_lin, 1)
+
+        old_cub = """                return;
+            }
+#endif
+            int sums[4]{};"""
+        new_cub = """                return;
+            }
+#elif defined(__ARM_NEON)
+            if constexpr(cn == 4) {
+                if(x >= 1 && y >= 1 && x < src.width - 2 &&
+                   y < src.height - 2) {
+                    int32x4_t sum = vdupq_n_s32(0);
+                    for(int row = 0; row < 4; ++row) {
+                        const auto *input =
+                            src.data + (y + row - 1) * stride + (x - 1) * 4;
+                        const uint8x16_t p = vld1q_u8(input);
+                        const int16x8_t lo =
+                            vreinterpretq_s16_u16(vmovl_u8(vget_low_u8(p)));
+                        const int16x8_t hi =
+                            vreinterpretq_s16_u16(vmovl_u8(vget_high_u8(p)));
+                        const short *wr = w.data() + row * 4;
+                        sum = vmlal_n_s16(sum, vget_low_s16(lo), wr[0]);
+                        sum = vmlal_n_s16(sum, vget_high_s16(lo), wr[1]);
+                        sum = vmlal_n_s16(sum, vget_low_s16(hi), wr[2]);
+                        sum = vmlal_n_s16(sum, vget_high_s16(hi), wr[3]);
+                    }
+                    const int16x4_t shifted = vqrshrn_n_s32(sum, 15);
+                    const uint8x8_t packed =
+                        vqmovun_s16(vcombine_s16(shifted, shifted));
+                    const uint32_t pixel =
+                        vget_lane_u32(vreinterpret_u32_u8(packed), 0);
+                    std::memcpy(out, &pixel, 4);
+                    return;
+                }
+            }
+#endif
+            int sums[4]{};"""
+        if old_cub not in io_text:
+            raise RuntimeError(f"Expected Cubic sample block in {io_path}")
+        io_text = io_text.replace(old_cub, new_cub, 1)
+        io_path.write_text(io_text, encoding="utf-8")
+        print(f"Patched {io_path} (ARM64 NEON bilinear & bicubic warp sampling)")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sources.py <krkr2_source_dir>")
@@ -2476,6 +3032,7 @@ def main() -> None:
     patch_dt_plugin(root)
     patch_text_stream_encoding(root)
     patch_json_lenient_parser(root)
+    patch_render_performance(root)
 
 
 if __name__ == "__main__":

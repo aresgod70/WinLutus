@@ -63,7 +63,7 @@ mkdir -p "$WORK"
 if [[ ! -d "$SRC_DIR/.git" ]]; then
     git clone --depth 1 "$UPSTREAM_REPO" "$SRC_DIR"
 fi
-git -C "$SRC_DIR" checkout -- vcpkg/ports/sdl3/portfile.cmake cpp/core/environ/sdl3/android/NativeHost.cpp cpp/core/environ/sdl3/SdlHost.cpp cpp/core/visual/impl/WindowImpl.cpp cpp/core/storage/impl/FileMedia.cpp platforms/android/cpp/main.cpp
+git -C "$SRC_DIR" checkout -- vcpkg/ports/sdl3/portfile.cmake cpp/core/environ/sdl3/android/NativeHost.cpp cpp/core/environ/sdl3/SdlHost.cpp cpp/core/visual/impl/WindowImpl.cpp cpp/core/storage/impl/FileMedia.cpp platforms/android/cpp/main.cpp cpp/core/utils/impl/ThreadImpl.cpp cpp/core/visual/RenderManager.cpp cpp/core/visual/LayerBitmapIntf.cpp cpp/core/imageops/ImageOps_native.cpp
 rm -rf "$SRC_DIR/vcpkg/ports/libiconv"
 cp -r "$VCPKG_ROOT/ports/libiconv" "$SRC_DIR/vcpkg/ports/libiconv"
 
