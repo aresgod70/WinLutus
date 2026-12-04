@@ -8,7 +8,6 @@ import android.content.pm.ActivityInfo;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Looper;
-import android.os.Process;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -114,7 +113,7 @@ public class KrkrGameActivity extends SDLActivity {
             super.onCreate(savedInstanceState);
             AppUtils.showToast(this, R.string.html5_game_not_found);
             finish();
-            Process.killProcess(Process.myPid());
+            android.os.Process.killProcess(android.os.Process.myPid());
             return;
         }
 
@@ -394,10 +393,10 @@ public class KrkrGameActivity extends SDLActivity {
         catch (UnsatisfiedLinkError ignored) {}
         finish();
         if (mLayout != null) {
-            mLayout.postDelayed(() -> Process.killProcess(Process.myPid()), 500);
+            mLayout.postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 500);
         }
         else {
-            Process.killProcess(Process.myPid());
+            android.os.Process.killProcess(android.os.Process.myPid());
         }
     }
 
@@ -590,14 +589,16 @@ public class KrkrGameActivity extends SDLActivity {
         }
         closeLog();
         super.onDestroy();
-        Process.killProcess(Process.myPid());
+        android.os.Process.killProcess(android.os.Process.myPid());
     }
 
     private void openLog() {
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(this);
         if (!prefs.getBoolean("save_logs_to_file", false)) return;
         try {
-            File logFile = new File(prefs.getString("log_file", LogView.getLogFile().getPath()));
+            String path = prefs.getString("log_file", LogView.getLogFile().getPath());
+            if (path == null || path.trim().isEmpty()) path = LogView.getLogFile().getPath();
+            File logFile = new File(path);
             logStream = new PrintStream(new FileOutputStream(logFile), true, "UTF-8");
             startLogcatCapture();
         }
@@ -607,7 +608,7 @@ public class KrkrGameActivity extends SDLActivity {
     }
 
     private void startLogcatCapture() {
-        final int pid = Process.myPid();
+        final int pid = android.os.Process.myPid();
         logcatThread = new Thread(() -> {
             try {
                 logcatProcess = new ProcessBuilder("logcat", "-v", "time", "--pid=" + pid)
