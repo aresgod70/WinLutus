@@ -50,13 +50,13 @@ class Html5GameServer {
         }
 
         String[][] types = {
-            {"html", "text/html"}, {"htm", "text/html"}, {"js", "text/javascript"}, {"mjs", "text/javascript"},
+            {"html", "text/html"}, {"htm", "text/html"}, {"js", "text/javascript"}, {"mjs", "text/javascript"}, {"cjs", "text/javascript"},
             {"json", "application/json"}, {"css", "text/css"}, {"txt", "text/plain"}, {"xml", "text/xml"},
             {"csv", "text/csv"}, {"png", "image/png"}, {"jpg", "image/jpeg"}, {"jpeg", "image/jpeg"},
-            {"gif", "image/gif"}, {"webp", "image/webp"}, {"bmp", "image/bmp"}, {"svg", "image/svg+xml"},
+            {"gif", "image/gif"}, {"webp", "image/webp"}, {"avif", "image/avif"}, {"bmp", "image/bmp"}, {"svg", "image/svg+xml"},
             {"ico", "image/x-icon"}, {"ogg", "audio/ogg"}, {"oga", "audio/ogg"}, {"m4a", "audio/mp4"},
-            {"mp3", "audio/mpeg"}, {"wav", "audio/wav"}, {"opus", "audio/ogg"}, {"mp4", "video/mp4"},
-            {"webm", "video/webm"}, {"ogv", "video/ogg"}, {"woff", "font/woff"}, {"woff2", "font/woff2"},
+            {"mp3", "audio/mpeg"}, {"wav", "audio/wav"}, {"opus", "audio/ogg"}, {"flac", "audio/flac"}, {"aac", "audio/aac"},
+            {"mp4", "video/mp4"}, {"webm", "video/webm"}, {"ogv", "video/ogg"}, {"woff", "font/woff"}, {"woff2", "font/woff2"},
             {"ttf", "font/ttf"}, {"otf", "font/otf"}, {"ttc", "font/collection"},
             {"wasm", "application/wasm"}, {"swf", "application/x-shockwave-flash"}
         };

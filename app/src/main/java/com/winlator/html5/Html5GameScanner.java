@@ -33,6 +33,17 @@ public class Html5GameScanner {
     private static final Set<String> FLASH_ENTRY_NAMES = new HashSet<>(Arrays.asList(
         "index.swf", "main.swf", "game.swf", "start.swf", "loader.swf", "preloader.swf", "play.swf", "title.swf"
     ));
+    private static final Set<String> SKIP_SCAN_DIRS = new HashSet<>(Arrays.asList(
+        "docs", "doc", "manual", "help", "readme", "licenses", "license",
+        "extracted", "node_modules", "__macosx", "locales", "swiftshader", "save", "saves"
+    ));
+    private static final String[] DOC_HTML_PREFIXES = {
+        "readme", "credits", "credit", "license", "manual", "changelog", "changes",
+        "history", "help", "notice", "about", "eula", "faq", "guide", "instruction", "howto"
+    };
+    private static final String[] PLAIN_HTML_SUBDIRS = {
+        "", "www/", "html/", "web/", "game/", "app/", "dist/", "public/", "build/"
+    };
 
     public static class Candidate {
         public final File gameDir;
@@ -115,19 +126,29 @@ public class Html5GameScanner {
     }
 
     private static void scan(File dir, int depth, Set<String> existing, List<Candidate> results) {
-        // Check non-Flash HTML5/NW.js/Electron engines first.
+        // Leave RPG Maker XP/VX/Ace folders (and their doc/manual subfolders) to MkxpGameScanner.
+        if (looksLikeRgssFolder(dir)) return;
+
+        // Check structured HTML5/NW.js/Electron/RPG Maker MV & MZ engines first.
         Candidate candidate = detectWebOrPacked(dir, existing);
         if (candidate != null) {
             results.add(candidate);
             return;
         }
 
-        // Check Flash (.swf / Flash Projector .exe) when not an RPG Maker XP/VX/Ace folder.
+        // Check Flash (.swf / Flash Projector .exe).
         List<Candidate> flashCandidates = detectFlash(dir, depth, existing);
         if (!flashCandidates.isEmpty()) {
             results.addAll(flashCandidates);
             // If this folder holds loose standalone .swf files at scan root, still recurse into subfolders
             if (!(depth == 0 && flashCandidates.size() > 1)) return;
+        }
+
+        // Check plain local HTML5 games (index.html + folder/files, or standalone playable .html).
+        List<Candidate> plainHtml = detectPlainHtml(dir, depth, existing);
+        if (!plainHtml.isEmpty()) {
+            results.addAll(plainHtml);
+            if (!(depth == 0 && plainHtml.size() > 1)) return;
         }
 
         if (depth >= MAX_DEPTH) return;
@@ -136,16 +157,20 @@ public class Html5GameScanner {
         if (subDirs == null) return;
         Arrays.sort(subDirs, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         for (File subDir : subDirs) {
-            if (subDir.getName().startsWith(".")) continue;
+            String name = subDir.getName();
+            if (name.startsWith(".") || SKIP_SCAN_DIRS.contains(name.toLowerCase(Locale.ENGLISH))) continue;
             scan(subDir, depth + 1, existing, results);
         }
     }
 
     public static Candidate detect(File dir, Set<String> existing) {
+        if (looksLikeRgssFolder(dir)) return null;
         Candidate candidate = detectWebOrPacked(dir, existing);
         if (candidate != null) return candidate;
         List<Candidate> flash = detectFlash(dir, 1, existing);
-        return flash.isEmpty() ? null : flash.get(0);
+        if (!flash.isEmpty()) return flash.get(0);
+        List<Candidate> plainHtml = detectPlainHtml(dir, 1, existing);
+        return plainHtml.isEmpty() ? null : plainHtml.get(0);
     }
 
     private static Candidate detectWebOrPacked(File dir, Set<String> existing) {
@@ -235,10 +260,140 @@ public class Html5GameScanner {
     }
 
     private static String findFlashIcon(File dir) {
-        for (String name : new String[]{"icon.png", "Icon.png", "game.png"}) {
-            if (new File(dir, name).isFile()) return name;
+        return findGenericIcon(dir, "");
+    }
+
+    private static String findGenericIcon(File dir, String entryPrefix) {
+        for (String prefix : new String[]{entryPrefix, ""}) {
+            for (String name : new String[]{"icon.png", "Icon.png", "favicon.png", "favicon.ico", "game.png"}) {
+                String rel = prefix + name;
+                if (new File(dir, rel).isFile()) return rel;
+            }
         }
         return null;
+    }
+
+    /**
+     * Detects plain local HTML5 games without package.json or a desktop wrapper:
+     * 1) index.html / index.htm in the game folder (or common web subdir like www/ or html/)
+     * 2) Standalone playable .html files (e.g. Twine/SugarCube/Canvas single-file games) when no .exe is present
+     */
+    private static List<Candidate> detectPlainHtml(File dir, int depth, Set<String> existing) {
+        List<Candidate> results = new ArrayList<>();
+        if (dir == null || !dir.isDirectory() || looksLikeRgssFolder(dir)) return results;
+
+        // 1) Check index.html / index.htm in dir, or in a standard web subdir (www/, html/, etc.)
+        //    when not scanning a multi-folder collection root at depth 0.
+        boolean allowSubdirIndex = depth > 0 || countNonHiddenSubdirs(dir) <= 1;
+        for (String sub : PLAIN_HTML_SUBDIRS) {
+            if (!sub.isEmpty() && !allowSubdirIndex) continue;
+            File targetDir = sub.isEmpty() ? dir : new File(dir, sub);
+            if (!targetDir.isDirectory()) continue;
+            String indexName = findIndexHtmlName(targetDir);
+            if (indexName != null) {
+                String entry = sub + indexName;
+                Html5Engine engine = new File(targetDir, "tyrano/libs.js").isFile()
+                    ? Html5Engine.TYRANOSCRIPT : Html5Engine.WEB;
+                String icon = findGenericIcon(dir, sub);
+                boolean already = existing != null && existing.contains(Html5Game.makeKey(dir, null, entry));
+                results.add(new Candidate(dir, null, entry, engine, dir.getName(), icon, already));
+                return results;
+            }
+        }
+
+        // 2) Check standalone playable .html/.htm files (skip folders with Windows .exe so we don't grab docs/guides)
+        File[] exes = dir.listFiles((parent, name) -> name.toLowerCase(Locale.ENGLISH).endsWith(".exe"));
+        if (exes != null && exes.length > 0) return results;
+
+        File[] htmlFiles = dir.listFiles((parent, name) -> {
+            String lower = name.toLowerCase(Locale.ENGLISH);
+            if (!(lower.endsWith(".html") || lower.endsWith(".htm"))) return false;
+            return !isDocHtmlName(lower);
+        });
+        List<File> playable = new ArrayList<>();
+        if (htmlFiles != null) {
+            for (File f : htmlFiles) {
+                if (f.isFile() && looksLikePlayableHtml(f)) playable.add(f);
+            }
+        }
+        if (playable.isEmpty()) return results;
+
+        if (playable.size() > 1 && depth == 0) {
+            playable.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+            for (File f : playable) {
+                String entry = f.getName();
+                String title = entry.replaceAll("(?i)\\.html?$", "");
+                boolean already = existing != null && existing.contains(Html5Game.makeKey(dir, null, entry));
+                results.add(new Candidate(dir, null, entry, Html5Engine.WEB, title, null, already));
+            }
+            return results;
+        }
+
+        File chosen = playable.get(0);
+        String folderLower = dir.getName().toLowerCase(Locale.ENGLISH);
+        for (File f : playable) {
+            String base = f.getName().toLowerCase(Locale.ENGLISH).replaceAll("\\.html?$", "");
+            if (base.equals(folderLower) || base.equals("game") || base.equals("start") || base.equals("play")) {
+                chosen = f;
+                break;
+            }
+            if (f.length() > chosen.length()) chosen = f;
+        }
+        String entry = chosen.getName();
+        String icon = findGenericIcon(dir, "");
+        boolean already = existing != null && existing.contains(Html5Game.makeKey(dir, null, entry));
+        results.add(new Candidate(dir, null, entry, Html5Engine.WEB, dir.getName(), icon, already));
+        return results;
+    }
+
+    private static int countNonHiddenSubdirs(File dir) {
+        File[] subs = dir.listFiles(File::isDirectory);
+        if (subs == null) return 0;
+        int count = 0;
+        for (File sub : subs) {
+            String name = sub.getName();
+            if (!name.startsWith(".") && !SKIP_SCAN_DIRS.contains(name.toLowerCase(Locale.ENGLISH))) count++;
+        }
+        return count;
+    }
+
+    private static String findIndexHtmlName(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null) return null;
+        String fallbackHtm = null;
+        for (File f : files) {
+            if (!f.isFile()) continue;
+            String name = f.getName();
+            if (name.equalsIgnoreCase("index.html")) return name;
+            if (name.equalsIgnoreCase("index.htm")) fallbackHtm = name;
+        }
+        return fallbackHtm;
+    }
+
+    private static boolean isDocHtmlName(String lowerName) {
+        for (String prefix : DOC_HTML_PREFIXES) {
+            if (lowerName.startsWith(prefix)) return true;
+        }
+        return false;
+    }
+
+    /** Checks the beginning of an .html file for script/canvas/Twine markers to filter out plain text docs. */
+    private static boolean looksLikePlayableHtml(File file) {
+        try (FileInputStream in = new FileInputStream(file)) {
+            int max = (int) Math.min(file.length(), 64 * 1024);
+            byte[] buf = new byte[max];
+            int read = 0;
+            while (read < max) {
+                int n = in.read(buf, read, max - read);
+                if (n <= 0) break;
+                read += n;
+            }
+            String head = new String(buf, 0, read, StandardCharsets.UTF_8).toLowerCase(Locale.ENGLISH);
+            return head.contains("<script") || head.contains("<canvas") || head.contains("tw-storydata") || head.contains("sugarcube");
+        }
+        catch (IOException e) {
+            return false;
+        }
     }
 
     private static boolean looksLikeRgssFolder(File dir) {
