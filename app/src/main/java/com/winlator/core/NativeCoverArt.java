@@ -5,11 +5,13 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
 
+import com.winlator.container.Shortcut;
 import com.winlator.html5.Html5Archive;
 import com.winlator.html5.Html5Game;
 import com.winlator.krkr2.KrkrGame;
 import com.winlator.krkr2.KrkrGameScanner;
 import com.winlator.mkxp.MkxpGame;
+import com.winlator.win32.PEParser;
 
 import org.json.JSONObject;
 
@@ -144,6 +146,87 @@ public final class NativeCoverArt {
 
         Bitmap icon = game.getIcon(context);
         return icon != null ? new Result(icon, false) : null;
+    }
+
+    public static File getShortcutCoversDir(Context context) {
+        File dir = new File(context.getFilesDir(), "shortcut_covers");
+        if (!dir.isDirectory()) dir.mkdirs();
+        return dir;
+    }
+
+    public static String getShortcutCoverId(Shortcut shortcut) {
+        String key = shortcut != null && shortcut.file != null ? shortcut.file.getAbsolutePath() : "";
+        return String.format(Locale.ENGLISH, "sc_%08x_%d", key.hashCode(), key.length());
+    }
+
+    public static Result loadForShortcut(Context context, Shortcut shortcut) {
+        if (context == null || shortcut == null || shortcut.file == null || shortcut.file.isDirectory()) return null;
+        File coversDir = getShortcutCoversDir(context);
+        String id = getShortcutCoverId(shortcut);
+        Result cached = loadCachedCover(coversDir, id);
+        if (cached != null) return cached;
+
+        File exeFile = resolveShortcutExe(shortcut);
+        File gameDir = exeFile != null ? exeFile.getParentFile() : null;
+
+        if (!noCoverMarker(coversDir, id).exists() && gameDir != null && gameDir.isDirectory()) {
+            Bitmap cover = extractGenericGameDirCover(gameDir);
+            if (cover != null) {
+                writeJpeg(autoCoverFile(coversDir, id), cover, 86);
+                return new Result(cover, true);
+            }
+            touchMarker(noCoverMarker(coversDir, id));
+        }
+
+        Bitmap icon = shortcut.getIcon();
+        if (icon != null) return new Result(icon, false);
+        if (exeFile != null && exeFile.isFile()) {
+            try {
+                Bitmap exeIcon = PEParser.extractIcon(exeFile);
+                if (exeIcon != null) return new Result(exeIcon, false);
+            }
+            catch (Exception ignored) {}
+        }
+        return null;
+    }
+
+    private static File resolveShortcutExe(Shortcut shortcut) {
+        if (shortcut == null || shortcut.path == null || shortcut.path.isEmpty() || shortcut.container == null) return null;
+        try {
+            String unixPath = WineUtils.dosToUnixPath(shortcut.path, shortcut.container);
+            if (unixPath != null && !unixPath.isEmpty()) {
+                File f = new File(unixPath);
+                if (f.exists()) return f;
+            }
+        }
+        catch (Exception ignored) {}
+        return null;
+    }
+
+    private static Bitmap extractGenericGameDirCover(File gameDir) {
+        File loose = findBestLooseImage(gameDir, new String[]{
+            "", "data", "data/bgimage", "data/image", "data/system", "bgimage", "image",
+            "www/img/titles1", "img/titles1", "Graphics/Titles", "Graphics/Titles1", "images"
+        });
+        if (loose != null) {
+            Bitmap bmp = decodeCoverFile(loose);
+            if (bmp != null) return bmp;
+        }
+
+        String[] prefixes = {"", "www", "resources/app", "resources/app/www"};
+        for (String prefix : prefixes) {
+            File base = prefix.isEmpty() ? gameDir : resolveIgnoreCase(gameDir, prefix);
+            if (base == null || !base.isDirectory()) continue;
+            Bitmap rpgCover = extractRpgMakerMvCoverFromDir(base);
+            if (rpgCover != null) return rpgCover;
+        }
+
+        byte[] xp3Image = KrkrGameScanner.extractCoverFromXp3(gameDir);
+        if (xp3Image != null) {
+            Bitmap bmp = decodeCoverBytes(xp3Image);
+            if (bmp != null) return bmp;
+        }
+        return null;
     }
 
     private static Result loadCachedCover(File gamesDir, String id) {

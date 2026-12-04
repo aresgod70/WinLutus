@@ -5,6 +5,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -12,6 +14,7 @@ import android.os.ParcelFileDescriptor;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.util.Log;
+import android.util.LruCache;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuInflater;
@@ -41,7 +44,9 @@ import com.winlator.core.AppUtils;
 import com.winlator.core.ArrayUtils;
 import com.winlator.core.FileUtils;
 import com.winlator.core.GameFolderScanner;
+import com.winlator.core.NativeCoverArt;
 import com.winlator.core.StringUtils;
+import com.winlator.core.UnitUtils;
 import com.winlator.core.WineUtils;
 import com.winlator.win32.PEParser;
 
@@ -57,10 +62,17 @@ import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
     private static final String PAYLOAD_SELECTION = "selection";
+    private static final int MENU_CHANGE_COVER = 1001;
+    private static final int MENU_RESET_COVER = 1002;
+    private static final LruCache<String, NativeCoverArt.Result> COVER_CACHE = new LruCache<>(128);
+    private static final HashSet<String> MISSING_COVERS = new HashSet<>();
+
+    private final ExecutorService coverLoader = Executors.newFixedThreadPool(2);
     private Container selectedContainerForShortcut;
     private final HashSet<Shortcut> selectedShortcuts = new HashSet<>();
     private View selectionOptionsContainer;
@@ -69,6 +81,12 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
     private String filterText = "";
     private List<Shortcut> displayedShortcuts = new ArrayList<>();
     private ShortcutsAdapter adapter;
+
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        coverLoader.shutdownNow();
+    }
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
@@ -86,6 +104,14 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         etFilter = view.findViewById(R.id.ETFilter);
         final View btClearFilter = view.findViewById(R.id.remove_button);
         if (etFilter != null) {
+            Context context = getContext();
+            if (context != null) {
+                etFilter.setTextColor(AppUtils.getThemeColor(context, R.attr.colorPrimaryText));
+                etFilter.setHintTextColor(AppUtils.getThemeColor(context, R.attr.colorSecondaryText));
+            }
+            etFilter.setHint(R.string.native_games_filter_hint);
+            etFilter.setSingleLine(true);
+
             String savedFilterText = preferences.getString("shortcuts_filter_text", "");
             etFilter.setText(savedFilterText);
 
@@ -100,9 +126,9 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
 
                 @Override
                 public void onTextChanged(CharSequence s, int start, int before, int count) {
-                    filterText = s.toString().toLowerCase(Locale.ENGLISH);
-                    if (btClearFilter != null) btClearFilter.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
-                    preferences.edit().putString("shortcuts_filter_text", s.toString()).apply();
+                    filterText = s != null ? s.toString().trim().toLowerCase(Locale.ENGLISH) : "";
+                    if (btClearFilter != null) btClearFilter.setVisibility(s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
+                    preferences.edit().putString("shortcuts_filter_text", s != null ? s.toString() : "").apply();
                     refreshContent();
                 }
 
@@ -112,8 +138,7 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         }
 
         if (llFilter != null) {
-            boolean filterVisible = preferences.getBoolean("shortcuts_filter_visible", false);
-            llFilter.setVisibility(filterVisible ? View.VISIBLE : View.GONE);
+            llFilter.setVisibility(View.VISIBLE);
         }
 
         view.findViewById(R.id.BTSelectAll).setOnClickListener((v) -> {
@@ -136,8 +161,12 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         });
 
         view.findViewById(R.id.BTRemoveSelected).setOnClickListener((v) -> {
-            ContentDialog.confirm(getContext(), R.string.do_you_want_to_remove_this_file, () -> {
-                for (Shortcut shortcut : selectedShortcuts) shortcut.remove();
+            final Context context = getContext();
+            ContentDialog.confirm(context, R.string.do_you_want_to_remove_this_file, () -> {
+                for (Shortcut shortcut : selectedShortcuts) {
+                    deleteShortcutCover(context, shortcut);
+                    shortcut.remove();
+                }
                 selectedShortcuts.clear();
                 selectionOptionsContainer.setVisibility(View.GONE);
                 refreshContent();
@@ -172,13 +201,21 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         final Activity activity = getActivity();
         if (activity == null) return;
 
+        int pad = viewStyle == ViewStyle.GRID ? (int) UnitUtils.dpToPx(8) : 0;
+        int bottomPad = (int) UnitUtils.dpToPx(100);
+        recyclerView.setPadding(pad, pad, pad, bottomPad);
+        recyclerView.setClipToPadding(false);
+
         if (displayedShortcuts.isEmpty()) preloaderDialog.show(R.string.loading);
         Executors.newSingleThreadExecutor().execute(() -> {
             final ArrayList<Shortcut> shortcuts = manager.loadShortcuts(selectedFolder);
             if (!filterText.isEmpty()) {
                 ArrayList<Shortcut> filteredShortcuts = new ArrayList<>();
                 for (Shortcut shortcut : shortcuts) {
-                    if (shortcut.name.toLowerCase(Locale.ENGLISH).contains(filterText)) {
+                    String name = shortcut.name != null ? shortcut.name.toLowerCase(Locale.ENGLISH) : "";
+                    String containerName = shortcut.container != null && shortcut.container.getName() != null
+                        ? shortcut.container.getName().toLowerCase(Locale.ENGLISH) : "";
+                    if (name.contains(filterText) || containerName.contains(filterText)) {
                         filteredShortcuts.add(shortcut);
                     }
                 }
@@ -204,6 +241,21 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
     }
 
     @Override
+    public boolean onBackPressed() {
+        if (!selectedShortcuts.isEmpty()) {
+            selectedShortcuts.clear();
+            if (selectionOptionsContainer != null) selectionOptionsContainer.setVisibility(View.GONE);
+            if (adapter != null) adapter.notifyItemRangeChanged(0, displayedShortcuts.size(), PAYLOAD_SELECTION);
+            return true;
+        }
+        if (etFilter != null && etFilter.length() > 0) {
+            etFilter.setText("");
+            return true;
+        }
+        return super.onBackPressed();
+    }
+
+    @Override
     public boolean onOptionsMenuClicked() {
         if (!folderStack.isEmpty()) selectedShortcuts.clear();
         return super.onOptionsMenuClicked();
@@ -212,7 +264,12 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
     @Override
     public void onCreateOptionsMenu(Menu menu, MenuInflater menuInflater) {
         menuInflater.inflate(R.menu.shortcuts_menu, menu);
-        refreshViewStyleMenuItem(menu.findItem(R.id.menu_item_view_style));
+        updateViewStyleMenuTitle(menu.findItem(R.id.menu_item_view_style));
+    }
+
+    private void updateViewStyleMenuTitle(MenuItem menuItem) {
+        if (menuItem == null) return;
+        menuItem.setTitle(viewStyle == ViewStyle.GRID ? R.string.native_games_view_list : R.string.native_games_view_grid);
     }
 
     @Override
@@ -244,15 +301,11 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         if (itemId == R.id.menu_item_view_style) {
             setViewStyle(viewStyle == ViewStyle.GRID ? ViewStyle.LIST : ViewStyle.GRID);
             preferences.edit().putString("shortcuts_view_style", viewStyle.name()).apply();
-            refreshViewStyleMenuItem(menuItem);
+            updateViewStyleMenuTitle(menuItem);
             return true;
         }
         else if (itemId == R.id.menu_item_create_shortcut) {
             createShortcutFromStorage();
-            return true;
-        }
-        else if (itemId == R.id.menu_item_filter_shortcuts) {
-            showFilterShortcuts();
             return true;
         }
         else if (itemId == R.id.menu_item_import) {
@@ -610,6 +663,65 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         return getString(R.string.shortcuts);
     }
 
+    private void deleteShortcutCover(Context context, Shortcut shortcut) {
+        if (context == null || shortcut == null || shortcut.file == null) return;
+        String key = shortcut.file.getAbsolutePath();
+        COVER_CACHE.remove(key);
+        synchronized (MISSING_COVERS) { MISSING_COVERS.remove(key); }
+        NativeCoverArt.deleteCovers(NativeCoverArt.getShortcutCoversDir(context), NativeCoverArt.getShortcutCoverId(shortcut));
+    }
+
+    private void pickCustomCover(final Shortcut shortcut) {
+        MainActivity activity = (MainActivity)getActivity();
+        if (activity == null || shortcut == null || shortcut.file == null) return;
+        activity.setOpenFileCallback((uri) -> {
+            if (uri == null) return;
+            final Context appContext = activity.getApplicationContext();
+            final String cacheKey = shortcut.file.getAbsolutePath();
+            final String coverId = NativeCoverArt.getShortcutCoverId(shortcut);
+            coverLoader.execute(() -> {
+                boolean saved = NativeCoverArt.saveCustomCover(appContext, NativeCoverArt.getShortcutCoversDir(appContext), coverId, uri);
+                if (saved) {
+                    COVER_CACHE.remove(cacheKey);
+                    synchronized (MISSING_COVERS) { MISSING_COVERS.remove(cacheKey); }
+                }
+                activity.runOnUiThread(() -> {
+                    if (!isAdded()) return;
+                    if (saved) {
+                        AppUtils.showToast(activity, R.string.native_game_cover_updated);
+                        if (adapter != null) {
+                            int idx = displayedShortcuts.indexOf(shortcut);
+                            if (idx >= 0) adapter.notifyItemChanged(idx);
+                            else adapter.notifyDataSetChanged();
+                        }
+                    }
+                    else {
+                        AppUtils.showToast(activity, R.string.native_game_cover_failed);
+                    }
+                });
+            });
+        });
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("image/*");
+        activity.startActivityForResult(intent, MainActivity.OPEN_FILE_REQUEST_CODE);
+    }
+
+    private void resetCustomCover(final Shortcut shortcut) {
+        Context context = getContext();
+        if (context == null || shortcut == null || shortcut.file == null) return;
+        NativeCoverArt.clearCustomCover(NativeCoverArt.getShortcutCoversDir(context), NativeCoverArt.getShortcutCoverId(shortcut));
+        String cacheKey = shortcut.file.getAbsolutePath();
+        COVER_CACHE.remove(cacheKey);
+        synchronized (MISSING_COVERS) { MISSING_COVERS.remove(cacheKey); }
+        AppUtils.showToast(context, R.string.native_game_cover_reset);
+        if (adapter != null) {
+            int idx = displayedShortcuts.indexOf(shortcut);
+            if (idx >= 0) adapter.notifyItemChanged(idx);
+            else adapter.notifyDataSetChanged();
+        }
+    }
+
     private class ShortcutsAdapter extends RecyclerView.Adapter<ShortcutsAdapter.ViewHolder> {
         private List<Shortcut> data;
 
@@ -618,20 +730,26 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         }
 
         private class ViewHolder extends RecyclerView.ViewHolder {
+            private final View cardView;
+            private final View coverArea;
+            private final View footerArea;
             private final ImageView runButton;
             private final ImageView menuButton;
             private final ImageView imageView;
+            private final ImageView checkView;
             private final TextView title;
             private final TextView subtitle;
-            private final TextView wineVersion;
-            private final LinearLayout SelectItem;
+            private final View SelectItem;
 
             private ViewHolder(View view) {
                 super(view);
+                this.cardView = view.findViewById(R.id.CardView);
+                this.coverArea = view.findViewById(R.id.FLCover);
+                this.footerArea = view.findViewById(R.id.LLFooter);
                 this.imageView = view.findViewById(R.id.ImageView);
+                this.checkView = view.findViewById(R.id.IVCheck);
                 this.title = view.findViewById(R.id.TVTitle);
                 this.subtitle = view.findViewById(R.id.TVSubtitle);
-                this.wineVersion = view.findViewById(R.id.TVWineVersion);
                 this.runButton = view.findViewById(R.id.BTRun);
                 this.menuButton = view.findViewById(R.id.BTMenu);
                 this.SelectItem = view.findViewById(R.id.item_select);
@@ -650,61 +768,169 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         @NonNull
         @Override
         public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            int resource = viewType == ViewStyle.LIST.ordinal() ? R.layout.file_list_item : R.layout.file_grid_item;
+            int resource = viewType == ViewStyle.LIST.ordinal()
+                ? R.layout.native_game_list_item
+                : R.layout.native_game_card_item;
             return new ViewHolder(LayoutInflater.from(parent.getContext()).inflate(resource, parent, false));
         }
 
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position, @NonNull List<Object> payloads) {
             if (!payloads.isEmpty() && payloads.contains(PAYLOAD_SELECTION)) {
-                if (holder.SelectItem != null) {
-                    holder.SelectItem.setSelected(selectedShortcuts.contains(data.get(position)));
-                }
+                bindSelectionState(holder, data.get(position), getItemViewType(position) == ViewStyle.GRID.ordinal());
                 return;
             }
             onBindViewHolder(holder, position);
         }
 
+        private void bindSelectionState(ViewHolder holder, Shortcut item, boolean isGridCard) {
+            boolean selected = selectedShortcuts.contains(item);
+            if (holder.SelectItem != null) {
+                holder.SelectItem.setSelected(selected);
+            }
+            if (holder.checkView != null) {
+                if (selected) {
+                    holder.checkView.setVisibility(View.VISIBLE);
+                    holder.checkView.setImageResource(R.drawable.native_game_check_checked);
+                }
+                else {
+                    holder.checkView.setVisibility(isGridCard ? View.INVISIBLE : View.GONE);
+                }
+            }
+        }
+
+        private void bindArt(ImageView imageView, NativeCoverArt.Result art, boolean isDirectory, boolean isGridCard) {
+            if (isDirectory) {
+                imageView.clearColorFilter();
+                int pad = (int) UnitUtils.dpToPx(isGridCard ? 44 : 6);
+                imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                imageView.setPadding(pad, pad, pad, pad);
+                imageView.setImageResource(R.drawable.container_folder);
+            }
+            else if (art != null && art.bitmap != null) {
+                imageView.clearColorFilter();
+                if (art.isCover) {
+                    imageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    imageView.setPadding(0, 0, 0, 0);
+                }
+                else {
+                    int pad = (int) UnitUtils.dpToPx(isGridCard ? 44 : 6);
+                    imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    imageView.setPadding(pad, pad, pad, pad);
+                }
+                imageView.setImageBitmap(art.bitmap);
+            }
+            else {
+                int pad = (int) UnitUtils.dpToPx(isGridCard ? 56 : 8);
+                imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                imageView.setPadding(pad, pad, pad, pad);
+                boolean darkMode = preferences.getInt("app_theme", SettingsFragment.APP_THEME_DARK) == SettingsFragment.APP_THEME_DARK;
+                if (darkMode) imageView.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+                else imageView.clearColorFilter();
+                imageView.setImageResource(R.drawable.icon_gamepad);
+            }
+        }
+
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
             final Shortcut item = data.get(position);
+            final boolean isDirectory = item.file.isDirectory();
+            final boolean isGridCard = getItemViewType(position) == ViewStyle.GRID.ordinal();
+            final String cacheKey = item.file.getAbsolutePath();
+            holder.imageView.setTag(cacheKey);
 
-            Bitmap icon = item.getIcon();
-            if (icon == null) {
-                int iconResId = item.file.isDirectory() ? R.drawable.container_folder : R.drawable.container_file_link;
-                holder.imageView.setImageResource(iconResId);
+            if (isDirectory) {
+                bindArt(holder.imageView, null, true, isGridCard);
             }
-            else holder.imageView.setImageBitmap(icon);
+            else {
+                NativeCoverArt.Result cached = COVER_CACHE.get(cacheKey);
+                if (cached != null) {
+                    bindArt(holder.imageView, cached, false, isGridCard);
+                }
+                else {
+                    bindArt(holder.imageView, null, false, isGridCard);
+                    boolean knownMissing;
+                    synchronized (MISSING_COVERS) { knownMissing = MISSING_COVERS.contains(cacheKey); }
+                    if (!knownMissing) {
+                        final Context appContext = holder.imageView.getContext().getApplicationContext();
+                        coverLoader.execute(() -> {
+                            NativeCoverArt.Result art = NativeCoverArt.loadForShortcut(appContext, item);
+                            if (art == null || art.bitmap == null) {
+                                synchronized (MISSING_COVERS) { MISSING_COVERS.add(cacheKey); }
+                                return;
+                            }
+                            COVER_CACHE.put(cacheKey, art);
+                            holder.imageView.post(() -> {
+                                if (cacheKey.equals(holder.imageView.getTag())) {
+                                    bindArt(holder.imageView, art, false, isGridCard);
+                                }
+                            });
+                        });
+                    }
+                }
+            }
 
             holder.title.setText(item.name);
-            holder.subtitle.setText(item.container.getName());
-            holder.wineVersion.setText(item.container.getWineVersion());
+            String containerName = item.container != null ? item.container.getName() : "";
+            String wineVer = item.container != null ? item.container.getWineVersion() : "";
+            holder.subtitle.setText(!isGridCard && !wineVer.isEmpty() ? (containerName + " · " + wineVer) : containerName);
 
-            if (item.file.isDirectory()) {
-                holder.runButton.setImageResource(R.drawable.icon_open);
+            if (holder.runButton != null) {
+                holder.runButton.setImageResource(isDirectory ? R.drawable.icon_open : R.drawable.icon_run);
+                holder.runButton.setOnClickListener((v) -> {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) runFromShortcut(data.get(pos));
+                });
             }
-            else holder.runButton.setImageResource(R.drawable.icon_run);
 
-            holder.imageView.setOnClickListener((v) -> {
-                int pos = holder.getBindingAdapterPosition();
-                if (pos != RecyclerView.NO_POSITION) runFromShortcut(data.get(pos));
-            });
-            holder.runButton.setOnClickListener((v) -> {
-                int pos = holder.getBindingAdapterPosition();
-                if (pos != RecyclerView.NO_POSITION) runFromShortcut(data.get(pos));
-            });
             holder.menuButton.setOnClickListener((v) -> {
                 int pos = holder.getBindingAdapterPosition();
                 if (pos != RecyclerView.NO_POSITION) showListItemMenu(v, data.get(pos));
             });
 
-            if (holder.SelectItem != null) {
-                holder.SelectItem.setSelected(selectedShortcuts.contains(item));
-                holder.SelectItem.setOnClickListener((v) -> {
+            if (holder.checkView != null) {
+                holder.checkView.setOnClickListener((v) -> {
                     int pos = holder.getBindingAdapterPosition();
                     if (pos != RecyclerView.NO_POSITION) selectShortcut(pos, data.get(pos));
                 });
             }
+
+            View selectTarget = holder.footerArea != null ? holder.footerArea : holder.title;
+            if (selectTarget != null) {
+                selectTarget.setOnClickListener((v) -> {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) selectShortcut(pos, data.get(pos));
+                });
+                selectTarget.setOnLongClickListener((v) -> {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) showListItemMenu(holder.menuButton, data.get(pos));
+                    return true;
+                });
+            }
+
+            View launchTarget = holder.coverArea != null ? holder.coverArea : holder.imageView;
+            if (launchTarget != null) {
+                launchTarget.setOnClickListener((v) -> {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos == RecyclerView.NO_POSITION) return;
+                    if (!selectedShortcuts.isEmpty()) selectShortcut(pos, data.get(pos));
+                    else runFromShortcut(data.get(pos));
+                });
+                launchTarget.setOnLongClickListener((v) -> {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) selectShortcut(pos, data.get(pos));
+                    return true;
+                });
+            }
+
+            if (holder.cardView != null) {
+                holder.cardView.setOnClickListener((v) -> {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) selectShortcut(pos, data.get(pos));
+                });
+            }
+
+            bindSelectionState(holder, item, isGridCard);
         }
 
         @Override
@@ -720,22 +946,33 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) listItemMenu.setForceShowIcon(true);
 
             listItemMenu.inflate(R.menu.shortcut_popup_menu);
+            Menu menu = listItemMenu.getMenu();
             if(shortcut.file.isDirectory()) {
-                Menu menu = listItemMenu.getMenu();
                 menu.findItem(R.id.menu_item_settings).setVisible(false);
                 menu.findItem(R.id.menu_item_export).setVisible(false);
                 menu.findItem(R.id.menu_item_import).setVisible(false);
+            }
+            else {
+                menu.add(0, MENU_CHANGE_COVER, 1, R.string.native_game_change_cover);
+                if (NativeCoverArt.hasCustomCover(NativeCoverArt.getShortcutCoversDir(context), NativeCoverArt.getShortcutCoverId(shortcut))) {
+                    menu.add(0, MENU_RESET_COVER, 2, R.string.native_game_reset_cover);
+                }
             }
             listItemMenu.setOnMenuItemClickListener((menuItem) -> {
                 int itemId = menuItem.getItemId();
                 if (itemId == R.id.menu_item_settings) {
                     clearClipboard();
                     (new ShortcutSettingsDialog(ShortcutsFragment.this, shortcut)).show();
+                } else if (itemId == MENU_CHANGE_COVER) {
+                    pickCustomCover(shortcut);
+                } else if (itemId == MENU_RESET_COVER) {
+                    resetCustomCover(shortcut);
                 } else if (itemId == R.id.menu_item_copy || itemId == R.id.menu_item_cut) {
                     instantiateClipboard(shortcut, itemId == R.id.menu_item_cut);
                 } else if (itemId == R.id.menu_item_remove) {
                     clearClipboard();
                     ContentDialog.confirm(context, R.string.do_you_want_to_remove_this_file, () -> {
+                        deleteShortcutCover(context, shortcut);
                         shortcut.remove();
                         refreshContent();
                     });
