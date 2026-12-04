@@ -6,6 +6,8 @@ public enum Html5Engine {
     NWJS("NW.js"),
     TYRANOSCRIPT("TyranoScript"),
     ELECTRON("Electron"),
+    /** Adobe Flash (.swf or Flash Projector .exe), run via bundled Ruffle WebAssembly */
+    FLASH("Flash (Ruffle)"),
     /** a plain web page, such as one an Electron launcher serves from next to the exe */
     WEB("HTML5");
 

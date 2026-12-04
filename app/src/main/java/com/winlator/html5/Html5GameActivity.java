@@ -216,7 +216,7 @@ public class Html5GameActivity extends AppCompatActivity {
         menu.add(0, MENU_CONTROLS_PROFILE, 0, R.string.html5_gamepad_profile);
         menu.add(0, MENU_TOUCH_INPUT, 0, R.string.html5_touch_input).setCheckable(true).setChecked(game.touchInput);
         menu.add(0, MENU_STRETCH, 0, R.string.html5_fullscreen).setCheckable(true).setChecked(game.stretch);
-        if (game.engine == Html5Engine.RPGMAKER_MV) {
+        if (game.engine == Html5Engine.RPGMAKER_MV || game.engine == Html5Engine.FLASH) {
             menu.add(0, MENU_RENDERER, 0, R.string.html5_webgl_renderer).setCheckable(true).setChecked(!"canvas".equals(game.renderer));
         }
         menu.add(0, MENU_RESET, 0, R.string.html5_reset);

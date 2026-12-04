@@ -5,9 +5,13 @@ import com.winlator.core.FileUtils;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -16,8 +20,9 @@ import java.util.regex.Pattern;
 
 /**
  * Finds games the HTML5 runtime can run: RPG Maker MV/MZ, TyranoScript and
- * other NW.js games whose package.json points at an html page, and Electron
- * games (resources/app.asar). The game may be loose in its folder or packed
+ * other NW.js games whose package.json points at an html page, Electron
+ * games (resources/app.asar), and Adobe Flash (.swf / Flash Projector .exe)
+ * games run via Ruffle. The game may be loose in its folder or packed
  * in a zip (package.nw, or a zip appended to the game's .exe).
  */
 public class Html5GameScanner {
@@ -25,6 +30,9 @@ public class Html5GameScanner {
     private static final long MIN_PACKED_EXE_SIZE = 1024 * 1024;
     private static final Pattern HTML_LITERAL = Pattern.compile("['\"`]([^'\"`\\r\\n]+\\.html?)['\"`]", Pattern.CASE_INSENSITIVE);
     private static final Pattern REQUIRE_ELECTRON = Pattern.compile("require\\(\\s*['\"]electron['\"]\\s*\\)|from\\s+['\"]electron['\"]");
+    private static final Set<String> FLASH_ENTRY_NAMES = new HashSet<>(Arrays.asList(
+        "index.swf", "main.swf", "game.swf", "start.swf", "loader.swf", "preloader.swf", "play.swf", "title.swf"
+    ));
 
     public static class Candidate {
         public final File gameDir;
@@ -107,11 +115,21 @@ public class Html5GameScanner {
     }
 
     private static void scan(File dir, int depth, Set<String> existing, List<Candidate> results) {
-        Candidate candidate = detect(dir, existing);
+        // Check non-Flash HTML5/NW.js/Electron engines first.
+        Candidate candidate = detectWebOrPacked(dir, existing);
         if (candidate != null) {
             results.add(candidate);
             return;
         }
+
+        // Check Flash (.swf / Flash Projector .exe) when not an RPG Maker XP/VX/Ace folder.
+        List<Candidate> flashCandidates = detectFlash(dir, depth, existing);
+        if (!flashCandidates.isEmpty()) {
+            results.addAll(flashCandidates);
+            // If this folder holds loose standalone .swf files at scan root, still recurse into subfolders
+            if (!(depth == 0 && flashCandidates.size() > 1)) return;
+        }
+
         if (depth >= MAX_DEPTH) return;
 
         File[] subDirs = dir.listFiles(File::isDirectory);
@@ -124,6 +142,13 @@ public class Html5GameScanner {
     }
 
     public static Candidate detect(File dir, Set<String> existing) {
+        Candidate candidate = detectWebOrPacked(dir, existing);
+        if (candidate != null) return candidate;
+        List<Candidate> flash = detectFlash(dir, 1, existing);
+        return flash.isEmpty() ? null : flash.get(0);
+    }
+
+    private static Candidate detectWebOrPacked(File dir, Set<String> existing) {
         Candidate candidate = detect(dir, null, new FolderTree(dir), existing);
         if (candidate != null) return candidate;
 
@@ -134,6 +159,147 @@ public class Html5GameScanner {
             if (candidate != null) return candidate;
         }
         return null;
+    }
+
+    /**
+     * Detects Adobe Flash games in a folder:
+     * 1) Loose .swf files (valid FWS/CWS/ZWS header)
+     * 2) Standalone Flash Projector .exe files (56 34 12 FA trailer + valid SWF payload)
+     */
+    private static List<Candidate> detectFlash(File dir, int depth, Set<String> existing) {
+        List<Candidate> results = new ArrayList<>();
+        if (dir == null || !dir.isDirectory() || looksLikeRgssFolder(dir)) return results;
+
+        File[] swfFiles = dir.listFiles((parent, name) -> name.toLowerCase(Locale.ENGLISH).endsWith(".swf"));
+        List<File> validSwfs = new ArrayList<>();
+        if (swfFiles != null) {
+            for (File f : swfFiles) {
+                if (f.isFile() && isValidSwfFile(f)) validSwfs.add(f);
+            }
+        }
+
+        if (!validSwfs.isEmpty()) {
+            String folderLower = dir.getName().toLowerCase(Locale.ENGLISH) + ".swf";
+            File preferred = null;
+            for (File f : validSwfs) {
+                String lower = f.getName().toLowerCase(Locale.ENGLISH);
+                if (lower.equals(folderLower) || FLASH_ENTRY_NAMES.contains(lower)) {
+                    preferred = f;
+                    break;
+                }
+            }
+
+            // A flat folder containing multiple standalone .swf games (no known entry loader name)
+            if (preferred == null && validSwfs.size() > 1 && depth == 0) {
+                validSwfs.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+                for (File f : validSwfs) {
+                    String entry = f.getName();
+                    String title = entry.substring(0, entry.length() - 4);
+                    boolean already = existing != null && existing.contains(Html5Game.makeKey(dir, null, entry));
+                    results.add(new Candidate(dir, null, entry, Html5Engine.FLASH, title, null, already));
+                }
+                return results;
+            }
+
+            if (preferred == null) {
+                preferred = validSwfs.get(0);
+                for (File f : validSwfs) {
+                    if (f.length() > preferred.length()) preferred = f;
+                }
+            }
+            String entry = preferred.getName();
+            String icon = findFlashIcon(dir);
+            boolean already = existing != null && existing.contains(Html5Game.makeKey(dir, null, entry));
+            results.add(new Candidate(dir, null, entry, Html5Engine.FLASH, dir.getName(), icon, already));
+            return results;
+        }
+
+        // Check for Adobe Flash Projector .exe files
+        File[] exes = dir.listFiles((parent, name) -> {
+            String lower = name.toLowerCase(Locale.ENGLISH);
+            return lower.endsWith(".exe") && !lower.startsWith("unins") && !lower.startsWith("crash");
+        });
+        if (exes != null && exes.length > 0) {
+            Arrays.sort(exes, (a, b) -> Long.compare(b.length(), a.length()));
+            for (File exe : exes) {
+                if (findFlashProjectorSwf(exe) != null) {
+                    String entry = exe.getName();
+                    String icon = findFlashIcon(dir);
+                    boolean already = existing != null && existing.contains(Html5Game.makeKey(dir, null, entry));
+                    results.add(new Candidate(dir, null, entry, Html5Engine.FLASH, dir.getName(), icon, already));
+                    return results;
+                }
+            }
+        }
+        return results;
+    }
+
+    private static String findFlashIcon(File dir) {
+        for (String name : new String[]{"icon.png", "Icon.png", "game.png"}) {
+            if (new File(dir, name).isFile()) return name;
+        }
+        return null;
+    }
+
+    private static boolean looksLikeRgssFolder(File dir) {
+        if (new File(dir, "Game.rgssad").isFile() || new File(dir, "Game.rgss2a").isFile() || new File(dir, "Game.rgss3a").isFile()) {
+            return true;
+        }
+        File dataDir = new File(dir, "Data");
+        return dataDir.isDirectory() && (
+            new File(dataDir, "Scripts.rxdata").isFile() ||
+            new File(dataDir, "Scripts.rvdata").isFile() ||
+            new File(dataDir, "Scripts.rvdata2").isFile()
+        );
+    }
+
+    /** Returns true if the file starts with an Adobe SWF signature (FWS, CWS, or ZWS). */
+    public static boolean isValidSwfFile(File file) {
+        if (file == null || !file.isFile() || file.length() < 16) return false;
+        try (FileInputStream in = new FileInputStream(file)) {
+            byte[] header = new byte[3];
+            return in.read(header) == 3 && isSwfSignature(header[0], header[1], header[2]);
+        }
+        catch (IOException e) {
+            return false;
+        }
+    }
+
+    private static boolean isSwfSignature(byte b0, byte b1, byte b2) {
+        return (b0 == 'F' || b0 == 'C' || b0 == 'Z') && b1 == 'W' && b2 == 'S';
+    }
+
+    /**
+     * Checks whether an .exe is an Adobe Flash Projector (SWF appended before the 8-byte
+     * 0x56 0x34 0x12 0xFA + uint32 LE size trailer). Returns {offset, length} or null.
+     */
+    public static long[] findFlashProjectorSwf(File exeFile) {
+        if (exeFile == null || !exeFile.isFile() || exeFile.length() < 64 * 1024) return null;
+        try (RandomAccessFile raf = new RandomAccessFile(exeFile, "r")) {
+            long fileLen = raf.length();
+            raf.seek(fileLen - 8);
+            byte[] trailer = new byte[8];
+            raf.readFully(trailer);
+            if ((trailer[0] & 0xFF) != 0x56 || (trailer[1] & 0xFF) != 0x34 ||
+                (trailer[2] & 0xFF) != 0x12 || (trailer[3] & 0xFF) != 0xFA) {
+                return null;
+            }
+            long swfSize = (trailer[4] & 0xFFL) |
+                           ((trailer[5] & 0xFFL) << 8) |
+                           ((trailer[6] & 0xFFL) << 16) |
+                           ((trailer[7] & 0xFFL) << 24);
+            long swfOffset = fileLen - 8 - swfSize;
+            if (swfSize < 16 || swfOffset <= 0) return null;
+
+            raf.seek(swfOffset);
+            byte[] sig = new byte[3];
+            raf.readFully(sig);
+            if (!isSwfSignature(sig[0], sig[1], sig[2])) return null;
+            return new long[]{swfOffset, swfSize};
+        }
+        catch (IOException e) {
+            return null;
+        }
     }
 
     /** package.nw / app.nw / Electron's app.asar first, then the .exe files big enough to carry a game; paths relative to dir */

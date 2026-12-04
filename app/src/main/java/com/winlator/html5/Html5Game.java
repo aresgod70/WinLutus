@@ -127,7 +127,9 @@ public class Html5Game {
             if (iconBitmap != null) return iconBitmap;
         }
 
-        File exe = findExe();
+        File exe = (engine == Html5Engine.FLASH && entry != null && entry.toLowerCase(Locale.ENGLISH).endsWith(".exe"))
+            ? new File(gameDir, entry) : findExe();
+        if (exe != null && !exe.isFile()) exe = findExe();
         if (exe != null) {
             try {
                 iconBitmap = PEParser.extractIcon(exe);

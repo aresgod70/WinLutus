@@ -5,6 +5,11 @@ import android.net.Uri;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 
+import com.winlator.mkxp.MkxpRtpManager;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -27,6 +32,10 @@ import java.util.regex.Pattern;
  */
 class Html5GameServer {
     static final String SHIM_PATH = "/__winlator/shim.js";
+    static final String RUFFLE_PLAYER_PATH = "/__winlator/ruffle_player.html";
+    static final String RUFFLE_ASSET_PREFIX = "/__winlator/ruffle/";
+    static final String RUFFLE_PROJECTOR_SWF_PATH = "/__winlator_projector.swf";
+    static final String RUFFLE_CJK_FONT_PREFIX = "/__winlator/cjk_font";
     private static final Pattern RANGE_RE = Pattern.compile("bytes=(\\d*)-(\\d*)");
     private static final Pattern HEAD_RE = Pattern.compile("<head(\\s[^>]*)?>", Pattern.CASE_INSENSITIVE);
     private static final Map<String, String> MIME_TYPES = new HashMap<>();
@@ -48,7 +57,8 @@ class Html5GameServer {
             {"ico", "image/x-icon"}, {"ogg", "audio/ogg"}, {"oga", "audio/ogg"}, {"m4a", "audio/mp4"},
             {"mp3", "audio/mpeg"}, {"wav", "audio/wav"}, {"opus", "audio/ogg"}, {"mp4", "video/mp4"},
             {"webm", "video/webm"}, {"ogv", "video/ogg"}, {"woff", "font/woff"}, {"woff2", "font/woff2"},
-            {"ttf", "font/ttf"}, {"otf", "font/otf"}, {"wasm", "application/wasm"}
+            {"ttf", "font/ttf"}, {"otf", "font/otf"}, {"ttc", "font/collection"},
+            {"wasm", "application/wasm"}, {"swf", "application/x-shockwave-flash"}
         };
         for (String[] type : types) MIME_TYPES.put(type[0], type[1]);
     }
@@ -60,6 +70,9 @@ class Html5GameServer {
     private final Html5Archive archive;
     private final Consumer<String> logger;
     private final String shimUrl;
+    private final long[] projectorSwfRange;
+    private final File cjkFontFile;
+    private final String cjkFontFamily;
 
     Html5GameServer(Context context, Html5Game game, Consumer<String> logger) {
         this.context = context;
@@ -68,6 +81,20 @@ class Html5GameServer {
         this.rootDir = Html5FileBridge.canonical(game.gameDir);
         this.archive = game.getArchive();
         this.logger = logger;
+        if (game.engine == Html5Engine.FLASH) {
+            File entryFile = new File(rootDir, game.entry);
+            this.projectorSwfRange = game.entry.toLowerCase(Locale.ENGLISH).endsWith(".exe")
+                ? Html5GameScanner.findFlashProjectorSwf(entryFile) : null;
+            File sysFont = MkxpRtpManager.findPrimarySystemCjkFontFile();
+            String family = sysFont != null ? MkxpRtpManager.readFontFamilyName(sysFont) : null;
+            this.cjkFontFile = (sysFont != null && family != null && !family.isEmpty()) ? sysFont : null;
+            this.cjkFontFamily = this.cjkFontFile != null ? family : null;
+        }
+        else {
+            this.projectorSwfRange = null;
+            this.cjkFontFile = null;
+            this.cjkFontFamily = null;
+        }
         // the shim runs an Electron game's main script (including Electron-packaged TyranoScript);
         // it learns which script from its url
         String main = (game.engine == Html5Engine.ELECTRON || game.engine == Html5Engine.TYRANOSCRIPT) ? readElectronMain() : null;
@@ -103,6 +130,9 @@ class Html5GameServer {
     }
 
     String getEntryUrl() {
+        if (game.engine == Html5Engine.FLASH) {
+            return "https://" + host + RUFFLE_PLAYER_PATH;
+        }
         String url = "https://" + host + "/" + Uri.encode(game.entry, "/");
         if (game.engine == Html5Engine.RPGMAKER_MV) {
             String mode = "canvas".equals(game.renderer) ? "canvas" : "webgl";
@@ -123,6 +153,27 @@ class Html5GameServer {
         if (path == null || path.isEmpty() || path.equals("/")) path = "/" + game.entry;
 
         if (path.equals(SHIM_PATH)) return serveAsset("html5/shim.js", "text/javascript");
+        if (game.engine == Html5Engine.FLASH) {
+            if (path.equals(RUFFLE_PLAYER_PATH)) return serveRufflePlayer();
+            if (path.startsWith(RUFFLE_ASSET_PREFIX)) {
+                String assetName = path.substring(RUFFLE_ASSET_PREFIX.length());
+                if (assetName.isEmpty() || assetName.contains("/") || assetName.contains("\\") || assetName.contains("..")) {
+                    return error(404, "Not Found");
+                }
+                return serveAsset("ruffle/" + assetName, getMimeType(assetName));
+            }
+            if (path.equals(RUFFLE_PROJECTOR_SWF_PATH) && projectorSwfRange != null) {
+                return serveProjectorSwf();
+            }
+            if (path.startsWith(RUFFLE_CJK_FONT_PREFIX) && cjkFontFile != null && cjkFontFile.isFile()) {
+                try {
+                    return serveFile(cjkFontFile, request.getRequestHeaders());
+                }
+                catch (IOException e) {
+                    return error(404, "Not Found");
+                }
+            }
+        }
 
         if (archive != null) {
             Html5Archive.Entry entry = findArchiveEntry(path);
@@ -273,9 +324,102 @@ class Html5GameServer {
         return start <= end && start < length ? new long[]{start, end} : null;
     }
 
+    private WebResourceResponse serveRufflePlayer() {
+        String swfUrl = projectorSwfRange != null
+            ? RUFFLE_PROJECTOR_SWF_PATH
+            : "/" + Uri.encode(game.entry, "/");
+        String renderer = "canvas".equals(game.renderer) ? "canvas" : "webgl";
+        String scaleMode = game.stretch ? "exactFit" : "showAll";
+        String letterbox = game.stretch ? "off" : "on";
+
+        JSONObject config = new JSONObject();
+        try {
+            config.put("publicPath", RUFFLE_ASSET_PREFIX);
+            config.put("autoplay", "on");
+            config.put("unmuteOverlay", "hidden");
+            config.put("splashScreen", false);
+            config.put("contextMenu", "rightClickOnly");
+            config.put("preferredRenderer", renderer);
+            config.put("scale", scaleMode);
+            config.put("letterbox", letterbox);
+            config.put("quality", "high");
+            config.put("allowScriptAccess", true);
+            config.put("wmode", "opaque");
+            config.put("backgroundColor", "#000000");
+
+            if (cjkFontFile != null && cjkFontFamily != null) {
+                String name = cjkFontFile.getName();
+                int dot = name.lastIndexOf('.');
+                String ext = dot >= 0 ? name.substring(dot) : ".ttf";
+                JSONArray sources = new JSONArray();
+                sources.put(RUFFLE_CJK_FONT_PREFIX + ext);
+                config.put("fontSources", sources);
+
+                JSONArray famArr = new JSONArray();
+                famArr.put(cjkFontFamily);
+                JSONObject defaultFonts = new JSONObject();
+                defaultFonts.put("sans", famArr);
+                defaultFonts.put("serif", famArr);
+                defaultFonts.put("typewriter", famArr);
+                defaultFonts.put("japaneseGothic", famArr);
+                defaultFonts.put("japaneseGothicMono", famArr);
+                defaultFonts.put("japaneseMincho", famArr);
+                config.put("defaultFonts", defaultFonts);
+            }
+        }
+        catch (Exception ignored) {}
+
+        StringBuilder html = new StringBuilder();
+        html.append("<!DOCTYPE html><html><head><meta charset=\"UTF-8\">");
+        html.append("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no\">");
+        html.append("<style>html,body,#stage{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#000;touch-action:none;}");
+        html.append("ruffle-player{display:block;width:100%;height:100%;}</style>");
+        html.append("<script>window.RufflePlayer=window.RufflePlayer||{};window.RufflePlayer.config=")
+            .append(config.toString()).append(";</script>");
+        html.append("<script src=\"").append(RUFFLE_ASSET_PREFIX).append("ruffle.js\"></script>");
+        html.append("</head><body><div id=\"stage\"></div><script>");
+        html.append("(function(){");
+        html.append("var player=null,swfUrl=").append(JSONObject.quote(swfUrl)).append(";");
+        html.append("window.__winlatorStretch=function(on){");
+        html.append("if(!player)return;");
+        html.append("try{player.config=Object.assign({},player.config,{scale:on?'exactFit':'showAll',letterbox:on?'off':'on'});window.dispatchEvent(new Event('resize'));}catch(e){}");
+        html.append("};");
+        html.append("window.addEventListener('load',function(){");
+        html.append("var ruffle=window.RufflePlayer&&window.RufflePlayer.newest();");
+        html.append("if(!ruffle){console.error('Ruffle failed to initialize');return;}");
+        html.append("player=ruffle.createPlayer();");
+        html.append("player.style.width='100%';player.style.height='100%';");
+        html.append("document.getElementById('stage').appendChild(player);");
+        html.append("player.addEventListener('pointerdown',function(){try{player.focus();}catch(e){}});");
+        html.append("var opts={url:swfUrl};");
+        if (projectorSwfRange != null) html.append("opts.base='/';");
+        html.append("player.load(opts).then(function(){try{player.focus();}catch(e){}},function(err){console.error('Ruffle load error:',err);});");
+        html.append("});})();</script></body></html>");
+
+        byte[] bytes = html.toString().getBytes(StandardCharsets.UTF_8);
+        return response(200, "OK", "text/html", "UTF-8", new ByteArrayInputStream(bytes), null);
+    }
+
+    private WebResourceResponse serveProjectorSwf() {
+        try {
+            File exeFile = new File(rootDir, game.entry);
+            RandomAccessFile raf = new RandomAccessFile(exeFile, "r");
+            raf.seek(projectorSwfRange[0]);
+            long length = projectorSwfRange[1];
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Length", String.valueOf(length));
+            return response(200, "OK", "application/x-shockwave-flash", null, new RangeInputStream(raf, length), headers);
+        }
+        catch (IOException e) {
+            logger.accept("projector swf error: " + e);
+            return error(500, "Internal Error");
+        }
+    }
+
     private WebResourceResponse serveAsset(String assetPath, String mimeType) {
         try {
-            return response(200, "OK", mimeType, "UTF-8", context.getAssets().open(assetPath), null);
+            String encoding = mimeType != null && (mimeType.startsWith("text/") || mimeType.equals("application/json")) ? "UTF-8" : null;
+            return response(200, "OK", mimeType, encoding, context.getAssets().open(assetPath), null);
         }
         catch (IOException e) {
             return error(404, "Not Found");

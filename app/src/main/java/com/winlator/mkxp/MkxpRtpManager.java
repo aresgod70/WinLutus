@@ -201,6 +201,12 @@ public class MkxpRtpManager {
         }
     }
 
+    /** Returns the primary readable system CJK font file on this device, or null. */
+    public static File findPrimarySystemCjkFontFile() {
+        List<File> fonts = discoverSystemCjkFonts();
+        return fonts.isEmpty() ? null : fonts.get(0);
+    }
+
     /**
      * Discovers readable system CJK font files across standard AOSP paths and Android 10+'s
      * SystemFonts API (covering OEM ROMs like Samsung, Xiaomi, Huawei, Oppo/Vivo, etc.).

@@ -454,7 +454,7 @@
     <string name="foreground_service_notification_content_else">Winlator is running in the background</string>
     <string name="html5_games">Native Games</string>
     <string name="html5_add_games">Add games</string>
-    <string name="html5_no_games">No native games yet. Tap + and choose a folder to scan for RPG Maker XP/VX/Ace/MV/MZ, NW.js, TyranoScript, and Electron games.</string>
+    <string name="html5_no_games">No native games yet. Tap + and choose a folder to scan for RPG Maker XP/VX/Ace/MV/MZ, NW.js, TyranoScript, Electron, and Flash games.</string>
     <string name="html5_scanning">Scanning for games…</string>
     <string name="html5_games_found">Games found</string>
     <string name="html5_no_games_found">No supported games found in this folder</string>
