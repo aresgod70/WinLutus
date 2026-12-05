@@ -17,6 +17,22 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <queries>
+        <package android:name="com.winlator.runtime.renpy7" />
+        <package android:name="com.winlator.runtime.renpy85" />
+        <package android:name="com.winlator.runtime.renpy86" />
+        <package android:name="com.winlator.runtime.godot3" />
+        <package android:name="com.winlator.runtime.godot4" />
+        <package android:name="com.tyranor.runtime.renpy86" />
+        <package android:name="cyou.joiplay.runtime.renpy.v7d7d1" />
+        <package android:name="cyou.joiplay.runtime.renpy.v8d4d1" />
+        <package android:name="cyou.joiplay.runtime.godot3" />
+        <package android:name="cyou.joiplay.runtime.godot4" />
+        <intent>
+            <action android:name="com.winlator.runtime.action.LAUNCH" />
+        </intent>
+    </queries>
+
     <application
         android:icon="@mipmap/ic_launcher"
         android:appCategory="game"

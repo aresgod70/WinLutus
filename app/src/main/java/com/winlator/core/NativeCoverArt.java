@@ -9,6 +9,7 @@ import com.winlator.container.Shortcut;
 import com.winlator.html5.Html5Game;
 import com.winlator.krkr2.KrkrGame;
 import com.winlator.mkxp.MkxpGame;
+import com.winlator.runtime.ExternalRuntimeGame;
 import com.winlator.win32.MSLink;
 import com.winlator.win32.PEParser;
 
@@ -112,6 +113,16 @@ public final class NativeCoverArt {
     public static Result loadForHtml5(Context context, Html5Game game) {
         if (context == null || game == null) return null;
         File gamesDir = Html5Game.getGamesDir(context);
+        Result cover = loadCustomOrFolderCover(gamesDir, game.id, game.gameDir);
+        if (cover != null) return cover;
+
+        Bitmap icon = game.getIcon(context);
+        return icon != null ? new Result(icon, false) : null;
+    }
+
+    public static Result loadForExternal(Context context, ExternalRuntimeGame game) {
+        if (context == null || game == null) return null;
+        File gamesDir = ExternalRuntimeGame.getGamesDir(context);
         Result cover = loadCustomOrFolderCover(gamesDir, game.id, game.gameDir);
         if (cover != null) return cover;
 

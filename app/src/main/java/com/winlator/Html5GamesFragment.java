@@ -48,6 +48,11 @@ import com.winlator.mkxp.MkxpGame;
 import com.winlator.mkxp.MkxpGameActivity;
 import com.winlator.mkxp.MkxpGameScanner;
 import com.winlator.mkxp.MkxpRtpManager;
+import com.winlator.runtime.ExternalEngineType;
+import com.winlator.runtime.ExternalRuntimeGame;
+import com.winlator.runtime.ExternalRuntimeLauncher;
+import com.winlator.runtime.GodotGameScanner;
+import com.winlator.runtime.RenPyGameScanner;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -82,23 +87,34 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         final Html5Game html5Game;
         final MkxpGame mkxpGame;
         final KrkrGame krkrGame;
+        final ExternalRuntimeGame externalGame;
 
         NativeGameEntry(Html5Game html5Game) {
             this.html5Game = html5Game;
             this.mkxpGame = null;
             this.krkrGame = null;
+            this.externalGame = null;
         }
 
         NativeGameEntry(MkxpGame mkxpGame) {
             this.html5Game = null;
             this.mkxpGame = mkxpGame;
             this.krkrGame = null;
+            this.externalGame = null;
         }
 
         NativeGameEntry(KrkrGame krkrGame) {
             this.html5Game = null;
             this.mkxpGame = null;
             this.krkrGame = krkrGame;
+            this.externalGame = null;
+        }
+
+        NativeGameEntry(ExternalRuntimeGame externalGame) {
+            this.html5Game = null;
+            this.mkxpGame = null;
+            this.krkrGame = null;
+            this.externalGame = externalGame;
         }
 
         boolean isMkxp() {
@@ -109,27 +125,35 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             return krkrGame != null;
         }
 
+        boolean isExternal() {
+            return externalGame != null;
+        }
+
         String getSelectionKey() {
             if (isMkxp()) return "mkxp:" + mkxpGame.id;
             if (isKrkr()) return "krkr2:" + krkrGame.id;
+            if (isExternal()) return "ext:" + externalGame.id;
             return "html5:" + html5Game.id;
         }
 
         String getName() {
             if (isMkxp()) return mkxpGame.name;
             if (isKrkr()) return krkrGame.name;
+            if (isExternal()) return externalGame.name;
             return html5Game.name;
         }
 
         String getEngineTitle() {
             if (isMkxp()) return mkxpGame.engine.title;
             if (isKrkr()) return KrkrGame.ENGINE_TITLE;
+            if (isExternal()) return externalGame.getDisplayEngineTitle();
             return html5Game.engine.title;
         }
 
         String getOrientation() {
             if (isMkxp()) return mkxpGame.orientation;
             if (isKrkr()) return krkrGame.orientation;
+            if (isExternal()) return externalGame.orientation;
             return html5Game.orientation;
         }
 
@@ -142,6 +166,10 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
                 krkrGame.orientation = orientation;
                 krkrGame.save(context);
             }
+            else if (isExternal()) {
+                externalGame.orientation = orientation;
+                externalGame.save(context);
+            }
             else {
                 html5Game.orientation = orientation;
                 html5Game.save(context);
@@ -151,18 +179,21 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         boolean exists() {
             if (isMkxp()) return mkxpGame.exists();
             if (isKrkr()) return krkrGame.exists();
+            if (isExternal()) return externalGame.exists();
             return html5Game.exists();
         }
 
         String getId() {
             if (isMkxp()) return mkxpGame.id;
             if (isKrkr()) return krkrGame.id;
+            if (isExternal()) return externalGame.id;
             return html5Game.id;
         }
 
         File getGamesDir(Context context) {
             if (isMkxp()) return MkxpGame.getGamesDir(context);
             if (isKrkr()) return KrkrGame.getGamesDir(context);
+            if (isExternal()) return ExternalRuntimeGame.getGamesDir(context);
             return Html5Game.getGamesDir(context);
         }
 
@@ -173,6 +204,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         NativeCoverArt.Result getCoverArt(Context context) {
             if (isMkxp()) return NativeCoverArt.loadForMkxp(context, mkxpGame);
             if (isKrkr()) return NativeCoverArt.loadForKrkr(context, krkrGame);
+            if (isExternal()) return NativeCoverArt.loadForExternal(context, externalGame);
             return NativeCoverArt.loadForHtml5(context, html5Game);
         }
 
@@ -182,6 +214,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             synchronized (MISSING_ICONS) { MISSING_ICONS.remove(key); }
             if (isMkxp()) mkxpGame.remove(context);
             else if (isKrkr()) krkrGame.remove(context);
+            else if (isExternal()) externalGame.remove(context);
             else html5Game.remove(context);
         }
     }
@@ -190,12 +223,16 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         final Html5GameScanner.Candidate html5;
         final MkxpGameScanner.Candidate mkxp;
         final KrkrGameScanner.Candidate krkr;
+        final RenPyGameScanner.Candidate renpy;
+        final GodotGameScanner.Candidate godot;
         final EvbUnpacker.Candidate evb;
 
         ScanCandidate(Html5GameScanner.Candidate html5) {
             this.html5 = html5;
             this.mkxp = null;
             this.krkr = null;
+            this.renpy = null;
+            this.godot = null;
             this.evb = null;
         }
 
@@ -203,6 +240,8 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             this.html5 = null;
             this.mkxp = mkxp;
             this.krkr = null;
+            this.renpy = null;
+            this.godot = null;
             this.evb = null;
         }
 
@@ -210,6 +249,26 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             this.html5 = null;
             this.mkxp = null;
             this.krkr = krkr;
+            this.renpy = null;
+            this.godot = null;
+            this.evb = null;
+        }
+
+        ScanCandidate(RenPyGameScanner.Candidate renpy) {
+            this.html5 = null;
+            this.mkxp = null;
+            this.krkr = null;
+            this.renpy = renpy;
+            this.godot = null;
+            this.evb = null;
+        }
+
+        ScanCandidate(GodotGameScanner.Candidate godot) {
+            this.html5 = null;
+            this.mkxp = null;
+            this.krkr = null;
+            this.renpy = null;
+            this.godot = godot;
             this.evb = null;
         }
 
@@ -217,24 +276,40 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             this.html5 = null;
             this.mkxp = null;
             this.krkr = null;
+            this.renpy = null;
+            this.godot = null;
             this.evb = evb;
         }
 
         String getName() {
             if (evb != null) return evb.name;
             if (krkr != null) return krkr.name;
+            if (renpy != null) return renpy.name;
+            if (godot != null) return godot.name;
             return mkxp != null ? mkxp.name : html5.name;
         }
 
         String getEngineTitle() {
             if (evb != null) return evb.engineLabel;
             if (krkr != null) return KrkrGame.ENGINE_TITLE;
+            if (renpy != null) {
+                return renpy.detectedVersion != null && !renpy.detectedVersion.isEmpty()
+                    ? (renpy.engineType.title + " " + renpy.detectedVersion)
+                    : renpy.engineType.title;
+            }
+            if (godot != null) {
+                return godot.detectedVersion != null && !godot.detectedVersion.isEmpty()
+                    ? (godot.engineType.title + " " + godot.detectedVersion)
+                    : godot.engineType.title;
+            }
             return mkxp != null ? mkxp.engine.title : html5.engine.title;
         }
 
         boolean isAlreadyAdded() {
             if (evb != null) return false;
             if (krkr != null) return krkr.alreadyAdded;
+            if (renpy != null) return renpy.alreadyAdded;
+            if (godot != null) return godot.alreadyAdded;
             return mkxp != null ? mkxp.alreadyAdded : html5.alreadyAdded;
         }
 
@@ -245,12 +320,16 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         File getGameDir() {
             if (evb != null) return evb.gameDir;
             if (krkr != null) return krkr.gameDir;
+            if (renpy != null) return renpy.gameDir;
+            if (godot != null) return godot.gameDir;
             return mkxp != null ? mkxp.gameDir : html5.gameDir;
         }
 
         void save(Context context) {
             if (mkxp != null) MkxpGame.create(mkxp).save(context);
             else if (krkr != null) KrkrGame.create(krkr).save(context);
+            else if (renpy != null) ExternalRuntimeGame.create(renpy.gameDir, "", renpy.engineType, renpy.name, renpy.detectedVersion).save(context);
+            else if (godot != null) ExternalRuntimeGame.create(godot.gameDir, godot.entry, godot.engineType, godot.name, godot.detectedVersion).save(context);
             else if (html5 != null) Html5Game.create(html5).save(context);
         }
     }
@@ -356,6 +435,9 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         for (KrkrGame game : KrkrGame.loadAll(context)) {
             merged.add(new NativeGameEntry(game));
         }
+        for (ExternalRuntimeGame game : ExternalRuntimeGame.loadAll(context)) {
+            merged.add(new NativeGameEntry(game));
+        }
         merged.sort((a, b) -> a.getName().compareToIgnoreCase(b.getName()));
         allGames = merged;
 
@@ -439,6 +521,10 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             showRtpFoldersDialog();
             return true;
         }
+        else if (itemId == R.id.menu_item_external_runtimes) {
+            showExternalRuntimesDialog();
+            return true;
+        }
         return super.onOptionsItemSelected(menuItem);
     }
 
@@ -519,6 +605,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         final HashSet<String> existingHtml5 = new HashSet<>();
         final HashSet<String> existingMkxp = new HashSet<>();
         final HashSet<String> existingKrkr = new HashSet<>();
+        final HashSet<String> existingExternal = new HashSet<>();
         final HashSet<String> existingDirs = new HashSet<>();
         for (Html5Game game : Html5Game.loadAll(activity)) {
             existingHtml5.add(game.getKey());
@@ -530,6 +617,10 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         }
         for (KrkrGame game : KrkrGame.loadAll(activity)) {
             existingKrkr.add(game.getKey());
+            existingDirs.add(canonicalPath(game.gameDir));
+        }
+        for (ExternalRuntimeGame game : ExternalRuntimeGame.loadAll(activity)) {
+            existingExternal.add(game.getKey());
             existingDirs.add(canonicalPath(game.gameDir));
         }
 
@@ -550,6 +641,18 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
                 }
             }
             for (KrkrGameScanner.Candidate c : KrkrGameScanner.scan(root, existingKrkr)) {
+                String dirKey = canonicalPath(c.gameDir);
+                if (detectedDirs.add(dirKey)) {
+                    candidates.add(new ScanCandidate(c));
+                }
+            }
+            for (RenPyGameScanner.Candidate c : RenPyGameScanner.scan(root, existingExternal)) {
+                String dirKey = canonicalPath(c.gameDir);
+                if (detectedDirs.add(dirKey)) {
+                    candidates.add(new ScanCandidate(c));
+                }
+            }
+            for (GodotGameScanner.Candidate c : GodotGameScanner.scan(root, existingExternal)) {
                 String dirKey = canonicalPath(c.gameDir);
                 if (detectedDirs.add(dirKey)) {
                     candidates.add(new ScanCandidate(c));
@@ -794,6 +897,9 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         else if (game.isKrkr()) {
             KrkrGameActivity.start(getContext(), game.krkrGame);
         }
+        else if (game.isExternal()) {
+            ExternalRuntimeLauncher.launch(getContext(), game.externalGame);
+        }
         else {
             Html5GameActivity.start(getContext(), game.html5Game);
         }
@@ -837,6 +943,10 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             menu.add(0, 7, 0, R.string.krkr_launch_entry);
             menu.add(0, 6, 0, R.string.krkr_download_patch);
         }
+        else if (game.isExternal()) {
+            menu.add(0, 11, 0, R.string.external_runtime_settings);
+            menu.add(0, 12, 0, R.string.external_runtime_version);
+        }
         menu.add(0, 3, 0, R.string.remove);
 
         listItemMenu.setOnMenuItemClickListener((menuItem) -> {
@@ -868,6 +978,12 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             }
             else if (itemId == 6 && game.isKrkr()) {
                 KrkrPatchDialog.show(getActivity(), game.krkrGame);
+            }
+            else if (itemId == 11 && game.isExternal()) {
+                showExternalSettingsDialog(game.externalGame);
+            }
+            else if (itemId == 12 && game.isExternal()) {
+                showExternalRuntimeVersionDialog(game.externalGame);
             }
             else if (itemId == 3) {
                 ContentDialog.confirm(context, R.string.html5_remove_game, () -> {
@@ -926,6 +1042,150 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         int idx = games.indexOf(game);
         if (adapter != null && idx >= 0) adapter.notifyItemChanged(idx);
         else if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    private void showExternalRuntimesDialog() {
+        final Context context = getContext();
+        if (context == null) return;
+
+        final ExternalEngineType[] engines = ExternalEngineType.values();
+        String[] items = new String[engines.length];
+        for (int i = 0; i < engines.length; i++) {
+            ExternalRuntimeLauncher.ModuleStatus st = ExternalRuntimeLauncher.getModuleStatus(context, engines[i]);
+            String state;
+            if (st.isReady()) {
+                String source = st.isPrimary ? "Winlator" : st.packageName;
+                state = getString(R.string.external_runtime_installed, st.versionName, source);
+            }
+            else if (st.outdated) {
+                state = getString(R.string.external_runtime_outdated, st.versionName);
+            }
+            else {
+                state = getString(R.string.external_runtime_not_installed);
+            }
+            items[i] = engines[i].title + "\n" + state;
+        }
+
+        ContentDialog dialog = new ContentDialog(context);
+        dialog.setTitle(R.string.external_runtime_modules);
+        final ListView listView = dialog.findViewById(R.id.ListView);
+        listView.getLayoutParams().width = AppUtils.getPreferredDialogWidth(context);
+        listView.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_list_item_1, items));
+        listView.setVisibility(View.VISIBLE);
+        listView.setOnItemClickListener((parent, view, position, id) -> {
+            dialog.dismiss();
+            ExternalRuntimeLauncher.openDownloadPage(context, engines[position]);
+        });
+        dialog.findViewById(R.id.BTCancel).setVisibility(View.GONE);
+        dialog.show();
+    }
+
+    private void showExternalSettingsDialog(final ExternalRuntimeGame game) {
+        final Context context = getContext();
+        if (context == null) return;
+
+        if (game.getEffectiveEngine().isRenPy()) {
+            String[] labels = {
+                getString(R.string.external_renpy_hw_video),
+                getString(R.string.external_renpy_autosave),
+                getString(R.string.external_renpy_phone_variant),
+                getString(R.string.external_renpy_vsync),
+                getString(R.string.external_renpy_less_memory),
+                getString(R.string.external_renpy_less_updates),
+                getString(R.string.external_renpy_dont_use_gl2),
+                getString(R.string.external_renpy_recompile),
+                getString(R.string.external_renpy_cheats)
+            };
+            boolean[] checked = {
+                game.hwVideo, game.autosave, game.phoneSmallVariant, game.vsync,
+                game.lessMemory, game.lessUpdates, game.dontUseGl2, game.recompile, game.cheats
+            };
+
+            ContentDialog dialog = new ContentDialog(context);
+            dialog.setTitle(R.string.external_runtime_settings);
+            final ListView listView = dialog.findViewById(R.id.ListView);
+            listView.getLayoutParams().width = AppUtils.getPreferredDialogWidth(context);
+            listView.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+            listView.setAdapter(new ArrayAdapter<>(context, R.layout.simple_list_item_multiple_choice, labels));
+            for (int i = 0; i < checked.length; i++) listView.setItemChecked(i, checked[i]);
+            listView.setVisibility(View.VISIBLE);
+            dialog.setOnConfirmCallback(() -> {
+                game.hwVideo = listView.isItemChecked(0);
+                game.autosave = listView.isItemChecked(1);
+                game.phoneSmallVariant = listView.isItemChecked(2);
+                game.vsync = listView.isItemChecked(3);
+                game.lessMemory = listView.isItemChecked(4);
+                game.lessUpdates = listView.isItemChecked(5);
+                game.dontUseGl2 = listView.isItemChecked(6);
+                game.recompile = listView.isItemChecked(7);
+                game.cheats = listView.isItemChecked(8);
+                game.save(context);
+            });
+            dialog.show();
+        }
+        else {
+            String[] labels = {
+                getString(R.string.external_godot_compat_renderer),
+                getString(R.string.external_godot_hide_gamepad),
+                getString(R.string.external_godot_diagonal),
+                getString(R.string.external_godot_haptic)
+            };
+            boolean[] checked = {
+                game.compatibilityRenderer, game.hideGamepad, game.diagonalMovement, game.hapticFeedback
+            };
+
+            ContentDialog dialog = new ContentDialog(context);
+            dialog.setTitle(R.string.external_runtime_settings);
+            final ListView listView = dialog.findViewById(R.id.ListView);
+            listView.getLayoutParams().width = AppUtils.getPreferredDialogWidth(context);
+            listView.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
+            listView.setAdapter(new ArrayAdapter<>(context, R.layout.simple_list_item_multiple_choice, labels));
+            for (int i = 0; i < checked.length; i++) listView.setItemChecked(i, checked[i]);
+            listView.setVisibility(View.VISIBLE);
+            dialog.setOnConfirmCallback(() -> {
+                game.compatibilityRenderer = listView.isItemChecked(0);
+                game.hideGamepad = listView.isItemChecked(1);
+                game.diagonalMovement = listView.isItemChecked(2);
+                game.hapticFeedback = listView.isItemChecked(3);
+                game.save(context);
+            });
+            dialog.show();
+        }
+    }
+
+    private void showExternalRuntimeVersionDialog(final ExternalRuntimeGame game) {
+        final Context context = getContext();
+        if (context == null) return;
+
+        final ExternalEngineType[] family = game.engineType.getFamilyVersions();
+        String[] labels = new String[family.length + 1];
+        labels[0] = getString(R.string.external_runtime_version_auto, game.engineType.title);
+        int selected = 0;
+        for (int i = 0; i < family.length; i++) {
+            labels[i + 1] = family[i].title;
+            if (game.runtimeOverride == family[i]) selected = i + 1;
+        }
+
+        ContentDialog dialog = new ContentDialog(context);
+        dialog.setTitle(R.string.external_runtime_version);
+        final ListView listView = dialog.findViewById(R.id.ListView);
+        listView.getLayoutParams().width = AppUtils.getPreferredDialogWidth(context);
+        listView.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+        listView.setAdapter(new ArrayAdapter<>(context, R.layout.simple_list_item_single_choice, labels));
+        listView.setItemChecked(selected, true);
+        listView.setVisibility(View.VISIBLE);
+        dialog.setOnConfirmCallback(() -> {
+            int pos = listView.getCheckedItemPosition();
+            if (pos == 0) {
+                game.runtimeOverride = null;
+            }
+            else if (pos > 0 && pos <= family.length) {
+                game.runtimeOverride = family[pos - 1];
+            }
+            game.save(context);
+            refreshContent();
+        });
+        dialog.show();
     }
 
     private void showKrkrSettingsDialog(final KrkrGame game) {

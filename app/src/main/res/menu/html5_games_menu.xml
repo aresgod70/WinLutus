@@ -17,4 +17,9 @@
         android:id="@+id/menu_item_mkxp_rtp"
         android:title="@string/mkxp_rtp_folders"
         app:showAsAction="never" />
+
+    <item
+        android:id="@+id/menu_item_external_runtimes"
+        android:title="@string/external_runtime_modules"
+        app:showAsAction="never" />
 </menu>
