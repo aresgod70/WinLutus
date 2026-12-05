@@ -6,10 +6,8 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.webkit.WebView;
 
-import com.winlator.inputcontrols.Binding;
-import com.winlator.inputcontrols.ExternalController;
-import com.winlator.inputcontrols.GamepadState;
-import com.winlator.widget.InputControlsView;
+import com.winlator.runtime.controls.GameInputTarget;
+import com.winlator.runtime.controls.GamepadState;
 
 import java.util.Locale;
 
@@ -19,12 +17,13 @@ import java.util.Locale;
  * __winlatorPad in shim.js), and touches that miss the controls go to the
  * game as taps.
  */
-class Html5GameInput implements InputControlsView.InputTarget {
+class Html5GameInput extends GameInputTarget {
     private final WebView webView;
     private int forwardedPointerId = -1;
     private long forwardedDownTime;
     private long lastMoveTime = -1;
     private boolean sending;
+    private int metaState;
     // a quick tap with two fingers is a right click, as on a touchpad
     private static final long TWO_FINGER_TAP_TIME = 400;
     private static final float TWO_FINGER_TAP_SLOP = 40;
@@ -41,23 +40,37 @@ class Html5GameInput implements InputControlsView.InputTarget {
     }
 
     @Override
-    public void onKey(Binding binding, boolean pressed) {
-        int keyCode = toAndroidKeyCode(binding);
+    public void sendKey(int keyCode, boolean pressed) {
         if (keyCode == KeyEvent.KEYCODE_UNKNOWN) return;
+        int meta = metaFlag(keyCode);
+        if (meta != 0) metaState = pressed ? metaState | meta : metaState & ~meta;
         long now = SystemClock.uptimeMillis();
-        webView.dispatchKeyEvent(new KeyEvent(now, now, pressed ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, keyCode, 0));
+        // the held modifiers go with every key, so Shift+A types "A" in the page
+        webView.dispatchKeyEvent(new KeyEvent(now, now, pressed ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, keyCode, 0, metaState));
+    }
+
+    private static int metaFlag(int keyCode) {
+        switch (keyCode) {
+            case KeyEvent.KEYCODE_SHIFT_LEFT: return KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON;
+            case KeyEvent.KEYCODE_SHIFT_RIGHT: return KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_RIGHT_ON;
+            case KeyEvent.KEYCODE_CTRL_LEFT: return KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_LEFT_ON;
+            case KeyEvent.KEYCODE_CTRL_RIGHT: return KeyEvent.META_CTRL_ON | KeyEvent.META_CTRL_RIGHT_ON;
+            case KeyEvent.KEYCODE_ALT_LEFT: return KeyEvent.META_ALT_ON | KeyEvent.META_ALT_LEFT_ON;
+            case KeyEvent.KEYCODE_ALT_RIGHT: return KeyEvent.META_ALT_ON | KeyEvent.META_ALT_RIGHT_ON;
+        }
+        return 0;
     }
 
     @Override
     public void onGamepadState(GamepadState state) {
         // standard gamepad layout: A B X Y L1 R1 L2 R2 Select Start L3 R3 Up Down Left Right Home
         float[] buttons = {
-            pressed(state, ExternalController.IDX_BUTTON_A), pressed(state, ExternalController.IDX_BUTTON_B),
-            pressed(state, ExternalController.IDX_BUTTON_X), pressed(state, ExternalController.IDX_BUTTON_Y),
-            pressed(state, ExternalController.IDX_BUTTON_L1), pressed(state, ExternalController.IDX_BUTTON_R1),
+            pressed(state, BUTTON_A), pressed(state, BUTTON_B),
+            pressed(state, BUTTON_X), pressed(state, BUTTON_Y),
+            pressed(state, BUTTON_L1), pressed(state, BUTTON_R1),
             state.triggerL, state.triggerR,
-            pressed(state, ExternalController.IDX_BUTTON_SELECT), pressed(state, ExternalController.IDX_BUTTON_START),
-            pressed(state, ExternalController.IDX_BUTTON_L3), pressed(state, ExternalController.IDX_BUTTON_R3),
+            pressed(state, BUTTON_SELECT), pressed(state, BUTTON_START),
+            pressed(state, BUTTON_L3), pressed(state, BUTTON_R3),
             state.dpad[0] ? 1 : 0, state.dpad[2] ? 1 : 0, state.dpad[3] ? 1 : 0, state.dpad[1] ? 1 : 0, 0
         };
         // the controls report up as positive (XInput); the browser wants up negative
@@ -215,39 +228,5 @@ class Html5GameInput implements InputControlsView.InputTarget {
     /** true while a touch made here is on its way to the WebView */
     boolean isSending() {
         return sending;
-    }
-
-    static int toAndroidKeyCode(Binding binding) {
-        switch (binding) {
-            case KEY_UP: return KeyEvent.KEYCODE_DPAD_UP;
-            case KEY_RIGHT: return KeyEvent.KEYCODE_DPAD_RIGHT;
-            case KEY_DOWN: return KeyEvent.KEYCODE_DPAD_DOWN;
-            case KEY_LEFT: return KeyEvent.KEYCODE_DPAD_LEFT;
-            case KEY_ESC: return KeyEvent.KEYCODE_ESCAPE;
-            case KEY_BKSP: return KeyEvent.KEYCODE_DEL;
-            case KEY_DEL: return KeyEvent.KEYCODE_FORWARD_DEL;
-            case KEY_CTRL_L: return KeyEvent.KEYCODE_CTRL_LEFT;
-            case KEY_CTRL_R: return KeyEvent.KEYCODE_CTRL_RIGHT;
-            case KEY_SHIFT_L: return KeyEvent.KEYCODE_SHIFT_LEFT;
-            case KEY_SHIFT_R: return KeyEvent.KEYCODE_SHIFT_RIGHT;
-            case KEY_ALT_L: return KeyEvent.KEYCODE_ALT_LEFT;
-            case KEY_ALT_R: return KeyEvent.KEYCODE_ALT_RIGHT;
-            case KEY_HOME: return KeyEvent.KEYCODE_MOVE_HOME;
-            case KEY_END: return KeyEvent.KEYCODE_MOVE_END;
-            case KEY_PRTSCN: return KeyEvent.KEYCODE_SYSRQ;
-            case KEY_PG_UP: return KeyEvent.KEYCODE_PAGE_UP;
-            case KEY_PG_DOWN: return KeyEvent.KEYCODE_PAGE_DOWN;
-            case KEY_BRACKET_LEFT: return KeyEvent.KEYCODE_LEFT_BRACKET;
-            case KEY_BRACKET_RIGHT: return KeyEvent.KEYCODE_RIGHT_BRACKET;
-            case KEY_KP_ADD: return KeyEvent.KEYCODE_NUMPAD_ADD;
-            case KEY_KP_SUBTRACT: return KeyEvent.KEYCODE_NUMPAD_SUBTRACT;
-        }
-
-        String name = binding.name();
-        if (!name.startsWith("KEY_")) return KeyEvent.KEYCODE_UNKNOWN;
-        name = name.substring(4);
-        // KEY_KP_0..9 -> NUMPAD_0..9; the rest share Android's names (A, 0, F1, TAB, SPACE, ENTER...)
-        if (name.startsWith("KP_")) name = "NUMPAD_" + name.substring(3);
-        return KeyEvent.keyCodeFromString("KEYCODE_" + name);
     }
 }

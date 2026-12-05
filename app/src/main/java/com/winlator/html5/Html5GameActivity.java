@@ -7,8 +7,6 @@ import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.net.Uri;
 import android.os.Bundle;
-import android.view.Gravity;
-import android.view.Menu;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
@@ -19,28 +17,21 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
-import android.widget.PopupMenu;
 
 import androidx.annotation.Nullable;
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.preference.PreferenceManager;
 
 import com.winlator.R;
 import com.winlator.contentdialog.ContentDialog;
 import com.winlator.core.AppUtils;
-import com.winlator.core.UnitUtils;
-import com.winlator.inputcontrols.ControlsProfile;
-import com.winlator.inputcontrols.InputControlsManager;
-import com.winlator.widget.InputControlsView;
+import com.winlator.runtime.controls.ControlsOverlay;
 import com.winlator.widget.LogView;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.PrintStream;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
 
@@ -51,15 +42,10 @@ import java.util.Locale;
  */
 public class Html5GameActivity extends AppCompatActivity {
     public static final String EXTRA_GAME_ID = "game_id";
-    private static final int MENU_CONTROLS = 1;
-    private static final int MENU_CONTROLS_PROFILE = 2;
-    private static final int MENU_STRETCH = 3;
-    private static final int MENU_EXIT = 4;
-    private static final int MENU_TOUCH_INPUT = 5;
-    private static final int MENU_RESET = 6;
-    private static final int MENU_RENDERER = 7;
-    private InputControlsView inputControlsView;
-    private InputControlsManager inputControlsManager;
+    /* profile used the first time a game starts: Keyboard */
+    private static final int DEFAULT_PROFILE_ID = 103;
+    private ControlsOverlay controlsOverlay;
+    private Html5GameInput gameInput;
     private WebView webView;
     private Html5Game game;
     private Html5GameServer server;
@@ -104,12 +90,8 @@ public class Html5GameActivity extends AppCompatActivity {
         webView.setBackgroundColor(0xff000000);
         rootView.addView(webView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        inputControlsManager = new InputControlsManager(this);
-        inputControlsView = new InputControlsView(this);
-        inputControlsView.setOverlayOpacity(PreferenceManager.getDefaultSharedPreferences(this).getFloat("overlay_opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY));
-        final Html5GameInput gameInput = new Html5GameInput(webView);
-        inputControlsView.setInputTarget(gameInput);
-        // with touch input off the game gets no touches, from the screen or passed on by the controls.
+        gameInput = new Html5GameInput(webView);
+        // touches that miss the on-screen controls reach the WebView; with touch input off the game gets none.
         // Touches on the bare screen take the same way as those the controls pass on, so a
         // two-finger tap is a right click with or without the controls
         webView.setOnTouchListener((v, event) -> {
@@ -121,13 +103,7 @@ public class Html5GameActivity extends AppCompatActivity {
             gameInput.onTouch(event);
             return true;
         });
-        // keys from a physical keyboard or controller keep going to the game
-        inputControlsView.setFocusable(false);
-        inputControlsView.setFocusableInTouchMode(false);
-        inputControlsView.setVisibility(View.GONE);
-        rootView.addView(inputControlsView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        rootView.addView(createMenuButton());
+        controlsOverlay = ControlsOverlay.attach(this, gameInput, createControlsOptions());
         hideSystemUI();
 
         WebSettings settings = webView.getSettings();
@@ -189,137 +165,44 @@ public class Html5GameActivity extends AppCompatActivity {
         entryUrl = server.getEntryUrl();
         webView.loadUrl(entryUrl);
         webView.requestFocus();
-        if (game.showControls) showControls(inputControlsManager.getProfile(game.controlsProfile));
     }
 
-    private View createMenuButton() {
-        int size = (int)UnitUtils.dpToPx(40);
-        int margin = (int)UnitUtils.dpToPx(8);
-        ImageView button = new ImageView(this);
-        button.setImageResource(R.drawable.icon_list_item_menu_white);
-        button.setBackgroundResource(R.drawable.html5_floating_button_background);
-        button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        button.setPadding(margin, margin, margin, margin);
-        button.setAlpha(0.6f);
-        button.setFocusable(false);
-        button.setContentDescription(getString(R.string.menu_button));
-        button.setOnClickListener(this::showGameMenu);
-
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(size, size, Gravity.TOP | Gravity.END);
-        params.setMargins(margin, margin, margin, margin);
-        button.setLayoutParams(params);
-        return button;
-    }
-
-    private void showGameMenu(View anchor) {
-        PopupMenu popupMenu = new PopupMenu(this, anchor);
-        Menu menu = popupMenu.getMenu();
-        boolean controlsVisible = inputControlsView.getVisibility() == View.VISIBLE;
-        menu.add(0, MENU_CONTROLS, 0, controlsVisible ? R.string.html5_hide_gamepad : R.string.html5_show_gamepad);
-        menu.add(0, MENU_CONTROLS_PROFILE, 0, R.string.html5_gamepad_profile);
-        menu.add(0, MENU_TOUCH_INPUT, 0, R.string.html5_touch_input).setCheckable(true).setChecked(game.touchInput);
-        menu.add(0, MENU_STRETCH, 0, R.string.html5_fullscreen).setCheckable(true).setChecked(game.stretch);
-        if (game.engine == Html5Engine.RPGMAKER_MV || game.engine == Html5Engine.FLASH) {
-            menu.add(0, MENU_RENDERER, 0, R.string.html5_webgl_renderer).setCheckable(true).setChecked(!"canvas".equals(game.renderer));
-        }
-        menu.add(0, MENU_RESET, 0, R.string.html5_reset);
-        menu.add(0, MENU_EXIT, 0, R.string.exit);
-
-        popupMenu.setOnMenuItemClickListener((item) -> {
-            switch (item.getItemId()) {
-                case MENU_CONTROLS:
-                    if (controlsVisible) {
-                        hideControls();
-                    }
-                    else {
-                        ControlsProfile profile = inputControlsManager.getProfile(game.controlsProfile);
-                        if (profile != null) {
-                            showControls(profile);
-                        }
-                        else showProfileDialog();
-                    }
-                    break;
-                case MENU_CONTROLS_PROFILE:
-                    showProfileDialog();
-                    break;
-                case MENU_TOUCH_INPUT:
-                    game.touchInput = !game.touchInput;
-                    game.save(this);
-                    AppUtils.showToast(this, game.touchInput ? R.string.html5_touch_input_on : R.string.html5_touch_input_off);
-                    break;
-                case MENU_STRETCH:
-                    game.stretch = !game.stretch;
-                    game.save(this);
-                    applyStretch();
-                    break;
-                case MENU_RENDERER:
-                    game.renderer = "canvas".equals(game.renderer) ? "webgl" : "canvas";
-                    game.save(this);
-                    if (server != null && webView != null) {
-                        entryUrl = server.getEntryUrl();
-                        webView.stopLoading();
-                        webView.clearHistory();
-                        webView.loadUrl(entryUrl);
-                    }
-                    break;
-                case MENU_RESET:
-                    if (webView != null && entryUrl != null) {
-                        webView.stopLoading();
-                        webView.clearHistory();
-                        webView.loadUrl(entryUrl);
-                    }
-                    break;
-                case MENU_EXIT:
-                    finish();
-                    break;
-            }
-            return true;
-        });
-        popupMenu.setOnDismissListener((m) -> hideSystemUI());
-        popupMenu.show();
-    }
-
-    private void showProfileDialog() {
-        final ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles();
-        if (profiles.isEmpty()) {
-            AppUtils.showToast(this, R.string.html5_no_gamepad_profiles);
-            return;
-        }
-
-        String[] names = new String[profiles.size()];
-        int selected = -1;
-        for (int i = 0; i < profiles.size(); i++) {
-            names[i] = profiles.get(i).getName();
-            if (profiles.get(i).id == game.controlsProfile) selected = i;
-        }
-
-        new AlertDialog.Builder(this)
-            .setTitle(R.string.html5_gamepad_profile)
-            .setSingleChoiceItems(names, selected, (dialog, which) -> {
-                dialog.dismiss();
-                showControls(profiles.get(which));
-            })
-            .setOnDismissListener((d) -> hideSystemUI())
-            .show();
-    }
-
-    private void showControls(ControlsProfile profile) {
-        if (profile == null) return;
-        inputControlsView.setProfile(profile);
-        inputControlsView.setVisibility(View.VISIBLE);
-        inputControlsView.invalidate();
-        if (game.controlsProfile != profile.id || !game.showControls) {
-            game.controlsProfile = profile.id;
-            game.showControls = true;
+    /* the same side buttons, editor, keyboard and menu as the Ren'Py and Godot runtimes,
+     * plus this runtime's own menu entries */
+    private ControlsOverlay.Options createControlsOptions() {
+        ControlsOverlay.Options options = new ControlsOverlay.Options();
+        options.gameKey = game.id;
+        options.defaultProfileId = DEFAULT_PROFILE_ID;
+        options.startHidden = !game.showControls;
+        options.onExit = this::finish;
+        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.html5_touch_input), () -> game.touchInput, () -> {
+            game.touchInput = !game.touchInput;
             game.save(this);
+            AppUtils.showToast(this, game.touchInput ? R.string.html5_touch_input_on : R.string.html5_touch_input_off);
+        }));
+        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.html5_fullscreen), () -> game.stretch, () -> {
+            game.stretch = !game.stretch;
+            game.save(this);
+            applyStretch();
+        }));
+        if (game.engine == Html5Engine.RPGMAKER_MV || game.engine == Html5Engine.FLASH) {
+            options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.html5_webgl_renderer), () -> !"canvas".equals(game.renderer), () -> {
+                game.renderer = "canvas".equals(game.renderer) ? "webgl" : "canvas";
+                game.save(this);
+                reload(true);
+            }));
         }
+        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.html5_reset), null, () -> reload(false)));
+        return options;
     }
 
-    private void hideControls() {
-        inputControlsView.setVisibility(View.GONE);
-        inputControlsView.setProfile(null);
-        game.showControls = false;
-        game.save(this);
+    private void reload(boolean newEntryUrl) {
+        if (server == null || webView == null) return;
+        if (newEntryUrl) entryUrl = server.getEntryUrl();
+        if (entryUrl == null) return;
+        webView.stopLoading();
+        webView.clearHistory();
+        webView.loadUrl(entryUrl);
     }
 
     private void applyStretch() {
@@ -369,6 +252,10 @@ public class Html5GameActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (controlsOverlay != null) {
+            controlsOverlay.release();
+            controlsOverlay = null;
+        }
         if (webView != null) {
             webView.stopLoading();
             webView.destroy();

@@ -1,0 +1,503 @@
+package com.winlator.runtime.controls;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.os.Environment;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.Menu;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.PopupMenu;
+import android.widget.SeekBar;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/**
+ * On-screen controls for a runtime's game screen: Winlator's input controls, a full
+ * keyboard, an editor on top of the game and a menu, all on one layer above the game.
+ *
+ * Side buttons: menu, controls on/off (edit and keyboard are in the menu). In edit mode: save, undo, cancel;
+ * long press an empty spot to add a button, tap a button for its settings, drag to move.
+ */
+public final class ControlsOverlay {
+    private static final String PREFS = "runtime_controls";
+    private static final int MENU_PROFILE = 1000, MENU_NEW = 1001, MENU_DUPLICATE = 1002, MENU_RENAME = 1003,
+        MENU_DELETE = 1004, MENU_IMPORT = 1005, MENU_EXPORT = 1006, MENU_OPACITY = 1007, MENU_EXIT = 1008,
+        MENU_TOGGLE = 1009, MENU_EDIT = 1010, MENU_KEYBOARD = 1011;
+
+    /** a menu entry that sends a key, e.g. "Game menu" = Esc */
+    public static final class KeyAction {
+        final String label;
+        final int keyCode;
+
+        public KeyAction(String label, int keyCode) {
+            this.label = label;
+            this.keyCode = keyCode;
+        }
+    }
+
+    /** an extra menu entry of the app; checked == null for a plain entry */
+    public static final class MenuItem {
+        public interface BooleanSupplier {
+            boolean get();
+        }
+
+        final String label;
+        final BooleanSupplier checked;
+        final Runnable action;
+
+        public MenuItem(String label, BooleanSupplier checked, Runnable action) {
+            this.label = label;
+            this.checked = checked;
+            this.action = action;
+        }
+    }
+
+    public static final class Options {
+        /** identifies the game for the remembered profile and visibility (the game folder) */
+        public String gameKey = "";
+        /** profile used the first time a game starts */
+        public int defaultProfileId = 0;
+        public boolean startHidden = false;
+        public boolean hapticFeedback = false;
+        /** D-pads send only one direction at a time */
+        public boolean fourWayDpad = false;
+        public List<KeyAction> menuActions = new ArrayList<>();
+        /** shown before "Exit game" */
+        public List<MenuItem> menuItems = new ArrayList<>();
+        /** what "Exit game" does; null ends the process (a runtime APK runs one game) */
+        public Runnable onExit;
+    }
+
+    private final Activity activity;
+    private final GameInputTarget target;
+    private final Options options;
+    private final SharedPreferences prefs;
+    private final InputControlsManager manager;
+    private final FrameLayout root;
+    private final InputControlsView controlsView;
+    private final VirtualKeyboardView keyboardView;
+    private final LinearLayout toolbar;
+    /* the menu opens from here, left of the side buttons, so it covers none of them */
+    private final View menuAnchor;
+    private final ToolbarButton menuButton, toggleButton, saveButton, undoButton, cancelButton;
+    private final ArrayList<String> undoStack = new ArrayList<>();
+    private String editStartSnapshot;
+    private boolean controlsVisible;
+
+    private ControlsOverlay(Activity activity, GameInputTarget target, Options options) {
+        this.activity = activity;
+        this.target = target;
+        this.options = options != null ? options : new Options();
+        this.prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
+        this.manager = new InputControlsManager(activity);
+
+        root = new FrameLayout(activity);
+
+        controlsView = new InputControlsView(activity);
+        controlsView.setInputTarget(target);
+        controlsView.setHapticFeedback(this.options.hapticFeedback);
+        controlsView.setOverlayOpacity(prefs.getFloat("opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY));
+        controlsView.setEditListener(new InputControlsView.EditListener() {
+            @Override
+            public void onAddRequested(int x, int y) {
+                pushUndo();
+                ControlElement element = controlsView.addElement(x, y);
+                if (element != null) openSettings(element, false);
+            }
+
+            @Override
+            public void onElementTapped(ControlElement element) {
+                openSettings(element, true);
+            }
+
+            @Override
+            public void onBeforeChange() {
+                pushUndo();
+            }
+        });
+        root.addView(controlsView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        keyboardView = new VirtualKeyboardView(activity);
+        keyboardView.setKeySink(target::sendKey);
+        keyboardView.setVisibility(View.GONE);
+        root.addView(keyboardView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        toolbar = new LinearLayout(activity);
+        toolbar.setOrientation(LinearLayout.VERTICAL);
+        FrameLayout.LayoutParams toolbarParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        toolbarParams.setMargins(0, dp(16), dp(16), 0);
+        root.addView(toolbar, toolbarParams);
+
+        menuAnchor = new View(activity);
+        menuAnchor.setFocusable(false);
+        FrameLayout.LayoutParams anchorParams = new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.END);
+        anchorParams.setMargins(0, dp(16), dp(16) + dp(44) + dp(8), 0);
+        root.addView(menuAnchor, anchorParams);
+
+        menuButton = addToolbarButton(ToolbarButton.Icon.MENU, this::showMenu);
+        toggleButton = addToolbarButton(ToolbarButton.Icon.GAMEPAD, v -> setControlsVisible(!controlsVisible));
+        saveButton = addToolbarButton(ToolbarButton.Icon.CHECK, v -> stopEditing(true));
+        undoButton = addToolbarButton(ToolbarButton.Icon.UNDO, v -> undo());
+        cancelButton = addToolbarButton(ToolbarButton.Icon.CLOSE, v -> stopEditing(false));
+        updateToolbar();
+
+        ControlsProfile profile = findProfile(prefs.getInt(key("profile"), this.options.defaultProfileId));
+        controlsView.setProfile(profile);
+        controlsView.setForceFourWayDpad(this.options.fourWayDpad);
+        setControlsVisible(prefs.getBoolean(key("visible"), !this.options.startHidden));
+    }
+
+    /** adds the overlay on top of the activity's content */
+    public static ControlsOverlay attach(Activity activity, GameInputTarget target, Options options) {
+        ControlsOverlay overlay = new ControlsOverlay(activity, target, options);
+        activity.addContentView(overlay.root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        return overlay;
+    }
+
+    /** physical controller keys mapped by the profile; call from the activity's dispatchKeyEvent */
+    public boolean onKeyEvent(KeyEvent event) {
+        return controlsView.getProfile() != null && !controlsView.isEditMode() && controlsView.onKeyEvent(event);
+    }
+
+    /** physical controller sticks mapped by the profile; call from dispatchGenericMotionEvent */
+    public boolean onGenericMotionEvent(MotionEvent event) {
+        return controlsView.getProfile() != null && controlsView.onControllerMotionEvent(event);
+    }
+
+    public void release() {
+        target.release();
+    }
+
+    private String key(String name) {
+        return Integer.toHexString(options.gameKey.hashCode()) + "/" + name;
+    }
+
+    private ControlsProfile findProfile(int id) {
+        ArrayList<ControlsProfile> profiles = manager.getProfiles();
+        for (ControlsProfile profile : profiles) if (profile.id == id) return profile;
+        return profiles.isEmpty() ? null : profiles.get(0);
+    }
+
+    private ToolbarButton addToolbarButton(ToolbarButton.Icon icon, View.OnClickListener listener) {
+        ToolbarButton button = new ToolbarButton(activity, icon);
+        button.setOnClickListener(listener);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(dp(44), dp(44));
+        params.bottomMargin = dp(12);
+        toolbar.addView(button, params);
+        return button;
+    }
+
+    private void updateToolbar() {
+        boolean editing = controlsView.isEditMode();
+        toggleButton.setVisibility(editing ? View.GONE : View.VISIBLE);
+        menuButton.setVisibility(editing ? View.GONE : View.VISIBLE);
+        saveButton.setVisibility(editing ? View.VISIBLE : View.GONE);
+        undoButton.setVisibility(editing ? View.VISIBLE : View.GONE);
+        cancelButton.setVisibility(editing ? View.VISIBLE : View.GONE);
+        undoButton.setBadge(String.valueOf(undoStack.size()));
+        toggleButton.setIcon(controlsVisible ? ToolbarButton.Icon.GAMEPAD_OFF : ToolbarButton.Icon.GAMEPAD);
+    }
+
+    private void setControlsVisible(boolean visible) {
+        controlsVisible = visible;
+        controlsView.setShowTouchscreenControls(visible);
+        controlsView.invalidate();
+        prefs.edit().putBoolean(key("visible"), visible).apply();
+        updateToolbar();
+    }
+
+    private void toggleKeyboard() {
+        keyboardView.setVisibility(keyboardView.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+    }
+
+    // ---- editing ----
+
+    private void startEditing() {
+        ControlsProfile profile = controlsView.getProfile();
+        if (profile == null) {
+            profile = manager.createProfile("My controls");
+            controlsView.setProfile(profile);
+            prefs.edit().putInt(key("profile"), profile.id).apply();
+        }
+        if (!profile.isElementsLoaded()) profile.loadElements(controlsView);
+        keyboardView.setVisibility(View.GONE);
+        if (!controlsVisible) setControlsVisible(true);
+        editStartSnapshot = profile.elementsToJSON().toString();
+        undoStack.clear();
+        controlsView.setEditMode(true);
+        controlsView.invalidate();
+        updateToolbar();
+        Toast.makeText(activity, "Long press to add a button, tap a button to change it, drag to move", Toast.LENGTH_LONG).show();
+    }
+
+    private void stopEditing(boolean save) {
+        ControlsProfile profile = controlsView.getProfile();
+        if (profile != null) {
+            if (save) profile.save();
+            else if (editStartSnapshot != null) restore(editStartSnapshot);
+        }
+        controlsView.selectNone();
+        controlsView.setEditMode(false);
+        undoStack.clear();
+        editStartSnapshot = null;
+        controlsView.invalidate();
+        updateToolbar();
+    }
+
+    private void pushUndo() {
+        ControlsProfile profile = controlsView.getProfile();
+        if (profile == null) return;
+        undoStack.add(profile.elementsToJSON().toString());
+        if (undoStack.size() > 50) undoStack.remove(0);
+        updateToolbar();
+    }
+
+    private void undo() {
+        if (undoStack.isEmpty()) return;
+        restore(undoStack.remove(undoStack.size() - 1));
+        controlsView.selectNone();
+        updateToolbar();
+    }
+
+    private void restore(String snapshot) {
+        ControlsProfile profile = controlsView.getProfile();
+        if (profile == null) return;
+        try {
+            profile.loadElements(controlsView, new JSONArray(snapshot));
+        }
+        catch (JSONException e) {}
+        controlsView.invalidate();
+    }
+
+    private void openSettings(ControlElement element, boolean snapshotOnChange) {
+        final String before = controlsView.getProfile().elementsToJSON().toString();
+        final boolean[] pushed = {!snapshotOnChange};
+        new ElementSettingsDialog(activity, controlsView, element, new ElementSettingsDialog.Listener() {
+            @Override
+            public void onChanged() {
+                if (!pushed[0]) {
+                    pushed[0] = true;
+                    undoStack.add(before);
+                    updateToolbar();
+                }
+            }
+
+            @Override
+            public void onCopy(ControlElement source) {
+                pushUndo();
+                controlsView.duplicateElement(source);
+            }
+
+            @Override
+            public void onDelete(ControlElement target) {
+                pushUndo();
+                controlsView.removeElement(target);
+            }
+        }).show();
+    }
+
+    // ---- menu ----
+
+    private void showMenu(View anchor) {
+        PopupMenu popup = new PopupMenu(activity, menuAnchor, Gravity.END);
+        Menu menu = popup.getMenu();
+        ControlsProfile current = controlsView.getProfile();
+        menu.add(2, MENU_TOGGLE, 0, controlsVisible ? "Hide on-screen controls" : "Show on-screen controls");
+        menu.add(2, MENU_EDIT, 1, "Edit controls");
+        menu.add(2, MENU_KEYBOARD, 2, keyboardView.getVisibility() == View.VISIBLE ? "Hide keyboard" : "Show keyboard");
+        menu.add(2, MENU_PROFILE, 3, "Profile: " + (current != null ? current.getName() : "none") + "...");
+        menu.add(2, MENU_NEW, 4, "New profile");
+        Menu profiles = menu.addSubMenu(1, 0, 5, "Manage profile");
+        profiles.add(1, MENU_DUPLICATE, 0, "Duplicate");
+        profiles.add(1, MENU_RENAME, 1, "Rename");
+        profiles.add(1, MENU_DELETE, 2, "Delete");
+        profiles.add(1, MENU_IMPORT, 3, "Import...");
+        profiles.add(1, MENU_EXPORT, 4, "Export");
+        menu.add(2, MENU_OPACITY, 6, "Controls opacity...");
+        if (!options.menuActions.isEmpty()) {
+            Menu keys = menu.addSubMenu(3, 0, 7, "Game keys");
+            for (int i = 0; i < options.menuActions.size(); i++) keys.add(0, i, i, options.menuActions.get(i).label);
+        }
+        for (int i = 0; i < options.menuItems.size(); i++) {
+            MenuItem item = options.menuItems.get(i);
+            android.view.MenuItem added = menu.add(4, i, 8, item.label);
+            if (item.checked != null) added.setCheckable(true).setChecked(item.checked.get());
+        }
+        menu.add(2, MENU_EXIT, 9, "Exit game");
+
+        popup.setOnMenuItemClickListener(item -> {
+            int id = item.getItemId();
+            if (item.getGroupId() == 4 && id < options.menuItems.size()) {
+                options.menuItems.get(id).action.run();
+                return true;
+            }
+            if (item.getGroupId() == 0 && id < options.menuActions.size()) {
+                target.tapKey(options.menuActions.get(id).keyCode);
+                return true;
+            }
+            switch (id) {
+                case MENU_TOGGLE: setControlsVisible(!controlsVisible); return true;
+                case MENU_EDIT: startEditing(); return true;
+                case MENU_KEYBOARD: toggleKeyboard(); return true;
+                case MENU_PROFILE: chooseProfile(); return true;
+                case MENU_NEW: askName("New profile", "My controls", name -> selectProfile(manager.createProfile(name))); return true;
+                case MENU_DUPLICATE: {
+                    if (current != null) {
+                        current.save();
+                        selectProfile(manager.duplicateProfile(current));
+                    }
+                    return true;
+                }
+                case MENU_RENAME: {
+                    if (current != null) askName("Rename profile", current.getName(), name -> {
+                        current.setName(name);
+                        current.save();
+                    });
+                    return true;
+                }
+                case MENU_DELETE: deleteProfile(); return true;
+                case MENU_IMPORT: importProfile(); return true;
+                case MENU_EXPORT: {
+                    if (current != null) {
+                        current.save();
+                        File file = manager.exportProfile(current);
+                        Toast.makeText(activity, file != null ? "Saved to " + file.getPath() : "Export failed", Toast.LENGTH_LONG).show();
+                    }
+                    return true;
+                }
+                case MENU_OPACITY: chooseOpacity(); return true;
+                case MENU_EXIT:
+                    if (options.onExit != null) {
+                        options.onExit.run();
+                        return true;
+                    }
+                    activity.finishAffinity();
+                    System.exit(0);
+                    return true;
+            }
+            return false;
+        });
+        popup.show();
+    }
+
+    private void selectProfile(ControlsProfile profile) {
+        if (profile == null) return;
+        controlsView.setProfile(profile);
+        prefs.edit().putInt(key("profile"), profile.id).apply();
+        if (!controlsVisible) setControlsVisible(true);
+        controlsView.invalidate();
+    }
+
+    private void chooseProfile() {
+        ArrayList<ControlsProfile> profiles = manager.getProfiles();
+        if (profiles.isEmpty()) return;
+        String[] names = new String[profiles.size()];
+        int selected = -1;
+        ControlsProfile current = controlsView.getProfile();
+        for (int i = 0; i < names.length; i++) {
+            names[i] = profiles.get(i).getName();
+            if (current != null && profiles.get(i).id == current.id) selected = i;
+        }
+        new AlertDialog.Builder(activity)
+            .setTitle("Controls profile")
+            .setSingleChoiceItems(names, selected, (d, which) -> {
+                selectProfile(profiles.get(which));
+                d.dismiss();
+            })
+            .show();
+    }
+
+    private void deleteProfile() {
+        ControlsProfile current = controlsView.getProfile();
+        if (current == null) return;
+        new AlertDialog.Builder(activity)
+            .setMessage("Delete profile \"" + current.getName() + "\"?")
+            .setPositiveButton(android.R.string.ok, (d, w) -> {
+                manager.removeProfile(current);
+                ArrayList<ControlsProfile> profiles = manager.getProfiles();
+                controlsView.setProfile(profiles.isEmpty() ? null : profiles.get(0));
+                if (controlsView.getProfile() != null) prefs.edit().putInt(key("profile"), controlsView.getProfile().id).apply();
+                controlsView.invalidate();
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    /* Winlator exports to Download/Winlator/profiles too, so its profiles show up here */
+    private void importProfile() {
+        File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Winlator/profiles");
+        File[] files = dir.listFiles((d, name) -> name.toLowerCase().endsWith(".icp"));
+        if (files == null || files.length == 0) {
+            Toast.makeText(activity, "No .icp files in " + dir.getPath(), Toast.LENGTH_LONG).show();
+            return;
+        }
+        Arrays.sort(files);
+        String[] names = new String[files.length];
+        for (int i = 0; i < files.length; i++) names[i] = files[i].getName();
+        new AlertDialog.Builder(activity)
+            .setTitle("Import profile")
+            .setItems(names, (d, which) -> {
+                ControlsProfile profile = manager.importProfile(files[which]);
+                if (profile != null) selectProfile(profile);
+                else Toast.makeText(activity, "Not a controls profile", Toast.LENGTH_LONG).show();
+            })
+            .show();
+    }
+
+    private void chooseOpacity() {
+        SeekBar bar = new SeekBar(activity);
+        bar.setMax(100);
+        bar.setProgress(Math.round(controlsView.getOverlayOpacity() * 100));
+        bar.setPadding(dp(24), dp(24), dp(24), dp(24));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                controlsView.setOverlayOpacity(Math.max(0.05f, progress / 100f));
+                controlsView.invalidate();
+            }
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                prefs.edit().putFloat("opacity", controlsView.getOverlayOpacity()).apply();
+            }
+        });
+        new AlertDialog.Builder(activity).setTitle("Controls opacity").setView(bar).setPositiveButton(android.R.string.ok, null).show();
+    }
+
+    private interface NameCallback {
+        void onName(String name);
+    }
+
+    private void askName(String title, String initial, NameCallback callback) {
+        EditText input = new EditText(activity);
+        input.setSingleLine(true);
+        input.setText(initial);
+        input.selectAll();
+        new AlertDialog.Builder(activity)
+            .setTitle(title)
+            .setView(input)
+            .setPositiveButton(android.R.string.ok, (d, w) -> {
+                String name = input.getText().toString().trim();
+                if (!name.isEmpty()) callback.onName(name);
+            })
+            .setNegativeButton(android.R.string.cancel, null)
+            .show();
+    }
+
+    private int dp(int value) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, activity.getResources().getDisplayMetrics()));
+    }
+}
