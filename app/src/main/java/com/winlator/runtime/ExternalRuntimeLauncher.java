@@ -362,9 +362,13 @@ public final class ExternalRuntimeLauncher {
 
     private static String normalizeDirPath(File dir) {
         if (dir == null) return "";
-        String path;
-        try { path = dir.getCanonicalPath(); }
-        catch (Exception e) { path = dir.getAbsolutePath(); }
+        // Use getAbsolutePath() rather than getCanonicalPath() so Android SD card paths
+        // stay /storage/<UUID>/... instead of resolving to /mnt/media_rw/<UUID>/...
+        // which companion APKs cannot read directly.
+        String path = dir.getAbsolutePath();
+        if (path.startsWith("/mnt/media_rw/")) {
+            path = "/storage/" + path.substring("/mnt/media_rw/".length());
+        }
         while (path.length() > 1 && path.endsWith("/")) {
             path = path.substring(0, path.length() - 1);
         }
