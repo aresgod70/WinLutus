@@ -124,6 +124,14 @@ public final class ExternalRuntimeLauncher {
 
         ExternalEngineType engine = game.getEffectiveEngine();
         ModuleStatus status = getModuleStatus(context, engine);
+        // If a Ren'Py 8.5 game has no 8.5 runtime installed, automatically fall back to Ren'Py 8.6 if ready.
+        if (!status.isReady() && engine == ExternalEngineType.RENPY_85 && game.runtimeOverride == null) {
+            ModuleStatus fallback86 = getModuleStatus(context, ExternalEngineType.RENPY_86);
+            if (fallback86.isReady()) {
+                engine = ExternalEngineType.RENPY_86;
+                status = fallback86;
+            }
+        }
         if (!status.isReady()) {
             showInstallPrompt(context, game, status);
             return;

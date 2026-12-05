@@ -200,6 +200,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             itemId == R.id.menu_item_create_shortcut ||
             itemId == R.id.menu_item_add_html5_games ||
             itemId == R.id.menu_item_mkxp_rtp ||
+            itemId == R.id.menu_item_external_runtimes ||
             itemId == R.id.menu_item_home ||
             itemId == R.id.menu_item_view_style ||
             itemId == R.id.menu_item_new_folder ||
