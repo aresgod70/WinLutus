@@ -63,7 +63,6 @@ public class Html5Game {
         game.entry = candidate.entry;
         game.engine = candidate.engine;
         game.icon = candidate.icon;
-        if (candidate.engine == Html5Engine.FLASH) game.renderer = "canvas";
         return game;
     }
 

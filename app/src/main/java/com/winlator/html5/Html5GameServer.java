@@ -13,6 +13,10 @@ import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Locale;
@@ -181,6 +185,10 @@ class Html5GameServer {
         try {
             if (isHtml(path)) return serveHtml(path, readAll(new FileInputStream(file)));
             if (isRpgMakerCore(path)) return serveRpgMakerCore(readAll(new FileInputStream(file)));
+            if (game.engine == Html5Engine.FLASH) {
+                WebResourceResponse transcoded = serveFlashShiftJisText(file, request.getRequestHeaders());
+                if (transcoded != null) return transcoded;
+            }
             return serveFile(file, request.getRequestHeaders());
         }
         catch (IOException e) {
@@ -213,6 +221,63 @@ class Html5GameServer {
         System.arraycopy(data, 0, out, 0, data.length);
         System.arraycopy(extra, 0, out, data.length, extra.length);
         return response(200, "OK", "text/javascript", null, new ByteArrayInputStream(out), null);
+    }
+
+    /**
+     * Japanese Flash (AS2) games often set System.useCodepage = true and load
+     * external Shift-JIS (.dat/.txt/.xml) scenario files via LoadVars/XML.
+     * Ruffle ignores System.useCodepage and decodes LoadVars/XML strictly as
+     * UTF-8, which breaks Shift-JIS text and can leave games on a black screen.
+     * Safely transcode non-binary, non-UTF-8 Shift-JIS text files to UTF-8.
+     */
+    private WebResourceResponse serveFlashShiftJisText(File file, Map<String, String> requestHeaders) throws IOException {
+        long length = file.length();
+        if (length <= 0 || length > 4 * 1024 * 1024) return null;
+        if (parseRange(requestHeaders, length) != null) return null;
+
+        String name = file.getName();
+        int dot = name.lastIndexOf('.');
+        String ext = dot >= 0 ? name.substring(dot + 1).toLowerCase(Locale.ENGLISH) : "";
+        if (!ext.equals("dat") && !ext.equals("txt") && !ext.equals("xml") &&
+            !ext.equals("csv") && !ext.equals("ini") && !ext.equals("cfg") &&
+            !ext.equals("tsv") && !ext.equals("log")) {
+            return null;
+        }
+
+        byte[] raw = readAll(new FileInputStream(file));
+        boolean hasHighByte = false;
+        for (byte b : raw) {
+            int v = b & 0xFF;
+            if (v == 0 || (v < 0x20 && v != '\t' && v != '\r' && v != '\n' && v != 0x1A)) {
+                return null; // binary file
+            }
+            if (v >= 0x80) hasHighByte = true;
+        }
+        if (!hasHighByte) return null; // pure ASCII
+
+        try {
+            StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(raw));
+            return null; // already valid UTF-8
+        }
+        catch (Exception ignored) {}
+
+        try {
+            Charset sjis = Charset.isSupported("MS932") ? Charset.forName("MS932") : Charset.forName("Shift_JIS");
+            CharBuffer decoded = sjis.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(raw));
+            byte[] utf8 = decoded.toString().getBytes(StandardCharsets.UTF_8);
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Content-Length", String.valueOf(utf8.length));
+            return response(200, "OK", getMimeType(name), "UTF-8", new ByteArrayInputStream(utf8), headers);
+        }
+        catch (Exception ignored) {
+            return null;
+        }
     }
 
     private static boolean isHtml(String path) {
@@ -336,7 +401,7 @@ class Html5GameServer {
             : "/" + Uri.encode(game.entry, "/");
         int lastSlash = swfUrl.lastIndexOf('/');
         String baseUrl = lastSlash >= 0 ? swfUrl.substring(0, lastSlash + 1) : "/";
-        String renderer = "canvas".equals(game.renderer) ? "canvas" : "webgl";
+        String renderer = "canvas".equals(game.renderer) ? "canvas" : "wgpu-webgl";
         String scaleMode = game.stretch ? "exactFit" : "showAll";
         String letterbox = game.stretch ? "off" : "on";
 
