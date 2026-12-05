@@ -158,6 +158,7 @@ class Html5GameServer {
             if (entry != null) {
                 try {
                     if (isHtml(path)) return serveHtml(path, archive.read(entry));
+                    if (isRpgMakerCore(path)) return serveRpgMakerCore(archive.read(entry));
                     return serveArchiveEntry(entry, request.getRequestHeaders());
                 }
                 catch (IOException e) {
@@ -179,12 +180,39 @@ class Html5GameServer {
 
         try {
             if (isHtml(path)) return serveHtml(path, readAll(new FileInputStream(file)));
+            if (isRpgMakerCore(path)) return serveRpgMakerCore(readAll(new FileInputStream(file)));
             return serveFile(file, request.getRequestHeaders());
         }
         catch (IOException e) {
             logger.accept("read error: " + path + ": " + e);
             return error(500, "Internal Error");
         }
+    }
+
+    private boolean isRpgMakerCore(String path) {
+        if (game.engine != Html5Engine.RPGMAKER_MV && game.engine != Html5Engine.RPGMAKER_MZ) return false;
+        String lower = path.toLowerCase(Locale.ENGLISH);
+        return lower.endsWith("/js/rpg_core.js") || lower.endsWith("/js/rmmz_core.js");
+    }
+
+    /**
+     * These games are Windows (NW.js) builds, where Utils.isMobileDevice() is
+     * false. In a WebView it turns true, and mobile-only code paths start:
+     * plugins such as UCHU_MobileOperation load touch button images the PC
+     * build never shipped and stop the game with "Image was Not Found", and
+     * MV switches audio to .m4a. Keep the desktop behaviour the game was
+     * built and tested with; touch input still works on the canvas.
+     */
+    private WebResourceResponse serveRpgMakerCore(byte[] data) {
+        String patch = "\n;(function(){try{if(typeof Utils!=='undefined'){" +
+            "Utils.isMobileDevice=function(){return false;};" +
+            "Utils.isMobileSafari=function(){return false;};" +
+            "Utils.isAndroidChrome=function(){return false;};}}catch(e){}})();\n";
+        byte[] extra = patch.getBytes(StandardCharsets.UTF_8);
+        byte[] out = new byte[data.length + extra.length];
+        System.arraycopy(data, 0, out, 0, data.length);
+        System.arraycopy(extra, 0, out, data.length, extra.length);
+        return response(200, "OK", "text/javascript", null, new ByteArrayInputStream(out), null);
     }
 
     private static boolean isHtml(String path) {
