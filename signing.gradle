@@ -1,12 +1,27 @@
-// Release signing from keystore.properties in the repo root (kept out of git).
-// Without that file release builds keep their usual signing.
+// Release signing from keystore.properties (kept out of git).
+// Looked up first in the repo root, then in ~/android/keys/.
+// storeFile may start with ~ (the user's home folder); a relative storeFile is
+// resolved from the folder that holds keystore.properties.
+// Without either file release builds keep their usual signing.
+def userHome = System.getProperty('user.home')
 def keystorePropsFile = rootProject.file('keystore.properties')
+if (!keystorePropsFile.exists()) {
+    keystorePropsFile = new File(userHome, 'android/keys/keystore.properties')
+}
 if (keystorePropsFile.exists()) {
     def keystoreProps = new Properties()
     keystorePropsFile.withInputStream { keystoreProps.load(it) }
+    def storePath = (keystoreProps['storeFile'] ?: 'winlator-release.jks').trim()
+    if (storePath == '~' || storePath.startsWith('~/') || storePath.startsWith('~\\')) {
+        storePath = userHome + storePath.substring(1)
+    }
+    def store = new File(storePath)
+    if (!store.isAbsolute()) {
+        store = new File(keystorePropsFile.parentFile, storePath)
+    }
     android.signingConfigs {
         release {
-            storeFile file(keystoreProps['storeFile'])
+            storeFile store
             storePassword keystoreProps['storePassword']
             keyAlias keystoreProps['keyAlias']
             keyPassword keystoreProps['keyPassword']
