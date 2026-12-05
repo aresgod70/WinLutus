@@ -37,7 +37,7 @@ public final class ControlsOverlay {
     private static final String PREFS = "runtime_controls";
     private static final int MENU_PROFILE = 1000, MENU_NEW = 1001, MENU_DUPLICATE = 1002, MENU_RENAME = 1003,
         MENU_DELETE = 1004, MENU_IMPORT = 1005, MENU_EXPORT = 1006, MENU_OPACITY = 1007, MENU_EXIT = 1008,
-        MENU_TOGGLE = 1009, MENU_EDIT = 1010, MENU_KEYBOARD = 1011;
+        MENU_EDIT = 1010, MENU_KEYBOARD = 1011;
 
     /** a menu entry that sends a key, e.g. "Game menu" = Esc */
     public static final class KeyAction {
@@ -317,7 +317,6 @@ public final class ControlsOverlay {
         PopupMenu popup = new PopupMenu(activity, menuAnchor, Gravity.END);
         Menu menu = popup.getMenu();
         ControlsProfile current = controlsView.getProfile();
-        menu.add(2, MENU_TOGGLE, 0, controlsVisible ? "Hide on-screen controls" : "Show on-screen controls");
         menu.add(2, MENU_EDIT, 1, "Edit controls");
         menu.add(2, MENU_KEYBOARD, 2, keyboardView.getVisibility() == View.VISIBLE ? "Hide keyboard" : "Show keyboard");
         menu.add(2, MENU_PROFILE, 3, "Profile: " + (current != null ? current.getName() : "none") + "...");
@@ -351,7 +350,6 @@ public final class ControlsOverlay {
                 return true;
             }
             switch (id) {
-                case MENU_TOGGLE: setControlsVisible(!controlsVisible); return true;
                 case MENU_EDIT: startEditing(); return true;
                 case MENU_KEYBOARD: toggleKeyboard(); return true;
                 case MENU_PROFILE: chooseProfile(); return true;
