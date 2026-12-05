@@ -1,0 +1,16 @@
+// Release signing from keystore.properties in the repo root (kept out of git).
+// Without that file release builds keep their usual signing.
+def keystorePropsFile = rootProject.file('keystore.properties')
+if (keystorePropsFile.exists()) {
+    def keystoreProps = new Properties()
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+    android.signingConfigs {
+        release {
+            storeFile file(keystoreProps['storeFile'])
+            storePassword keystoreProps['storePassword']
+            keyAlias keystoreProps['keyAlias']
+            keyPassword keystoreProps['keyPassword']
+        }
+    }
+    android.buildTypes.release.signingConfig android.signingConfigs.release
+}

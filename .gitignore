@@ -20,3 +20,4 @@ rootfs.tzst
 .idea/
 *.iml
 /temp
+keystore.properties
