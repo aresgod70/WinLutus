@@ -13,14 +13,11 @@ import android.os.Looper;
 import android.util.Log;
 import android.view.InputDevice;
 import android.view.KeyEvent;
-import android.view.Menu;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.PopupMenu;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
 
@@ -29,10 +26,8 @@ import androidx.preference.PreferenceManager;
 import com.winlator.R;
 import com.winlator.core.AppUtils;
 import com.winlator.core.UnitUtils;
-import com.winlator.inputcontrols.ControlsProfile;
-import com.winlator.inputcontrols.InputControlsManager;
 import com.winlator.mkxp.MkxpRtpManager;
-import com.winlator.widget.InputControlsView;
+import com.winlator.runtime.controls.ControlsOverlay;
 import com.winlator.widget.LogView;
 
 import org.libsdl3.app.SDLActivity;
@@ -67,18 +62,12 @@ public class KrkrGameActivity extends SDLActivity {
     private static final int DIALOG_OPEN = 3;
     private static final int DIALOG_SAVE = 4;
 
-    private static final int MENU_CONTROLS = 1;
-    private static final int MENU_CONTROLS_PROFILE = 2;
-    private static final int MENU_TOUCH_INPUT = 3;
-    private static final int MENU_VIRTUAL_MOUSE = 4;
-    private static final int MENU_SHOW_FPS = 5;
-    private static final int MENU_FORCE_FONT = 6;
-    private static final int MENU_EXIT = 7;
+    /* profile used the first time a game starts: Visual Novel */
+    private static final int DEFAULT_PROFILE_ID = 101;
 
     private KrkrGame game;
     private String[] launchArgs = new String[0];
-    private InputControlsView inputControlsView;
-    private InputControlsManager inputControlsManager;
+    private ControlsOverlay controlsOverlay;
     private KrkrCursorView cursorView;
     private KrkrGameInput gameInput;
     private PrintStream logStream;
@@ -194,33 +183,50 @@ public class KrkrGameActivity extends SDLActivity {
             RelativeLayout.LayoutParams.MATCH_PARENT
         ));
 
-        inputControlsManager = new InputControlsManager(this);
-        inputControlsView = new InputControlsView(this);
-        inputControlsView.setOverlayOpacity(
-            PreferenceManager.getDefaultSharedPreferences(this).getFloat("overlay_opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY)
-        );
         gameInput = new KrkrGameInput(mSurface, cursorView);
         gameInput.setTouchInputEnabled(game.touchInput);
         gameInput.setVirtualMouseEnabled(game.virtualMouse);
-        inputControlsView.setInputTarget(gameInput);
         mSurface.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (gameInput != null) gameInput.onSurfaceResized(right - left, bottom - top);
         });
 
-        inputControlsView.setFocusable(false);
-        inputControlsView.setFocusableInTouchMode(false);
-        inputControlsView.setVisibility(View.GONE);
-        mLayout.addView(inputControlsView, new RelativeLayout.LayoutParams(
-            RelativeLayout.LayoutParams.MATCH_PARENT,
-            RelativeLayout.LayoutParams.MATCH_PARENT
-        ));
-
-        mLayout.addView(createMenuButton());
+        // touches that miss the on-screen controls reach mSurface
+        controlsOverlay = ControlsOverlay.attach(this, gameInput, createControlsOptions());
         hideSystemUI();
+    }
 
-        if (game.showControls) {
-            showControls(inputControlsManager.getProfile(game.controlsProfile));
-        }
+    /* the same side buttons, editor, keyboard and menu as the other native games,
+     * plus this engine's own settings */
+    private ControlsOverlay.Options createControlsOptions() {
+        ControlsOverlay.Options options = new ControlsOverlay.Options();
+        options.gameKey = game.id;
+        options.defaultProfileId = DEFAULT_PROFILE_ID;
+        options.startHidden = !game.showControls;
+        options.onExit = this::exitGame;
+        options.menuItemsTitle = "KiriKiri2";
+        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.html5_touch_input), () -> game.touchInput, () -> {
+            game.touchInput = !game.touchInput;
+            game.save(this);
+            if (gameInput != null) gameInput.setTouchInputEnabled(game.touchInput);
+            AppUtils.showToast(this, game.touchInput ? R.string.html5_touch_input_on : R.string.html5_touch_input_off);
+        }));
+        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.krkr_virtual_mouse), () -> game.virtualMouse, () -> {
+            game.virtualMouse = !game.virtualMouse;
+            game.save(this);
+            if (gameInput != null) gameInput.setVirtualMouseEnabled(game.virtualMouse);
+            AppUtils.showToast(this, game.virtualMouse ? R.string.krkr_virtual_mouse_on : R.string.krkr_virtual_mouse_off);
+        }));
+        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.krkr_show_fps), () -> game.showFps, () -> {
+            game.showFps = !game.showFps;
+            game.save(this);
+            AppUtils.showToast(this, R.string.mkxp_restart_required);
+        }));
+        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.krkr_force_default_font), () -> game.forceDefaultFont, () -> {
+            game.forceDefaultFont = !game.forceDefaultFont;
+            game.save(this);
+            AppUtils.showToast(this, R.string.mkxp_restart_required);
+        }));
+        return options;
     }
 
     private String[] buildLaunchArguments(KrkrGame g) {
@@ -299,129 +305,6 @@ public class KrkrGameActivity extends SDLActivity {
             completeDialog(activeDialog, -1, "");
         }
         super.onPause();
-    }
-
-    private View createMenuButton() {
-        int size = (int) UnitUtils.dpToPx(40);
-        int margin = (int) UnitUtils.dpToPx(8);
-        ImageView button = new ImageView(this);
-        button.setImageResource(R.drawable.icon_list_item_menu_white);
-        button.setBackgroundResource(R.drawable.html5_floating_button_background);
-        button.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        button.setPadding(margin, margin, margin, margin);
-        button.setAlpha(0.6f);
-        button.setFocusable(false);
-        button.setContentDescription(getString(R.string.menu_button));
-        button.setOnClickListener(this::showGameMenu);
-
-        RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(size, size);
-        params.addRule(RelativeLayout.ALIGN_PARENT_TOP);
-        params.addRule(RelativeLayout.ALIGN_PARENT_END);
-        params.setMargins(margin, margin, margin, margin);
-        button.setLayoutParams(params);
-        return button;
-    }
-
-    private void showGameMenu(View anchor) {
-        PopupMenu popupMenu = new PopupMenu(this, anchor);
-        Menu menu = popupMenu.getMenu();
-        boolean controlsVisible = inputControlsView.getVisibility() == View.VISIBLE;
-        menu.add(0, MENU_CONTROLS, 0, controlsVisible ? R.string.html5_hide_gamepad : R.string.html5_show_gamepad);
-        menu.add(0, MENU_CONTROLS_PROFILE, 0, R.string.html5_gamepad_profile);
-        menu.add(0, MENU_TOUCH_INPUT, 0, R.string.html5_touch_input).setCheckable(true).setChecked(game.touchInput);
-        menu.add(0, MENU_VIRTUAL_MOUSE, 0, R.string.krkr_virtual_mouse).setCheckable(true).setChecked(game.virtualMouse);
-        menu.add(0, MENU_SHOW_FPS, 0, R.string.krkr_show_fps).setCheckable(true).setChecked(game.showFps);
-        menu.add(0, MENU_FORCE_FONT, 0, R.string.krkr_force_default_font).setCheckable(true).setChecked(game.forceDefaultFont);
-        menu.add(0, MENU_EXIT, 0, R.string.exit);
-
-        popupMenu.setOnMenuItemClickListener((item) -> {
-            switch (item.getItemId()) {
-                case MENU_CONTROLS:
-                    if (controlsVisible) {
-                        hideControls();
-                    }
-                    else {
-                        ControlsProfile profile = inputControlsManager.getProfile(game.controlsProfile);
-                        if (profile != null) showControls(profile);
-                        else showProfileDialog();
-                    }
-                    break;
-                case MENU_CONTROLS_PROFILE:
-                    showProfileDialog();
-                    break;
-                case MENU_TOUCH_INPUT:
-                    game.touchInput = !game.touchInput;
-                    game.save(this);
-                    if (gameInput != null) gameInput.setTouchInputEnabled(game.touchInput);
-                    AppUtils.showToast(this, game.touchInput ? R.string.html5_touch_input_on : R.string.html5_touch_input_off);
-                    break;
-                case MENU_VIRTUAL_MOUSE:
-                    game.virtualMouse = !game.virtualMouse;
-                    game.save(this);
-                    if (gameInput != null) gameInput.setVirtualMouseEnabled(game.virtualMouse);
-                    AppUtils.showToast(this, game.virtualMouse ? R.string.krkr_virtual_mouse_on : R.string.krkr_virtual_mouse_off);
-                    break;
-                case MENU_SHOW_FPS:
-                    game.showFps = !game.showFps;
-                    game.save(this);
-                    AppUtils.showToast(this, R.string.mkxp_restart_required);
-                    break;
-                case MENU_FORCE_FONT:
-                    game.forceDefaultFont = !game.forceDefaultFont;
-                    game.save(this);
-                    AppUtils.showToast(this, R.string.mkxp_restart_required);
-                    break;
-                case MENU_EXIT:
-                    exitGame();
-                    break;
-            }
-            return true;
-        });
-        popupMenu.setOnDismissListener((m) -> hideSystemUI());
-        popupMenu.show();
-    }
-
-    private void showProfileDialog() {
-        final ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles();
-        if (profiles.isEmpty()) {
-            AppUtils.showToast(this, R.string.html5_no_gamepad_profiles);
-            return;
-        }
-
-        String[] names = new String[profiles.size()];
-        int selected = -1;
-        for (int i = 0; i < profiles.size(); i++) {
-            names[i] = profiles.get(i).getName();
-            if (profiles.get(i).id == game.controlsProfile) selected = i;
-        }
-
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(R.string.html5_gamepad_profile)
-            .setSingleChoiceItems(names, selected, (dialog, which) -> {
-                dialog.dismiss();
-                showControls(profiles.get(which));
-            })
-            .setOnDismissListener((d) -> hideSystemUI())
-            .show();
-    }
-
-    private void showControls(ControlsProfile profile) {
-        if (profile == null) return;
-        inputControlsView.setProfile(profile);
-        inputControlsView.setVisibility(View.VISIBLE);
-        inputControlsView.invalidate();
-        if (game.controlsProfile != profile.id || !game.showControls) {
-            game.controlsProfile = profile.id;
-            game.showControls = true;
-            game.save(this);
-        }
-    }
-
-    private void hideControls() {
-        inputControlsView.setVisibility(View.GONE);
-        inputControlsView.setProfile(null);
-        game.showControls = false;
-        game.save(this);
     }
 
     private void hideSystemUI() {

@@ -77,8 +77,10 @@ public final class ControlsOverlay {
         /** D-pads send only one direction at a time */
         public boolean fourWayDpad = false;
         public List<KeyAction> menuActions = new ArrayList<>();
-        /** shown before "Exit game" */
+        /** the engine's own settings, shown before "Exit game" */
         public List<MenuItem> menuItems = new ArrayList<>();
+        /** when set, menuItems go in a submenu with this title (e.g. the engine name) */
+        public String menuItemsTitle;
         /** what "Exit game" does; null ends the process (a runtime APK runs one game) */
         public Runnable onExit;
     }
@@ -332,9 +334,11 @@ public final class ControlsOverlay {
             Menu keys = menu.addSubMenu(3, 0, 7, "Game keys");
             for (int i = 0; i < options.menuActions.size(); i++) keys.add(0, i, i, options.menuActions.get(i).label);
         }
+        Menu itemsMenu = options.menuItemsTitle != null && !options.menuItems.isEmpty()
+            ? menu.addSubMenu(5, 0, 8, options.menuItemsTitle) : menu;
         for (int i = 0; i < options.menuItems.size(); i++) {
             MenuItem item = options.menuItems.get(i);
-            android.view.MenuItem added = menu.add(4, i, 8, item.label);
+            android.view.MenuItem added = itemsMenu.add(4, i, 8, item.label);
             if (item.checked != null) added.setCheckable(true).setChecked(item.checked.get());
         }
         menu.add(2, MENU_EXIT, 9, "Exit game");

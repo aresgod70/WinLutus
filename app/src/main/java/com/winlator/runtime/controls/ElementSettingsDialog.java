@@ -49,6 +49,7 @@ final class ElementSettingsDialog {
     private final Binding[] bindingValues;
     private final String[] bindingLabels;
     private LinearLayout bindingsBox;
+    private LinearLayout typeOptionsBox;
     private View colorPreview;
 
     ElementSettingsDialog(Context context, InputControlsView view, ControlElement element, Listener listener) {
@@ -100,6 +101,12 @@ final class ElementSettingsDialog {
         root.addView(bindingsBox);
         fillBindings();
 
+        // dead zone and spacing of D-pads and sticks
+        typeOptionsBox = new LinearLayout(context);
+        typeOptionsBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(typeOptionsBox);
+        fillTypeOptions();
+
         typeSpinner.setOnItemSelectedListener(new SimpleItemListener(position -> {
             if (TYPES[position] == element.getType()) return;
             element.setType(TYPES[position]);
@@ -110,6 +117,7 @@ final class ElementSettingsDialog {
                 element.setBindingAt(3, Binding.KEY_LEFT);
             }
             fillBindings();
+            fillTypeOptions();
             changed();
         }));
 
@@ -139,17 +147,9 @@ final class ElementSettingsDialog {
         }));
         root.addView(shapeSpinner);
 
-        // size, width, height, opacity
+        // size, opacity
         root.addView(slider("Size", 25, 300, Math.round(element.getScale() * 100), "%", v -> {
             element.setScale(v / 100f);
-            changed();
-        }));
-        root.addView(slider("Width", 25, 300, Math.round(element.getWidthScale() * 100), "%", v -> {
-            element.setWidthScale(v / 100f);
-            changed();
-        }));
-        root.addView(slider("Height", 25, 300, Math.round(element.getHeightScale() * 100), "%", v -> {
-            element.setHeightScale(v / 100f);
             changed();
         }));
         root.addView(slider("Opacity", 5, 100, Math.round(element.getOpacity() * 100), "%", v -> {
@@ -242,6 +242,27 @@ final class ElementSettingsDialog {
                 changed();
             }));
             bindingsBox.addView(spinner);
+        }
+    }
+
+    private void fillTypeOptions() {
+        typeOptionsBox.removeAllViews();
+        ControlElement.Type type = element.getType();
+        if (type == ControlElement.Type.D_PAD) {
+            typeOptionsBox.addView(slider("Dead zone", 5, 65, Math.round(element.getDpadDeadZone() * 100), "%", v -> {
+                element.setDpadDeadZone(v / 100f);
+                changed();
+            }));
+            typeOptionsBox.addView(slider("Spacing", 0, 100, Math.round(element.getDpadSeparation() * 100), "%", v -> {
+                element.setDpadSeparation(v / 100f);
+                changed();
+            }));
+        }
+        else if (type == ControlElement.Type.STICK) {
+            typeOptionsBox.addView(slider("Dead zone", 0, 90, Math.round(element.getStickDeadZone() * 100), "%", v -> {
+                element.setStickDeadZone(v / 100f);
+                changed();
+            }));
         }
     }
 

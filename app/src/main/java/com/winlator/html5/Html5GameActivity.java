@@ -175,6 +175,7 @@ public class Html5GameActivity extends AppCompatActivity {
         options.defaultProfileId = DEFAULT_PROFILE_ID;
         options.startHidden = !game.showControls;
         options.onExit = this::finish;
+        options.menuItemsTitle = game.engine.title;
         options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.html5_touch_input), () -> game.touchInput, () -> {
             game.touchInput = !game.touchInput;
             game.save(this);

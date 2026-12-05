@@ -82,6 +82,7 @@ public class ControlElement {
     private int color = 0;
     private float dpadSeparation = 0.0f;
     private float dpadDeadZone = DPAD_DEAD_ZONE;
+    private float stickDeadZone = STICK_DEAD_ZONE;
     private short x;
     private short y;
     private int currentPointerId = -1;
@@ -138,6 +139,7 @@ public class ControlElement {
         range = null;
         dpadSeparation = 0.0f;
         dpadDeadZone = DPAD_DEAD_ZONE;
+        stickDeadZone = STICK_DEAD_ZONE;
         propertyFlags.unset(FLAG_DPAD_FOUR_WAY);
         propertyFlags.set(FLAG_BOUNDING_BOX_NEEDS_UPDATE);
     }
@@ -287,6 +289,14 @@ public class ControlElement {
 
     public void setDpadDeadZone(float dpadDeadZone) {
         this.dpadDeadZone = Mathf.clamp(dpadDeadZone, 0.05f, 0.65f);
+    }
+
+    public float getStickDeadZone() {
+        return stickDeadZone;
+    }
+
+    public void setStickDeadZone(float stickDeadZone) {
+        this.stickDeadZone = Mathf.clamp(stickDeadZone, 0.0f, 0.9f);
     }
 
     public boolean isDpadFourWay() {
@@ -723,6 +733,16 @@ public class ControlElement {
                 paint.setStyle(Paint.Style.STROKE);
                 paint.setColor(oldColor);
                 canvas.drawCircle(thumbstickX, thumbstickY, thumbRadius + strokeWidth * 0.5f, paint);
+
+                // dead zone guide while selected in edit mode
+                if (inputControlsView.isEditMode() && propertyFlags.isSet(FLAG_SELECTED) && stickDeadZone > 0) {
+                    float oldStroke = paint.getStrokeWidth();
+                    paint.setColor(ColorUtils.setAlphaComponent(oldColor, Math.max(40, Color.alpha(oldColor) / 2)));
+                    paint.setStrokeWidth(strokeWidth * 0.6f);
+                    canvas.drawCircle(cx, cy, boundingBox.height() * 0.5f * stickDeadZone, paint);
+                    paint.setColor(oldColor);
+                    paint.setStrokeWidth(oldStroke);
+                }
                 break;
             }
             case TRACKPAD: {
@@ -874,6 +894,7 @@ public class ControlElement {
                 if (dpadDeadZone != DPAD_DEAD_ZONE) elementJSONObject.put("dpadDeadZone", Float.valueOf(dpadDeadZone));
                 if (propertyFlags.isSet(FLAG_DPAD_FOUR_WAY)) elementJSONObject.put("dpadFourWay", true);
             }
+            if (type == Type.STICK && stickDeadZone != STICK_DEAD_ZONE) elementJSONObject.put("stickDeadZone", Float.valueOf(stickDeadZone));
             if (propertyFlags.isSet(FLAG_MOUSE_MOVE_MODE)) elementJSONObject.put("mouseMoveMode", true);
 
             return elementJSONObject;
@@ -981,15 +1002,17 @@ public class ControlElement {
                     Binding binding = getBindingAt(i);
                     if (binding.isGamepad()) {
                         float magnitude = Math.abs(value);
-                        if (magnitude < STICK_DEAD_ZONE) value = 0;
+                        if (magnitude < stickDeadZone) value = 0;
                         else {
-                            value = Mathf.clamp((magnitude - STICK_DEAD_ZONE) / (1.0f - STICK_DEAD_ZONE) * Mathf.sign(value), -1, 1);
+                            value = Mathf.clamp((magnitude - stickDeadZone) / (1.0f - stickDeadZone) * Mathf.sign(value), -1, 1);
                         }
                         inputControlsView.handleInputEvent(binding, true, value);
                         this.states[i] = true;
                     }
                     else {
-                        final boolean[] states = {deltaY <= -STICK_DEAD_ZONE, deltaX >= STICK_DEAD_ZONE, deltaY >= STICK_DEAD_ZONE, deltaX <= -STICK_DEAD_ZONE};
+                        // keys need at least a small push, or every touch would press one
+                        float keyDeadZone = Math.max(stickDeadZone, STICK_DEAD_ZONE);
+                        final boolean[] states = {deltaY <= -keyDeadZone, deltaX >= keyDeadZone, deltaY >= keyDeadZone, deltaX <= -keyDeadZone};
                         boolean state = binding.isMouseMove() ? (states[i] || states[(i+2)%4]) : states[i];
                         inputControlsView.handleInputEvent(binding, state, value);
                         this.states[i] = state;

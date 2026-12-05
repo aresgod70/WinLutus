@@ -6,10 +6,9 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 
-import com.winlator.inputcontrols.Binding;
-import com.winlator.inputcontrols.ExternalController;
-import com.winlator.inputcontrols.GamepadState;
-import com.winlator.widget.InputControlsView;
+import com.winlator.runtime.controls.Binding;
+import com.winlator.runtime.controls.GameInputTarget;
+import com.winlator.runtime.controls.GamepadState;
 
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLControllerManager;
@@ -20,23 +19,23 @@ import org.libsdl.app.SDLControllerManager;
  * - Gamepad bindings -> virtual SDL GameController (SDLControllerManager)
  * - Unhandled touches -> single-finger SDL touch, two-finger tap -> Escape (Cancel/Menu)
  */
-class MkxpGameInput implements InputControlsView.InputTarget {
+class MkxpGameInput extends GameInputTarget {
     private static final int VIRTUAL_JOY_ID = 0x57494E4C; // "WINL"
     private static final int VIRTUAL_TOUCH_DEV_ID = 1;
     private static final long TWO_FINGER_TAP_TIME = 400;
     private static final float TWO_FINGER_TAP_SLOP = 40;
 
     private static final int[][] GAMEPAD_BUTTON_MAP = {
-        {ExternalController.IDX_BUTTON_A, KeyEvent.KEYCODE_BUTTON_A},
-        {ExternalController.IDX_BUTTON_B, KeyEvent.KEYCODE_BUTTON_B},
-        {ExternalController.IDX_BUTTON_X, KeyEvent.KEYCODE_BUTTON_X},
-        {ExternalController.IDX_BUTTON_Y, KeyEvent.KEYCODE_BUTTON_Y},
-        {ExternalController.IDX_BUTTON_L1, KeyEvent.KEYCODE_BUTTON_L1},
-        {ExternalController.IDX_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R1},
-        {ExternalController.IDX_BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_SELECT},
-        {ExternalController.IDX_BUTTON_START, KeyEvent.KEYCODE_BUTTON_START},
-        {ExternalController.IDX_BUTTON_L3, KeyEvent.KEYCODE_BUTTON_THUMBL},
-        {ExternalController.IDX_BUTTON_R3, KeyEvent.KEYCODE_BUTTON_THUMBR}
+        {BUTTON_A, KeyEvent.KEYCODE_BUTTON_A},
+        {BUTTON_B, KeyEvent.KEYCODE_BUTTON_B},
+        {BUTTON_X, KeyEvent.KEYCODE_BUTTON_X},
+        {BUTTON_Y, KeyEvent.KEYCODE_BUTTON_Y},
+        {BUTTON_L1, KeyEvent.KEYCODE_BUTTON_L1},
+        {BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R1},
+        {BUTTON_SELECT, KeyEvent.KEYCODE_BUTTON_SELECT},
+        {BUTTON_START, KeyEvent.KEYCODE_BUTTON_START},
+        {BUTTON_L3, KeyEvent.KEYCODE_BUTTON_THUMBL},
+        {BUTTON_R3, KeyEvent.KEYCODE_BUTTON_THUMBR}
     };
 
     private final View surfaceView;
@@ -82,6 +81,12 @@ class MkxpGameInput implements InputControlsView.InputTarget {
         int keyCode = toAndroidKeyCode(binding);
         if (keyCode == KeyEvent.KEYCODE_UNKNOWN) return;
         sendNativeKey(keyCode, pressed);
+    }
+
+    /** keys from the on-screen keyboard */
+    @Override
+    public void sendKey(int keyCode, boolean pressed) {
+        if (isSdlReady()) sendNativeKey(keyCode, pressed);
     }
 
     void sendTapKey(int keyCode) {

@@ -283,6 +283,7 @@ public class ControlsProfile implements Comparable<ControlsProfile>, GamepadSlot
                     if (elementJSONObject.has("color")) element.setColor(elementJSONObject.getInt("color"));
                     if (elementJSONObject.has("dpadSeparation")) element.setDpadSeparation((float)elementJSONObject.getDouble("dpadSeparation"));
                     if (elementJSONObject.has("dpadDeadZone")) element.setDpadDeadZone((float)elementJSONObject.getDouble("dpadDeadZone"));
+                    if (elementJSONObject.has("stickDeadZone")) element.setStickDeadZone((float)elementJSONObject.getDouble("stickDeadZone"));
                     if (elementJSONObject.has("dpadFourWay")) element.setDpadFourWay(elementJSONObject.getBoolean("dpadFourWay"));
                 }
 
