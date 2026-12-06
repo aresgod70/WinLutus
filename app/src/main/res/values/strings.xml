@@ -52,6 +52,7 @@
     <string name="new_profile">New Profile</string>
     <string name="name">Name</string>
     <string name="ok">OK</string>
+    <string name="save">Save</string>
     <string name="cancel">Cancel</string>
     <string name="untitled">Untitled</string>
     <string name="no_profile_selected">No profile selected</string>

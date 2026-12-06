@@ -45,6 +45,7 @@ public class ShortcutSettingsDialog extends ContentDialog {
         this.shortcut = shortcut;
         setTitle(shortcut.name);
         setIcon(R.drawable.icon_settings);
+        showTitleSaveButton(true);
 
         createContentView();
     }

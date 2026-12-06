@@ -209,43 +209,47 @@ public class ContainerDetailFragment extends Fragment {
             if (tabResId == R.id.LLTabAdvanced) if ((byte)sWinVersion.getTag() == -1) WinVersions.loadSpinner(container, sWinVersion);
         }, R.id.LLTabWineConfiguration, R.id.LLTabWinComponents, R.id.LLTabEnvVars, R.id.LLTabDrives, R.id.LLTabAdvanced);
 
-        view.findViewById(R.id.BTConfirm).setOnClickListener((v) -> {
-            try {
-                if (isEditMode()) {
-                    updateContainerFromUI(container, view);
-                    container.saveData();
-                    saveWineRegistryKeys(view);
-
-                    if (container.getGraphicsDriver().equals(GraphicsDrivers.VORTEK) && VortekConfigDialog.isRequireRestart(container.getGraphicsDriverConfig(), graphicsDriverPicker.getGraphicsDriverConfig())) {
-                        ContentDialog.confirm(context, R.string.the_settings_have_been_changed_do_you_want_to_restart_the_app, () -> AppUtils.restartApplication(context));
-                    }
-
-                    getActivity().onBackPressed();
-                }
-                else {
-                    Container dummyContainer = new Container(0);
-                    updateContainerFromUI(dummyContainer, view);
-                    JSONObject data = dummyContainer.getData();
-
-                    String wineVersion = sWineVersion.getSelectedItem().toString();
-                    if (!wineVersion.isEmpty()) {
-                        data.put("wineVersion", wineVersion);
-                    }
-
-                    preloaderDialog.show(R.string.creating_container);
-                    manager.createContainerAsync(data, (newContainer) -> {
-                        if (newContainer != null) {
-                            this.container = newContainer;
-                            saveWineRegistryKeys(view);
-                        }
-                        preloaderDialog.close();
-                        getActivity().onBackPressed();
-                    });
-                }
-            }
-            catch (JSONException e) {}
-        });
         return view;
+    }
+
+    private void saveContainer() {
+        final Context context = getContext();
+        final View view = getView();
+        if (context == null || view == null) return;
+        try {
+            if (isEditMode()) {
+                updateContainerFromUI(container, view);
+                container.saveData();
+                saveWineRegistryKeys(view);
+
+                if (container.getGraphicsDriver().equals(GraphicsDrivers.VORTEK) && VortekConfigDialog.isRequireRestart(container.getGraphicsDriverConfig(), graphicsDriverPicker.getGraphicsDriverConfig())) {
+                    ContentDialog.confirm(context, R.string.the_settings_have_been_changed_do_you_want_to_restart_the_app, () -> AppUtils.restartApplication(context));
+                }
+
+                getActivity().onBackPressed();
+            }
+            else {
+                Container dummyContainer = new Container(0);
+                updateContainerFromUI(dummyContainer, view);
+                JSONObject data = dummyContainer.getData();
+
+                String wineVersion = sWineVersion.getSelectedItem().toString();
+                if (!wineVersion.isEmpty()) {
+                    data.put("wineVersion", wineVersion);
+                }
+
+                preloaderDialog.show(R.string.creating_container);
+                manager.createContainerAsync(data, (newContainer) -> {
+                    if (newContainer != null) {
+                        this.container = newContainer;
+                        saveWineRegistryKeys(view);
+                    }
+                    preloaderDialog.close();
+                    getActivity().onBackPressed();
+                });
+            }
+        }
+        catch (JSONException e) {}
     }
 
     @Override
@@ -257,7 +261,11 @@ public class ContainerDetailFragment extends Fragment {
     public boolean onOptionsItemSelected(MenuItem menuItem) {
         MainActivity activity = (MainActivity)getActivity();
         int itemId = menuItem.getItemId();
-        if (itemId == R.id.menu_item_export) {
+        if (itemId == R.id.menu_item_save) {
+            saveContainer();
+            return true;
+        }
+        else if (itemId == R.id.menu_item_export) {
             if (isEditMode()) {
                 Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
