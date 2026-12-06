@@ -804,6 +804,7 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
             private final TextView title;
             private final TextView subtitle;
             private final TextView leftBadge;
+            private final TextView bottomBadge;
             private final View SelectItem;
 
             private ViewHolder(View view) {
@@ -816,6 +817,7 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
                 this.title = view.findViewById(R.id.TVTitle);
                 this.subtitle = view.findViewById(R.id.TVSubtitle);
                 this.leftBadge = view.findViewById(R.id.TVMissing);
+                this.bottomBadge = view.findViewById(R.id.TVBottomBadge);
                 this.runButton = view.findViewById(R.id.BTRun);
                 this.menuButton = view.findViewById(R.id.BTMenu);
                 this.SelectItem = view.findViewById(R.id.item_select);
@@ -941,12 +943,21 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
             String containerName = item.container != null && item.container.getName() != null ? item.container.getName() : "";
             String wineVer = item.container != null && item.container.getWineVersion() != null ? item.container.getWineVersion() : "";
             if (holder.leftBadge != null) {
-                holder.leftBadge.setBackgroundResource(R.drawable.native_game_badge_bg);
-                holder.leftBadge.setText(containerName);
-                holder.leftBadge.setVisibility(containerName.isEmpty() ? View.GONE : View.VISIBLE);
+                holder.leftBadge.setVisibility(View.GONE);
             }
-            holder.subtitle.setText(wineVer);
-            holder.subtitle.setVisibility(wineVer.isEmpty() ? View.GONE : View.VISIBLE);
+            if (isGridCard) {
+                holder.subtitle.setText(containerName);
+                holder.subtitle.setVisibility(containerName.isEmpty() ? View.GONE : View.VISIBLE);
+                if (holder.bottomBadge != null) {
+                    holder.bottomBadge.setText(wineVer);
+                    holder.bottomBadge.setVisibility(wineVer.isEmpty() ? View.GONE : View.VISIBLE);
+                }
+            }
+            else {
+                String listSubtitle = !wineVer.isEmpty() ? (containerName + " · " + wineVer) : containerName;
+                holder.subtitle.setText(listSubtitle);
+                holder.subtitle.setVisibility(listSubtitle.isEmpty() ? View.GONE : View.VISIBLE);
+            }
 
             if (holder.runButton != null) {
                 holder.runButton.setImageResource(isDirectory ? R.drawable.icon_open : R.drawable.icon_run);
