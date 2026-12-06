@@ -7,6 +7,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -21,6 +22,7 @@ import android.view.MenuInflater;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -33,6 +35,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.winlator.container.Container;
@@ -92,7 +95,7 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
     public void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         viewStyle = ViewStyle.valueOf(preferences.getString("shortcuts_view_style", "GRID"));
-        filterText = preferences.getString("shortcuts_filter_text", "").toLowerCase(Locale.ENGLISH);
+        filterText = "";
     }
 
     @Override
@@ -112,11 +115,10 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
             etFilter.setHint(R.string.native_games_filter_hint);
             etFilter.setSingleLine(true);
 
-            String savedFilterText = preferences.getString("shortcuts_filter_text", "");
-            etFilter.setText(savedFilterText);
+            etFilter.setText("");
 
             if (btClearFilter != null) {
-                btClearFilter.setVisibility(!savedFilterText.isEmpty() ? View.VISIBLE : View.GONE);
+                btClearFilter.setVisibility(View.GONE);
                 btClearFilter.setOnClickListener((v) -> etFilter.setText(""));
             }
 
@@ -128,7 +130,6 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
                 public void onTextChanged(CharSequence s, int start, int before, int count) {
                     filterText = s != null ? s.toString().trim().toLowerCase(Locale.ENGLISH) : "";
                     if (btClearFilter != null) btClearFilter.setVisibility(s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
-                    preferences.edit().putString("shortcuts_filter_text", s != null ? s.toString() : "").apply();
                     refreshContent();
                 }
 
@@ -138,7 +139,7 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         }
 
         if (llFilter != null) {
-            llFilter.setVisibility(View.VISIBLE);
+            llFilter.setVisibility(View.GONE);
         }
 
         view.findViewById(R.id.BTSelectAll).setOnClickListener((v) -> {
@@ -248,8 +249,8 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
             if (adapter != null) adapter.notifyItemRangeChanged(0, displayedShortcuts.size(), PAYLOAD_SELECTION);
             return true;
         }
-        if (etFilter != null && etFilter.length() > 0) {
-            etFilter.setText("");
+        if (llFilter != null && llFilter.getVisibility() == View.VISIBLE) {
+            showFilterShortcuts();
             return true;
         }
         return super.onBackPressed();
@@ -264,6 +265,12 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
     @Override
     public void onCreateOptionsMenu(Menu menu, MenuInflater menuInflater) {
         menuInflater.inflate(R.menu.shortcuts_menu, menu);
+        MenuItem filterItem = menu.findItem(R.id.menu_item_filter);
+        if (filterItem != null && filterItem.getIcon() != null) {
+            Drawable icon = DrawableCompat.wrap(filterItem.getIcon().mutate());
+            DrawableCompat.setTint(icon, Color.WHITE);
+            filterItem.setIcon(icon);
+        }
         updateViewStyleMenuTitle(menu.findItem(R.id.menu_item_view_style));
     }
 
@@ -298,7 +305,11 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
     @Override
     public boolean onOptionsItemSelected(MenuItem menuItem) {
         int itemId = menuItem.getItemId();
-        if (itemId == R.id.menu_item_view_style) {
+        if (itemId == R.id.menu_item_filter) {
+            showFilterShortcuts();
+            return true;
+        }
+        else if (itemId == R.id.menu_item_view_style) {
             setViewStyle(viewStyle == ViewStyle.GRID ? ViewStyle.LIST : ViewStyle.GRID);
             preferences.edit().putString("shortcuts_view_style", viewStyle.name()).apply();
             updateViewStyleMenuTitle(menuItem);
@@ -599,14 +610,21 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
                 llFilter.setVisibility(View.GONE);
                 etFilter.setText("");
                 filterText = "";
-                preferences.edit().putBoolean("shortcuts_filter_visible", false).apply();
+                etFilter.clearFocus();
+                Context context = getContext();
+                if (context != null) {
+                    InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) imm.hideSoftInputFromWindow(etFilter.getWindowToken(), 0);
+                }
                 refreshContent();
             }
             else {
                 llFilter.setVisibility(View.VISIBLE);
                 etFilter.requestFocus();
-                preferences.edit().putBoolean("shortcuts_filter_visible", true).apply();
-                AppUtils.showKeyboard((AppCompatActivity)getActivity());
+                Activity activity = getActivity();
+                if (activity instanceof AppCompatActivity) {
+                    AppUtils.showKeyboard((AppCompatActivity) activity);
+                }
             }
         }
     }

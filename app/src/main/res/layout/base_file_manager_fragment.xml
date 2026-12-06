@@ -1,88 +1,91 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
-
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/RecyclerView"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:scrollbars="vertical"
-        android:paddingBottom="100dp"
-        android:clipToPadding="false"
-        app:layoutManager="LinearLayoutManager" />
-
-    <TextView
-        android:id="@+id/TVEmptyText"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:gravity="center"
-        android:text="@string/no_items_to_display"
-        android:textSize="24sp"
-        android:visibility="gone" />
-
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/BTPaste"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="right|bottom"
-        android:tint="#ffffff"
-        android:src="@drawable/icon_paste"
-        android:layout_margin="16dp"
-        android:layout_marginBottom="100dp"
-        android:visibility="gone" />
+    android:layout_height="match_parent"
+    android:orientation="vertical">
 
     <LinearLayout
+        android:id="@+id/LLFilter"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:orientation="vertical"
-        android:layout_marginBottom="10dp">
+        android:minHeight="48dp"
+        android:layout_marginStart="12dp"
+        android:layout_marginEnd="12dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="4dp"
+        android:background="@drawable/floating_filter_background"
+        android:elevation="6dp"
+        android:padding="4dp"
+        android:gravity="center_vertical"
+        android:visibility="gone">
 
-        <LinearLayout
-            android:id="@+id/LLFilter"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:minHeight="48dp"
-            android:layout_margin="16dp"
-            android:background="@drawable/floating_filter_background"
-            android:elevation="6dp"
-            android:padding="4dp"
+        <EditText
+            android:id="@+id/ETFilter"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
             android:gravity="center_vertical"
-            android:visibility="gone">
+            android:hint="@string/filter"
+            android:inputType="text"
+            android:background="@null"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:textColor="#FFFFFF"
+            android:importantForAutofill="no" />
 
-            <EditText
-                android:id="@+id/ETFilter"
-                android:layout_width="0dp"
-                android:layout_height="40dp"
-                android:layout_weight="1"
-                android:gravity="center_vertical"
-                android:hint="@string/filter"
-                android:inputType="text"
-                android:background="@null"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
-                android:textColor="#FFFFFF"
-                android:importantForAutofill="no" />
+        <ImageView
+            android:id="@+id/remove_button"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:padding="4dp"
+            android:src="@drawable/remove_button"
+            android:background="?selectableItemBackgroundBorderless"
+            android:visibility="gone"
+            android:contentDescription="@string/clear_filter"/>
+    </LinearLayout>
 
-            <ImageView
-                android:id="@+id/remove_button"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:padding="4dp"
-                android:src="@drawable/remove_button"
-                android:background="?selectableItemBackgroundBorderless"
-                android:visibility="gone"
-                android:contentDescription="@string/clear_filter"/>
-        </LinearLayout>
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/RecyclerView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scrollbars="vertical"
+            android:paddingBottom="100dp"
+            android:clipToPadding="false"
+            app:layoutManager="LinearLayoutManager" />
+
+        <TextView
+            android:id="@+id/TVEmptyText"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:gravity="center"
+            android:text="@string/no_items_to_display"
+            android:textSize="24sp"
+            android:visibility="gone" />
+
+        <com.google.android.material.floatingactionbutton.FloatingActionButton
+            android:id="@+id/BTPaste"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="right|bottom"
+            android:tint="#ffffff"
+            android:src="@drawable/icon_paste"
+            android:layout_margin="16dp"
+            android:layout_marginBottom="100dp"
+            android:visibility="gone" />
 
         <LinearLayout
             android:id="@+id/LLSelectionOptions"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_gravity="end"
-            android:layout_marginEnd="12dp"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="12dp"
+            android:layout_marginBottom="10dp"
             android:orientation="horizontal"
             android:padding="4dp"
             android:gravity="center_vertical"
@@ -138,7 +141,5 @@
                 android:scaleType="centerInside"
                 android:contentDescription="@string/remove" />
         </LinearLayout>
-
-
-    </LinearLayout>
-</FrameLayout>
+    </FrameLayout>
+</LinearLayout>

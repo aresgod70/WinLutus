@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -17,6 +18,7 @@ import android.view.MenuInflater;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
@@ -27,6 +29,8 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.drawable.DrawableCompat;
 import androidx.fragment.app.FragmentActivity;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -80,6 +84,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
     private List<NativeGameEntry> allGames = new ArrayList<>();
     private List<NativeGameEntry> games = new ArrayList<>();
     private View selectionOptions;
+    private View llFilter;
     private EditText etFilter;
     private String filterText = "";
 
@@ -350,11 +355,11 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
         selectionOptions = view.findViewById(R.id.LLSelectionOptions);
-        View filter = view.findViewById(R.id.LLFilter);
+        llFilter = view.findViewById(R.id.LLFilter);
         etFilter = view.findViewById(R.id.ETFilter);
         final View btClearFilter = view.findViewById(R.id.remove_button);
-        if (filter != null) {
-            filter.setVisibility(View.VISIBLE);
+        if (llFilter != null) {
+            llFilter.setVisibility(View.GONE);
         }
         if (etFilter != null) {
             Context context = getContext();
@@ -486,8 +491,8 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             updateSelection();
             return true;
         }
-        if (etFilter != null && etFilter.length() > 0) {
-            etFilter.setText("");
+        if (llFilter != null && llFilter.getVisibility() == View.VISIBLE) {
+            toggleFilter();
             return true;
         }
         return super.onBackPressed();
@@ -496,6 +501,12 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
     @Override
     public void onCreateOptionsMenu(@NonNull Menu menu, @NonNull MenuInflater menuInflater) {
         menuInflater.inflate(R.menu.html5_games_menu, menu);
+        MenuItem filterItem = menu.findItem(R.id.menu_item_filter);
+        if (filterItem != null && filterItem.getIcon() != null) {
+            Drawable icon = DrawableCompat.wrap(filterItem.getIcon().mutate());
+            DrawableCompat.setTint(icon, Color.WHITE);
+            filterItem.setIcon(icon);
+        }
         updateViewStyleMenuTitle(menu.findItem(R.id.menu_item_view_style));
     }
 
@@ -507,7 +518,11 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem menuItem) {
         int itemId = menuItem.getItemId();
-        if (itemId == R.id.menu_item_view_style) {
+        if (itemId == R.id.menu_item_filter) {
+            toggleFilter();
+            return true;
+        }
+        else if (itemId == R.id.menu_item_view_style) {
             setViewStyle(viewStyle == ViewStyle.GRID ? ViewStyle.LIST : ViewStyle.GRID);
             preferences.edit().putString("html5_games_view_style", viewStyle.name()).apply();
             updateViewStyleMenuTitle(menuItem);
@@ -526,6 +541,30 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             return true;
         }
         return super.onOptionsItemSelected(menuItem);
+    }
+
+    private void toggleFilter() {
+        if (llFilter == null || etFilter == null) return;
+        if (llFilter.getVisibility() == View.VISIBLE) {
+            llFilter.setVisibility(View.GONE);
+            etFilter.setText("");
+            filterText = "";
+            etFilter.clearFocus();
+            Context context = getContext();
+            if (context != null) {
+                InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+                if (imm != null) imm.hideSoftInputFromWindow(etFilter.getWindowToken(), 0);
+            }
+            applyFilter();
+        }
+        else {
+            llFilter.setVisibility(View.VISIBLE);
+            etFilter.requestFocus();
+            FragmentActivity activity = getActivity();
+            if (activity instanceof AppCompatActivity) {
+                AppUtils.showKeyboard((AppCompatActivity) activity);
+            }
+        }
     }
 
     private void toggleSelection(int position, NativeGameEntry game) {
