@@ -803,6 +803,7 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
             private final ImageView checkView;
             private final TextView title;
             private final TextView subtitle;
+            private final TextView leftBadge;
             private final View SelectItem;
 
             private ViewHolder(View view) {
@@ -814,6 +815,7 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
                 this.checkView = view.findViewById(R.id.IVCheck);
                 this.title = view.findViewById(R.id.TVTitle);
                 this.subtitle = view.findViewById(R.id.TVSubtitle);
+                this.leftBadge = view.findViewById(R.id.TVMissing);
                 this.runButton = view.findViewById(R.id.BTRun);
                 this.menuButton = view.findViewById(R.id.BTMenu);
                 this.SelectItem = view.findViewById(R.id.item_select);
@@ -936,9 +938,15 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
             }
 
             holder.title.setText(item.name);
-            String containerName = item.container != null ? item.container.getName() : "";
-            String wineVer = item.container != null ? item.container.getWineVersion() : "";
-            holder.subtitle.setText(!isGridCard && !wineVer.isEmpty() ? (containerName + " · " + wineVer) : containerName);
+            String containerName = item.container != null && item.container.getName() != null ? item.container.getName() : "";
+            String wineVer = item.container != null && item.container.getWineVersion() != null ? item.container.getWineVersion() : "";
+            if (holder.leftBadge != null) {
+                holder.leftBadge.setBackgroundResource(R.drawable.native_game_badge_bg);
+                holder.leftBadge.setText(containerName);
+                holder.leftBadge.setVisibility(containerName.isEmpty() ? View.GONE : View.VISIBLE);
+            }
+            holder.subtitle.setText(wineVer);
+            holder.subtitle.setVisibility(wineVer.isEmpty() ? View.GONE : View.VISIBLE);
 
             if (holder.runButton != null) {
                 holder.runButton.setImageResource(isDirectory ? R.drawable.icon_open : R.drawable.icon_run);
