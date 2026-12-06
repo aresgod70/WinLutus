@@ -932,6 +932,51 @@
         (document.head || document.documentElement).appendChild(noCallout);
     }
 
+    // Construct 2's Touch plugin calls preventDefault() on touch pointerdown,
+    // which cancels Chromium's compatibility mouse events so the Mouse plugin
+    // never receives clicks or cursor coordinates on touchscreens. Convert
+    // touch pointers into mousemove/mousedown/mouseup (matching desktop NW.js),
+    // which drives both the Mouse plugin and Touch (useMouseInput) cleanly.
+    function isConstruct2() {
+        return typeof window.cr_createRuntime === "function";
+    }
+
+    var c2TouchDown = false;
+    window.addEventListener("pointerdown", function (event) {
+        if (!isConstruct2() || event.pointerType === "mouse" || !event.isPrimary) return;
+        event.stopImmediatePropagation();
+        c2TouchDown = true;
+        fakeMouse("mousemove", event, 0);
+        fakeMouse("mousedown", event, 1);
+    }, true);
+    window.addEventListener("pointermove", function (event) {
+        if (!isConstruct2() || event.pointerType === "mouse" || !event.isPrimary || !c2TouchDown) return;
+        event.stopImmediatePropagation();
+        fakeMouse("mousemove", event, 1);
+    }, true);
+    ["pointerup", "pointercancel"].forEach(function (type) {
+        window.addEventListener(type, function (event) {
+            if (!isConstruct2() || event.pointerType === "mouse" || !event.isPrimary || !c2TouchDown) return;
+            event.stopImmediatePropagation();
+            c2TouchDown = false;
+            fakeMouse("mouseup", event, 0);
+        }, true);
+    });
+    ["touchstart", "touchmove", "touchend", "touchcancel"].forEach(function (type) {
+        window.addEventListener(type, function (event) {
+            if (isConstruct2()) event.stopImmediatePropagation();
+        }, {capture: true, passive: true});
+    });
+    ["mousedown", "mousemove", "mouseup", "contextmenu"].forEach(function (type) {
+        window.addEventListener(type, function (event) {
+            if (!isConstruct2()) return;
+            var caps = event.sourceCapabilities;
+            if (!event.isTrusted || !caps || !caps.firesTouchEvents) return;
+            event.stopImmediatePropagation();
+            if (type === "contextmenu") event.preventDefault();
+        }, true);
+    });
+
     /* ---------- right click (two-finger tap) ---------- */
 
     // x and y are fractions of the view; the click goes to the element
