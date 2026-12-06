@@ -3,6 +3,7 @@ package com.winlator.contentdialog;
 import android.content.Context;
 import android.view.View;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -45,7 +46,8 @@ public class ShortcutSettingsDialog extends ContentDialog {
         this.shortcut = shortcut;
         setTitle(shortcut.name);
         setIcon(R.drawable.icon_settings);
-        showTitleSaveButton(true);
+        Button btConfirm = findViewById(R.id.BTConfirm);
+        if (btConfirm != null) btConfirm.setText(R.string.save);
 
         createContentView();
     }
