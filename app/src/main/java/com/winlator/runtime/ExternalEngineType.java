@@ -4,7 +4,7 @@ import java.util.Locale;
 
 /**
  * External companion runtime APK definitions for Ren'Py and Godot games.
- * Primary packages use our own com.winlator.runtime.* APKs; compatible
+ * Primary packages use our own com.winlutus.runtime.* APKs; compatible
  * third-party runtimes (Tyranor Ren'Py 8.6 / JoiPlay plugins) are supported
  * as automatic fallbacks when installed.
  */
@@ -13,7 +13,7 @@ public enum ExternalEngineType {
         "renpy7",
         "Ren'Py 7",
         Family.RENPY,
-        "com.winlator.runtime.renpy7",
+        "com.winlutus.runtime.renpy7",
         1L,
         "cyou.joiplay.runtime.renpy.v7d7d1",
         "cyou.joiplay.runtime.renpy.run",
@@ -25,7 +25,7 @@ public enum ExternalEngineType {
         "renpy85",
         "Ren'Py 8.5",
         Family.RENPY,
-        "com.winlator.runtime.renpy85",
+        "com.winlutus.runtime.renpy85",
         1L,
         "cyou.joiplay.runtime.renpy.v8d4d1",
         "cyou.joiplay.runtime.renpy.run",
@@ -37,7 +37,7 @@ public enum ExternalEngineType {
         "renpy86",
         "Ren'Py 8.6",
         Family.RENPY,
-        "com.winlator.runtime.renpy86",
+        "com.winlutus.runtime.renpy86",
         1L,
         "com.tyranor.runtime.renpy86",
         "com.tyranor.runtime.action.LAUNCH",
@@ -49,7 +49,7 @@ public enum ExternalEngineType {
         "godot3",
         "Godot 3",
         Family.GODOT,
-        "com.winlator.runtime.godot3",
+        "com.winlutus.runtime.godot3",
         1L,
         "cyou.joiplay.runtime.godot3",
         "cyou.joiplay.runtime.godot3.run",
@@ -61,7 +61,7 @@ public enum ExternalEngineType {
         "godot4",
         "Godot 4",
         Family.GODOT,
-        "com.winlator.runtime.godot4",
+        "com.winlutus.runtime.godot4",
         1L,
         "cyou.joiplay.runtime.godot4",
         "cyou.joiplay.runtime.godot4.run",

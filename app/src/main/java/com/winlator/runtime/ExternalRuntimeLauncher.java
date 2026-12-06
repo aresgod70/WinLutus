@@ -21,19 +21,19 @@ import org.json.JSONObject;
 import java.io.File;
 
 /**
- * Resolves installed companion runtime APKs (preferring our own com.winlator.runtime.*
+ * Resolves installed companion runtime APKs (preferring our own com.winlutus.runtime.*
  * packages, with automatic fallback to compatible installed Tyranor/JoiPlay runtimes)
  * and launches Ren'Py or Godot games via Intent.
  */
 public final class ExternalRuntimeLauncher {
     // Winlator companion runtime v1 contract
-    public static final String ACTION_WINLATOR_LAUNCH = "com.winlator.runtime.action.LAUNCH";
-    public static final String EXTRA_WINLATOR_PROTOCOL_VERSION = "com.winlator.runtime.extra.PROTOCOL_VERSION";
-    public static final String EXTRA_WINLATOR_FOLDER_PATH = "com.winlator.runtime.extra.FOLDER_PATH";
-    public static final String EXTRA_WINLATOR_ENTRY_FILE = "com.winlator.runtime.extra.ENTRY_FILE";
-    public static final String EXTRA_WINLATOR_GAME_TITLE = "com.winlator.runtime.extra.GAME_TITLE";
-    public static final String EXTRA_WINLATOR_ORIENTATION = "com.winlator.runtime.extra.ORIENTATION";
-    public static final String EXTRA_WINLATOR_SETTINGS = "com.winlator.runtime.extra.SETTINGS";
+    public static final String ACTION_WINLATOR_LAUNCH = "com.winlutus.runtime.action.LAUNCH";
+    public static final String EXTRA_WINLATOR_PROTOCOL_VERSION = "com.winlutus.runtime.extra.PROTOCOL_VERSION";
+    public static final String EXTRA_WINLATOR_FOLDER_PATH = "com.winlutus.runtime.extra.FOLDER_PATH";
+    public static final String EXTRA_WINLATOR_ENTRY_FILE = "com.winlutus.runtime.extra.ENTRY_FILE";
+    public static final String EXTRA_WINLATOR_GAME_TITLE = "com.winlutus.runtime.extra.GAME_TITLE";
+    public static final String EXTRA_WINLATOR_ORIENTATION = "com.winlutus.runtime.extra.ORIENTATION";
+    public static final String EXTRA_WINLATOR_SETTINGS = "com.winlutus.runtime.extra.SETTINGS";
     public static final int WINLATOR_PROTOCOL_VERSION = 1;
 
     // Tyranor v1 contract (com.tyranor.runtime.renpy86 fallback)
