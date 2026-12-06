@@ -249,8 +249,6 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             showFragment(new ContentsFragment());
         } else if (itemId == R.id.menu_item_settings) {
             showFragment(new SettingsFragment());
-        } else if (itemId == R.id.main_menu_terminal) {
-            showFragment(new TerminalFragment());
         } else if (itemId == R.id.menu_item_about) {
             (new AboutDialog(this)).show();
         }
