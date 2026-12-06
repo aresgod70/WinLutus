@@ -21,8 +21,8 @@
         app:showAsAction="never" />
 
     <item
-        android:id="@+id/menu_item_show_engine"
-        android:title="@string/native_games_hide_engine"
+        android:id="@+id/menu_item_filter_engine"
+        android:title="@string/native_games_filter_engine"
         app:showAsAction="never" />
 
     <item

@@ -63,6 +63,8 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -87,7 +89,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
     private View llFilter;
     private EditText etFilter;
     private String filterText = "";
-    private boolean showEngine = true;
+    private String selectedEngineFilter = "";
     private boolean showMissing = true;
 
     public static class NativeGameEntry {
@@ -154,6 +156,13 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             if (isMkxp()) return mkxpGame.engine.title;
             if (isKrkr()) return KrkrGame.ENGINE_TITLE;
             if (isExternal()) return externalGame.getDisplayEngineTitle();
+            return html5Game.engine.title;
+        }
+
+        String getEngineFilterKey() {
+            if (isMkxp()) return mkxpGame.engine.title;
+            if (isKrkr()) return KrkrGame.ENGINE_TITLE;
+            if (isExternal()) return externalGame.getEffectiveEngine().title;
             return html5Game.engine.title;
         }
 
@@ -351,7 +360,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
     public void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         viewStyle = ViewStyle.valueOf(preferences.getString("html5_games_view_style", "GRID"));
-        showEngine = preferences.getBoolean("html5_games_show_engine", true);
+        selectedEngineFilter = preferences.getString("html5_games_engine_filter", "");
         showMissing = preferences.getBoolean("html5_games_show_missing", true);
     }
 
@@ -462,13 +471,14 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
     }
 
     private void applyFilter() {
-        if (filterText.isEmpty() && showMissing) {
+        if (filterText.isEmpty() && selectedEngineFilter.isEmpty() && showMissing) {
             games = new ArrayList<>(allGames);
         }
         else {
             ArrayList<NativeGameEntry> filtered = new ArrayList<>();
             for (NativeGameEntry game : allGames) {
                 if (!showMissing && !game.exists()) continue;
+                if (!selectedEngineFilter.isEmpty() && !selectedEngineFilter.equals(game.getEngineFilterKey())) continue;
                 if (filterText.isEmpty()) {
                     filtered.add(game);
                     continue;
@@ -517,7 +527,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             filterItem.setIcon(icon);
         }
         updateViewStyleMenuTitle(menu.findItem(R.id.menu_item_view_style));
-        updateShowEngineMenuTitle(menu.findItem(R.id.menu_item_show_engine));
+        updateEngineFilterMenuTitle(menu.findItem(R.id.menu_item_filter_engine));
         updateShowMissingMenuTitle(menu.findItem(R.id.menu_item_show_missing));
     }
 
@@ -526,14 +536,68 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         menuItem.setTitle(viewStyle == ViewStyle.GRID ? R.string.native_games_view_list : R.string.native_games_view_grid);
     }
 
-    private void updateShowEngineMenuTitle(MenuItem menuItem) {
+    private void updateEngineFilterMenuTitle(MenuItem menuItem) {
         if (menuItem == null) return;
-        menuItem.setTitle(showEngine ? R.string.native_games_hide_engine : R.string.native_games_show_engine);
+        if (selectedEngineFilter.isEmpty()) {
+            menuItem.setTitle(R.string.native_games_filter_engine);
+        }
+        else {
+            menuItem.setTitle(getString(R.string.native_games_filter_engine_active, selectedEngineFilter));
+        }
     }
 
     private void updateShowMissingMenuTitle(MenuItem menuItem) {
         if (menuItem == null) return;
         menuItem.setTitle(showMissing ? R.string.native_games_hide_missing : R.string.native_games_show_missing);
+    }
+
+    private void showEngineFilterDialog(final MenuItem menuItem) {
+        final Context context = getContext();
+        if (context == null) return;
+
+        TreeMap<String, Integer> counts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        for (NativeGameEntry game : allGames) {
+            if (!showMissing && !game.exists()) continue;
+            String key = game.getEngineFilterKey();
+            if (key == null || key.isEmpty()) continue;
+            Integer cur = counts.get(key);
+            counts.put(key, cur != null ? cur + 1 : 1);
+        }
+
+        final ArrayList<String> keys = new ArrayList<>();
+        final ArrayList<String> labels = new ArrayList<>();
+        int totalVisible = 0;
+        for (Integer c : counts.values()) totalVisible += c;
+        keys.add("");
+        labels.add(getString(R.string.native_games_all_engines) + " (" + totalVisible + ")");
+
+        int selectedIndex = 0;
+        for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+            keys.add(entry.getKey());
+            labels.add(entry.getKey() + " (" + entry.getValue() + ")");
+            if (entry.getKey().equals(selectedEngineFilter)) {
+                selectedIndex = keys.size() - 1;
+            }
+        }
+
+        ContentDialog dialog = new ContentDialog(context);
+        dialog.setTitle(R.string.native_games_filter_engine);
+        final ListView listView = dialog.findViewById(R.id.ListView);
+        listView.getLayoutParams().width = AppUtils.getPreferredDialogWidth(context);
+        listView.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+        listView.setAdapter(new ArrayAdapter<>(context, R.layout.simple_list_item_single_choice, labels));
+        listView.setItemChecked(selectedIndex, true);
+        listView.setVisibility(View.VISIBLE);
+        dialog.setOnConfirmCallback(() -> {
+            int pos = listView.getCheckedItemPosition();
+            if (pos >= 0 && pos < keys.size()) {
+                selectedEngineFilter = keys.get(pos);
+                preferences.edit().putString("html5_games_engine_filter", selectedEngineFilter).apply();
+                updateEngineFilterMenuTitle(menuItem);
+                applyFilter();
+            }
+        });
+        dialog.show();
     }
 
     @Override
@@ -549,13 +613,8 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             updateViewStyleMenuTitle(menuItem);
             return true;
         }
-        else if (itemId == R.id.menu_item_show_engine) {
-            showEngine = !showEngine;
-            preferences.edit().putBoolean("html5_games_show_engine", showEngine).apply();
-            updateShowEngineMenuTitle(menuItem);
-            if (recyclerView != null && recyclerView.getAdapter() != null) {
-                recyclerView.getAdapter().notifyDataSetChanged();
-            }
+        else if (itemId == R.id.menu_item_filter_engine) {
+            showEngineFilterDialog(menuItem);
             return true;
         }
         else if (itemId == R.id.menu_item_show_missing) {
@@ -1425,6 +1484,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             private final ImageView checkView;
             private final TextView title;
             private final TextView subtitle;
+            private final TextView missingBadge;
             private final View item;
 
             private ViewHolder(View view) {
@@ -1436,6 +1496,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
                 checkView = view.findViewById(R.id.IVCheck);
                 title = view.findViewById(R.id.TVTitle);
                 subtitle = view.findViewById(R.id.TVSubtitle);
+                missingBadge = view.findViewById(R.id.TVMissing);
                 runButton = view.findViewById(R.id.BTRun);
                 menuButton = view.findViewById(R.id.BTMenu);
                 item = view.findViewById(R.id.item_select);
@@ -1545,17 +1606,10 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             }
 
             holder.title.setText(game.getName());
-            boolean exists = game.exists();
-            if (!exists) {
-                holder.subtitle.setText(R.string.html5_missing);
-                holder.subtitle.setVisibility(View.VISIBLE);
-            }
-            else if (showEngine) {
-                holder.subtitle.setText(game.getEngineTitle());
-                holder.subtitle.setVisibility(View.VISIBLE);
-            }
-            else {
-                holder.subtitle.setVisibility(View.GONE);
+            holder.subtitle.setText(game.getEngineTitle());
+            holder.subtitle.setVisibility(View.VISIBLE);
+            if (holder.missingBadge != null) {
+                holder.missingBadge.setVisibility(game.exists() ? View.GONE : View.VISIBLE);
             }
             if (holder.runButton != null) {
                 holder.runButton.setImageResource(R.drawable.icon_run);

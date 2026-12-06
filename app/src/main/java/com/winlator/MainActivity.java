@@ -204,7 +204,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             itemId == R.id.menu_item_external_runtimes ||
             itemId == R.id.menu_item_home ||
             itemId == R.id.menu_item_view_style ||
-            itemId == R.id.menu_item_show_engine ||
+            itemId == R.id.menu_item_filter_engine ||
             itemId == R.id.menu_item_show_missing ||
             itemId == R.id.menu_item_new_folder ||
             itemId == R.id.menu_item_export ||

@@ -501,8 +501,9 @@
     <string name="native_games_scan">Scan for games</string>
     <string name="native_games_view_list">View as List</string>
     <string name="native_games_view_grid">View as Grid</string>
-    <string name="native_games_show_engine">Show Engine</string>
-    <string name="native_games_hide_engine">Hide Engine</string>
+    <string name="native_games_filter_engine">Filter by Engine</string>
+    <string name="native_games_filter_engine_active">Engine: %1$s</string>
+    <string name="native_games_all_engines">All Engines</string>
     <string name="native_games_show_missing">Show Missing</string>
     <string name="native_games_hide_missing">Hide Missing</string>
     <string name="native_games_filter_hint">Filter games…</string>
