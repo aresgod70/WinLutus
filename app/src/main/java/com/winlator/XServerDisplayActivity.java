@@ -1203,14 +1203,17 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 FileUtils.delete(shadersDir);
                 FileUtils.copy(this, assetDir+"/Shaders", shadersDir);
                 TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, assetDir+"/ddraw.tzst", windowsDir);
+                WineUtils.setDDrawLibOverride(container, true);
                 break;
             case DXWrappers.D7VK:
                 restoreBuiltinDllFiles("ddraw.dll");
                 (new File(containerSysWoW64Dir, "ddraw.dll")).renameTo(new File(containerSysWoW64Dir, "ddraw_.dll"));
                 TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "dxwrapper/d7vk-"+DefaultVersion.D7VK+".tzst", windowsDir);
+                WineUtils.setDDrawLibOverride(container, true);
                 break;
             default:
                 restoreBuiltinDllFiles("ddraw.dll");
+                WineUtils.setDDrawLibOverride(container, false);
                 break;
         }
         return true;
