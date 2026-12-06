@@ -21,3 +21,4 @@ rootfs.tzst
 *.iml
 /temp
 keystore.properties
+/gradle/gradle-daemon-jvm.properties

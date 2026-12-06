@@ -1,24 +1,36 @@
 <p align="center">
-	<img src="logo.png" width="376" height="128" alt="Winlator Logo" />
+	<img src="logo.png" width="376" height="128" alt="WinLutus Logo" />
 </p>
 
-# Winlator-RC
+# WinLutus
 
-## Use under your own risk, not warranty of use for this app. is completed open source, you can modify for your own need.
+WinLutus runs Windows games and programs on Android with Wine and Box64. It also runs many visual novel and RPG engines directly, without Wine.
 
-## Most Code is IA Edited (Claude Code Opus 5.5) review by me but I'm not a pro, just an enthusiast trying to add what I want from winlator.
+It is based on [winlator-zmod](https://github.com/moze30/winlator-zmod), which comes from the original [Winlator](https://github.com/brunodev85/winlator). WinLutus uses its own package name (`com.winlutus`), so it installs next to Winlator without replacing it. Each app keeps its own containers and settings.
 
-This is a clone from https://github.com/moze30/winlator-zmod repository
-- External storage support was restored (SD CARD/HDD/SSD)
-- Export/Import Container Configuretion
-- Export/Import Shortcut Configuration
-- By default external mouse/keyboard input
-- Virtual CD/DVD Support with cd-audio
-- Formats bin/cue, img/ccd, mdf/mds, cdi, Iso (ISO9660)/Udf(ISO DVD)
+> **Use at your own risk.** This app comes with no warranty. It is fully open source, so you can modify it for your own needs.
+>
+> Most of the code was written with AI help (Claude Code, Opus 5.5) and reviewed by me. I am not a professional developer, just an enthusiast adding what I want to Winlator.
 
+## Features
 
-These programs are separate works, shipped next to ("mere aggregation" in GPL terms) and started as
-separate processes. Each keeps its own license; they are redistributed unmodified.
+**Windows games**
+- External storage support (SD card, USB HDD/SSD)
+- Export and import of container and shortcut settings
+- External mouse and keyboard input by default
+- Virtual CD/DVD drive with CD audio
+- Disc image formats: bin/cue, img/ccd, mdf/mds, cdi, ISO (ISO 9660) and UDF (DVD)
+
+**Native games** (run without Wine)
+- HTML5 games in a WebView: RPG Maker MV/MZ, NW.js, TyranoScript, Electron and web pages
+- RPG Maker XP, VX and VX Ace (mkxp-z)
+- KiriKiri2
+- Ren'Py and Godot, through separate runtime apps that WinLutus starts
+- Shared on-screen controls for all native games, with a profile editor (D-pad and stick dead zones, button spacing)
+
+## Bundled programs
+
+These programs are separate works, shipped next to WinLutus ("mere aggregation" in GPL terms) and started as separate processes. Each keeps its own license, and they are redistributed unmodified.
 
 | Component | Location | License | Link |
 |---|---|---|---|
@@ -36,33 +48,34 @@ separate processes. Each keeps its own license; they are redistributed unmodifie
 | Mozilla CA certificate bundle (`cacert.pem`, from curl) | `etc/ca-certificates` | MPL-2.0 | https://curl.se/docs/caextract.html |
 | DMZ cursor theme | `usr/share/icons/dmz` | CC-BY-SA-3.0 | https://packages.debian.org/sid/dmz-cursor-theme |
 
-When redistributing, keep each component's license file next to it; for the GPL/LGPL components
-(otvdm, 7-Zip, mpv, Minimal Image Viewer) the source of the shipped version is available at the links above.
+When redistributing, keep each component's license file next to it. For the GPL/LGPL components (otvdm, 7-Zip, mpv, Minimal Image Viewer), the source of the shipped version is available at the links above.
 
-# Acknowledgements
+## Acknowledgements
 
-### Credits for some of the component used on this project
+Credits for components used in this project:
 
-- Original Winlator ([Winlator](https://github.com/brunodev85/winlator))
-- Nightly Component Build ([Xnick417x](https://github.com/Xnick417x/winlator-nightly-wcp))
-- Fex Component [FEX-Emu](https://github.com/FEX-Emu)
-- Box64/Box32/Box86 [ptitSeb](https://github.com/ptitSeb)
-- Sarek ([pythonlover02](https://github.com/pythonlover02))
-- GPLAsync Patch ([Ph42oN](https://gitlab.com/Ph42oN))
-- Turnip Driver ([Mesa](https://gitlab.freedesktop.org/mesa/mesa))
-- Pre Regression ([Arihany](https://github.com/Arihany/WinlatorWCPHub))
-- crypto - Box64 Fix ([Pipetto-crypto](https://github.com/Pipetto-crypto/box64))
-- WineHQ ([WineHQ](https://www.winehq.org/))
+- Original Winlator ([brunodev85](https://github.com/brunodev85/winlator))
+- winlator-zmod ([moze30](https://github.com/moze30/winlator-zmod))
+- Wine ([WineHQ](https://www.winehq.org/))
+- Box64/Box32/Box86 ([ptitSeb](https://github.com/ptitSeb))
+- Box64 fix ([Pipetto-crypto](https://github.com/Pipetto-crypto/box64))
+- FEX ([FEX-Emu](https://github.com/FEX-Emu))
+- Mesa: Turnip, Zink, VirGL ([mesa3d.org](https://www.mesa3d.org))
 - Nightly Turnip ([The412Banner](https://github.com/The412Banner/Banners-Turnip))
 - turnip_mrpurple_T29 ([MrPurple666](https://github.com/MrPurple666/purple-turnip/releases))
-- GLIBC Patches by [Termux Pacman](https://github.com/termux-pacman/glibc-packages)
-- Wine ([winehq.org](https://www.winehq.org/))
-- Box86/Box64 by [ptitseb](https://github.com/ptitSeb)
-- Mesa (Turnip/Zink/VirGL) ([mesa3d.org](https://www.mesa3d.org))
-- DXVK ([github.com/doitsujin/dxvk](https://github.com/doitsujin/dxvk))
-- VKD3D ([gitlab.winehq.org/wine/vkd3d](https://gitlab.winehq.org/wine/vkd3d))
-- CNC DDraw ([github.com/FunkyFr3sh/cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw))
-- Icon Search ([Icon Search](https://www.flaticon.com/free-icons/search))
-
+- DXVK ([doitsujin](https://github.com/doitsujin/dxvk))
+- VKD3D ([WineHQ](https://gitlab.winehq.org/wine/vkd3d))
+- GPLAsync patch ([Ph42oN](https://gitlab.com/Ph42oN))
+- Sarek ([pythonlover02](https://github.com/pythonlover02))
+- Nightly component builds ([Xnick417x](https://github.com/Xnick417x/winlator-nightly-wcp))
+- Pre Regression ([Arihany](https://github.com/Arihany/WinlatorWCPHub))
+- glibc patches ([Termux Pacman](https://github.com/termux-pacman/glibc-packages))
+- cnc-ddraw ([FunkyFr3sh](https://github.com/FunkyFr3sh/cnc-ddraw))
+- mkxp-z ([mkxp-z](https://github.com/mkxp-z/mkxp-z))
+- KiriKiri2 ([krkr2](https://github.com/2468785842/krkr2))
+- Ruffle ([ruffle.rs](https://ruffle.rs))
+- Ren'Py ([renpy.org](https://www.renpy.org))
+- Godot ([godotengine.org](https://godotengine.org))
+- Search icon ([Flaticon](https://www.flaticon.com/free-icons/search))
 
 Special thanks to all the developers involved in these projects.
