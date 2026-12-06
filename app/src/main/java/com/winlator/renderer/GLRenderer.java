@@ -197,6 +197,12 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         xServerView.requestRender();
     }
 
+    /* runs r with the renderer's GL context current, then draws a frame */
+    public void runOnRenderThread(Runnable r) {
+        xServerView.queueEvent(r);
+        xServerView.requestRender();
+    }
+
     @Override
     public void onUpdateWindowContent(Window window) {
         xServerView.requestRender();

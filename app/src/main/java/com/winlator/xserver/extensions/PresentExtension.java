@@ -5,6 +5,7 @@ import static com.winlator.xserver.XClientRequestHandler.RESPONSE_CODE_SUCCESS;
 import android.util.SparseArray;
 
 import com.winlator.core.GPUHelper;
+import com.winlator.renderer.GLRenderer;
 import com.winlator.renderer.GPUImage;
 import com.winlator.renderer.Texture;
 import com.winlator.xconnector.XInputStream;
@@ -29,6 +30,9 @@ import com.winlator.xserver.events.PresentConfigureNotify;
 import com.winlator.xserver.events.PresentIdleNotify;
 
 import java.io.IOException;
+import java.util.Collections;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -114,6 +118,39 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
         idleNotifyScheduler.schedule(() -> sendIdleNotify(window, pixmap, serial, idleFence), delayNanos, TimeUnit.NANOSECONDS);
     }
 
+    /* Copies the pixmap of a window's last present once more when no other present followed it:
+     * the client may present a buffer its GPU hasn't finished drawing, and the copy then holds
+     * the previous frame. Games that only present on changes would show that stale frame until
+     * their next change; a stream of presents never gets here. */
+    private static final long RECOPY_DELAY_MS = 50;
+    private final Map<Window, Long> presentCounts = Collections.synchronizedMap(new WeakHashMap<>());
+
+    private boolean isLastPresent(Window window, long presentCount) {
+        Long count = presentCounts.get(window);
+        return count != null && count == presentCount;
+    }
+
+    private void scheduleRecopy(final Window window, final Pixmap pixmap, final Texture srcTexture) {
+        Long last = presentCounts.get(window);
+        final long presentCount = (last != null ? last : 0) + 1;
+        presentCounts.put(window, presentCount);
+
+        if (idleNotifyScheduler == null) idleNotifyScheduler = Executors.newSingleThreadScheduledExecutor();
+        idleNotifyScheduler.schedule(() -> {
+            GLRenderer renderer = xServer.getRenderer();
+            if (renderer == null || !isLastPresent(window, presentCount)) return;
+            renderer.runOnRenderThread(() -> {
+                Drawable content = window.getContent();
+                synchronized (content.renderLock) {
+                    if (!isLastPresent(window, presentCount)) return;
+                    if (pixmap.drawable.getTexture() != srcTexture || !srcTexture.isAllocated()) return;
+                    if (!(content.getTexture() instanceof GPUImage)) return;
+                    content.getTexture().copyFromSource(srcTexture);
+                }
+            });
+        }, RECOPY_DELAY_MS, TimeUnit.MILLISECONDS);
+    }
+
     private void sendCompleteNotify(Window window, int serial, CompleteKind kind, CompleteMode mode, long ust, long msc) {
         if (events.size() == 0) return;
         int mask = (1<<PresentCompleteNotify.PRESENT_COMPLETE);
@@ -186,6 +223,7 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
                     content.setData(null);
                     content.getTexture().copyFromSource(srcTexture);
                     content.forceUpdate();
+                    scheduleRecopy(window, pixmap, srcTexture);
                 }
                 else content.copyArea((short)0, (short)0, xOff, yOff, pixmap.drawable.width, pixmap.drawable.height, pixmap.drawable);
 

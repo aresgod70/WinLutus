@@ -2,11 +2,13 @@ package com.winlator.renderer;
 
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
+import android.opengl.GLES30;
 import android.opengl.GLES32;
 
 import com.winlator.xserver.Drawable;
 
 import java.nio.ByteBuffer;
+import java.util.concurrent.atomic.AtomicLong;
 
 public class Texture {
     protected int textureId = 0;
@@ -18,6 +20,8 @@ public class Texture {
     protected boolean needsUpdate = true;
     private boolean flipY = false;
     protected Drawable owner;
+    /* fence after the last copyFromSource, made in another (shared) context */
+    private final AtomicLong copyFence = new AtomicLong();
 
     public Texture(Drawable owner) {
         this.owner = owner;
@@ -115,7 +119,19 @@ public class Texture {
         this.needsUpdate = needsUpdate;
     }
 
+    /* Makes the current context wait for the last copy into this texture: the copy is made by the
+     * X server thread in its own context, and a draw that samples the texture before it finished
+     * shows the previous frame until the next update. */
+    protected void waitCopyFence() {
+        long fence = copyFence.getAndSet(0);
+        if (fence != 0) {
+            GLES30.glWaitSync(fence, 0, GLES30.GL_TIMEOUT_IGNORED);
+            GLES30.glDeleteSync(fence);
+        }
+    }
+
     public void updateFromDrawable() {
+        waitCopyFence();
         if (owner == null || owner.getData() == null) return;
 
         ByteBuffer data = owner.getData();
@@ -152,7 +168,10 @@ public class Texture {
             this.textureId, GLES20.GL_TEXTURE_2D, 0, 0, 0, 0,
             source.owner.width, source.owner.height, 1
         );
+        long fence = GLES30.glFenceSync(GLES30.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         GLES20.glFlush();
+        long old = copyFence.getAndSet(fence);
+        if (old != 0) GLES30.glDeleteSync(old);
     }
 
     public void copyFromReadBuffer(short width, short height) {
