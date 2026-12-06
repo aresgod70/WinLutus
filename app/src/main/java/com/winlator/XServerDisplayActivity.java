@@ -512,14 +512,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         } else if (itemId == R.id.menu_item_logs) {
             debugDialog.show();
             drawerLayout.closeDrawers();
-        } else if (itemId == R.id.menu_item_fix_perms) {
-            Executors.newSingleThreadExecutor().execute(() -> {
-                try {
-                    Runtime.getRuntime().exec(new String[]{"chmod", "-R", "777", rootFS.getRootDir().getAbsolutePath()});
-                } catch (Exception e) {}
-                AppUtils.showToast(this, R.string.fix_perms_done);
-            });
-            drawerLayout.closeDrawers();
         } else if (itemId == R.id.menu_item_touchpad_help) {
             showTouchpadHelpDialog();
             drawerLayout.closeDrawers();
