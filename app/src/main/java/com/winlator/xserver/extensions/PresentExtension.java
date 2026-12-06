@@ -171,12 +171,19 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
         }, RECOPY_DELAY_MS, TimeUnit.MILLISECONDS);
     }
 
-    /* copies a pixmap whose data is a mapped client buffer into the window */
+    /* Copies a pixmap whose data is a mapped client buffer into the window. The window's pixels
+     * are usually the CPU mapping of the hardware buffer the renderer draws from, which stays
+     * locked; without the write sync the new frame can sit in the CPU caches, and the screen
+     * keeps showing the previous one until later writes push it out. */
     private static void copyPixmapData(Drawable content, Pixmap pixmap, short xOff, short yOff) {
-        int fd = pixmap.drawable.getBufferFd();
-        if (fd >= 0) SysVSharedMemory.syncDmaBufRead(fd, true);
+        int srcFd = pixmap.drawable.getBufferFd();
+        Texture dst = content.getTexture();
+        int dstFd = dst instanceof GPUImage && content.getData() == ((GPUImage)dst).getVirtualData() ? ((GPUImage)dst).getNativeHandle() : -1;
+        if (srcFd >= 0) SysVSharedMemory.syncDmaBuf(srcFd, true, false);
+        if (dstFd > 0) SysVSharedMemory.syncDmaBuf(dstFd, true, true);
         content.copyArea((short)0, (short)0, xOff, yOff, pixmap.drawable.width, pixmap.drawable.height, pixmap.drawable);
-        if (fd >= 0) SysVSharedMemory.syncDmaBufRead(fd, false);
+        if (dstFd > 0) SysVSharedMemory.syncDmaBuf(dstFd, false, true);
+        if (srcFd >= 0) SysVSharedMemory.syncDmaBuf(srcFd, false, false);
     }
 
     private void sendCompleteNotify(Window window, int serial, CompleteKind kind, CompleteMode mode, long ust, long msc) {

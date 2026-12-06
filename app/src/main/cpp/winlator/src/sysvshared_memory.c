@@ -90,9 +90,9 @@ Java_com_winlator_sysvshm_SysVSharedMemory_unmapSHMSegment(JNIEnv *env, jobject 
 }
 
 JNIEXPORT void JNICALL
-Java_com_winlator_sysvshm_SysVSharedMemory_syncDmaBufRead(JNIEnv *env, jclass obj, jint fd, jboolean start) {
+Java_com_winlator_sysvshm_SysVSharedMemory_syncDmaBuf(JNIEnv *env, jclass obj, jint fd, jboolean start, jboolean write) {
     struct dma_buf_sync sync = {
-        .flags = (start ? DMA_BUF_SYNC_START : DMA_BUF_SYNC_END) | DMA_BUF_SYNC_READ
+        .flags = (start ? DMA_BUF_SYNC_START : DMA_BUF_SYNC_END) | (write ? DMA_BUF_SYNC_WRITE : DMA_BUF_SYNC_READ)
     };
     int ret;
     /* fails with ENOTTY on memfd/ashmem buffers, which need nothing */
