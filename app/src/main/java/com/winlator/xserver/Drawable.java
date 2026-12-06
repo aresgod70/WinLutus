@@ -23,6 +23,8 @@ public class Drawable extends XResource {
     private boolean offscreenStorage = false;
     private boolean awaitingFirstPresent = false;
     private Callback<Drawable> onDestroyListener;
+    /* fd of the client buffer (DRI3) whose mapping is this drawable's data, or -1 */
+    private int bufferFd = -1;
     private Texture ownTexture;
     /* Areas drawn into this window with an IncludeInferiors GC, as {x, y, width, height, time}.
      * An X server paints those over the child windows (e.g. a GDI-drawn video child window
@@ -149,6 +151,14 @@ public class Drawable extends XResource {
 
     public Callback<Drawable> getOnDestroyListener() {
         return onDestroyListener;
+    }
+
+    public int getBufferFd() {
+        return bufferFd;
+    }
+
+    public void setBufferFd(int bufferFd) {
+        this.bufferFd = bufferFd;
     }
 
     public void setOnDestroyListener(Callback<Drawable> onDestroyListener) {

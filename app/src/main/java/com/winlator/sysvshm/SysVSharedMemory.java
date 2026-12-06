@@ -94,4 +94,8 @@ public class SysVSharedMemory {
     public static native ByteBuffer mapSHMSegment(int fd, long size, int offset, boolean readonly);
 
     public static native void unmapSHMSegment(ByteBuffer data, long size);
+
+    /* Brackets CPU reads of a mapped dma-buf (start = true before, false after) so the kernel
+     * waits for the device's writes and keeps the CPU caches coherent; no-op for other fds. */
+    public static native void syncDmaBufRead(int fd, boolean start);
 }

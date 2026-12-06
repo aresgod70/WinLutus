@@ -32,6 +32,7 @@ public class DRI3Extension extends Extension {
     private final Callback<Drawable> onDestroyDrawableListener = (drawable) -> {
         ByteBuffer data = drawable.getData();
         SysVSharedMemory.unmapSHMSegment(data, data.capacity());
+        if (drawable.getBufferFd() >= 0) XConnectorEpoll.closeFd(drawable.getBufferFd());
     };
 
     private static abstract class ClientOpcodes {
@@ -161,6 +162,7 @@ public class DRI3Extension extends Extension {
     }
 
     private void pixmapFromFd(XClient client, int pixmapId, short width, short height, int stride, int offset, byte depth, int fd, long size)  throws IOException, XRequestError {
+        boolean keepFd = false;
         try {
             ByteBuffer buffer = SysVSharedMemory.mapSHMSegment(fd, size, offset, true);
             if (buffer == null) throw new BadAlloc();
@@ -169,11 +171,14 @@ public class DRI3Extension extends Extension {
             Drawable drawable = xServer.drawableManager.createDrawable(pixmapId, totalWidth, height, depth);
             drawable.setData(buffer);
             drawable.setTexture(null);
+            /* kept for DMA_BUF_IOCTL_SYNC around CPU reads of the client's GPU buffer */
+            drawable.setBufferFd(fd);
+            keepFd = true;
             drawable.setOnDestroyListener(onDestroyDrawableListener);
             xServer.pixmapManager.createPixmap(drawable);
         }
         finally {
-            XConnectorEpoll.closeFd(fd);
+            if (!keepFd) XConnectorEpoll.closeFd(fd);
         }
     }
 
