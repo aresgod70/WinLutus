@@ -682,17 +682,45 @@
         ipcRenderer: looseObject(new EventEmitter())
     });
 
+    // Steam / Greenworks / Steam4C2 native addons: return an offline stub so
+    // Construct 2/3, RPG Maker, and NW.js Steam games don't crash on boot.
+    var steamStub = looseObject(Object.assign(new EventEmitter(), {
+        _steam_events: {},
+        initAPI: function () { return false; },
+        init: function () { return false; },
+        isSteamRunning: function () { return false; },
+        isCloudEnabled: function () { return false; },
+        isCloudEnabledForUser: function () { return false; },
+        isLowViolence: function () { return false; },
+        IsLowViolence: function () { return false; },
+        isGameOverlayEnabled: function () { return false; },
+        isSubscribedApp: function () { return false; },
+        getNumberOfAchievements: function () { return 0; },
+        getAchievementNames: function () { return []; },
+        getFriendsByStID: function () { return []; },
+        getSteamId: function () {
+            return {steamId: "0", screenName: "Player", isValid: function () { return false; }};
+        }
+    }));
+
     function require(name) {
         if (Object.prototype.hasOwnProperty.call(modules, name)) return modules[name];
         // UMD plugins ask for the page's jQuery
         if (name === "jquery" && window.jQuery) return window.jQuery;
+        var modBase = normalizeSlashes(String(name)).replace(/.*\//, "").replace(/\.(js|cjs|node)$/i, "").toLowerCase();
+        if (/^(greenworks|steam4c2|steamworks)([-_.].*)?$/.test(modBase)) {
+            return steamStub;
+        }
         var error = new Error("Cannot find module '" + name + "'");
         error.code = "MODULE_NOT_FOUND";
         throw error;
     }
     require.resolve = function (name) { return name; };
     require.cache = {};
-    require.main = process.mainModule;
+    // Leave require.main undefined in browser <script> context (matching real NW.js):
+    // scripts with `if (typeof require !== 'undefined' && typeof require.main !== 'undefined' && require.main === module)`
+    // otherwise throw ReferenceError: module is not defined.
+    nw.require = require;
 
     /* ---------- on-screen gamepad ---------- */
 
@@ -999,6 +1027,7 @@
                 return builtin(request);
             };
             localRequire.resolve = function (request) { return path.resolve(dirname, request); };
+            localRequire.main = process.mainModule;
             var run = new Function("exports", "require", "module", "__filename", "__dirname", "process", "Buffer", "global",
                                    text.replace(/^#!.*/, "") + "\n//# sourceURL=" + location.origin + name);
             run.call(module.exports, module.exports, localRequire, module, name, dirname, process, Buffer, window);
