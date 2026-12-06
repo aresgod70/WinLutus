@@ -153,26 +153,77 @@ public class XServer {
         return null;
     }
 
-    public void injectPointerMove(int x, int y) {
-        inputExecutor.execute(() -> {
-            try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
-                pointer.setPosition(x, y);
+    /* A pointer move waiting in the input queue. Moves that come while it waits
+     * are merged into it, so a busy X server delivers only the newest position
+     * instead of replaying every old one in order, which makes the client fall
+     * further and further behind the finger. */
+    private final class PendingPointerMove implements Runnable {
+        private boolean absolute;
+        private int x, y, dx, dy;
+
+        @Override
+        public void run() {
+            boolean absolute;
+            int x, y, dx, dy;
+            synchronized (inputQueueLock) {
+                if (pendingPointerMove == this) pendingPointerMove = null;
+                absolute = this.absolute;
+                x = this.x;
+                y = this.y;
+                dx = this.dx;
+                dy = this.dy;
             }
-        });
+            try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
+                if (absolute) pointer.setPosition(x + dx, y + dy);
+                else pointer.setPosition(pointer.getX() + dx, pointer.getY() + dy);
+            }
+        }
+    }
+
+    private final Object inputQueueLock = new Object();
+    private PendingPointerMove pendingPointerMove;
+
+    /* Queues input that must keep its order with the pointer moves before it. */
+    private void queueInput(Runnable runnable) {
+        synchronized (inputQueueLock) {
+            pendingPointerMove = null;
+            inputExecutor.execute(runnable);
+        }
+    }
+
+    public void injectPointerMove(int x, int y) {
+        synchronized (inputQueueLock) {
+            PendingPointerMove move = pendingPointerMove;
+            if (move == null) {
+                move = new PendingPointerMove();
+                pendingPointerMove = move;
+                inputExecutor.execute(move);
+            }
+            move.absolute = true;
+            move.x = x;
+            move.y = y;
+            move.dx = 0;
+            move.dy = 0;
+        }
     }
 
     public void injectPointerMoveDelta(int dx, int dy) {
-        inputExecutor.execute(() -> {
-            try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
-                pointer.setPosition(pointer.getX() + dx, pointer.getY() + dy);
+        synchronized (inputQueueLock) {
+            PendingPointerMove move = pendingPointerMove;
+            if (move == null) {
+                move = new PendingPointerMove();
+                pendingPointerMove = move;
+                inputExecutor.execute(move);
             }
-        });
+            move.dx += dx;
+            move.dy += dy;
+        }
     }
 
     public void injectPointerButtonPress(Pointer.Button buttonCode) {
         int bit = 1 << buttonCode.ordinal();
         injectedButtonMask.getAndUpdate(mask -> mask | bit);
-        inputExecutor.execute(() -> {
+        queueInput(() -> {
             try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
                 pointer.setButton(buttonCode, true);
             }
@@ -182,7 +233,7 @@ public class XServer {
     public void injectPointerButtonRelease(Pointer.Button buttonCode) {
         int bit = 1 << buttonCode.ordinal();
         injectedButtonMask.getAndUpdate(mask -> mask & ~bit);
-        inputExecutor.execute(() -> {
+        queueInput(() -> {
             try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
                 pointer.setButton(buttonCode, false);
             }
@@ -199,7 +250,7 @@ public class XServer {
     }
 
     public void injectKeyPress(XKeycode xKeycode, int keysym) {
-        inputExecutor.execute(() -> {
+        queueInput(() -> {
             try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
                 keyboard.setKeyPress(xKeycode.id, keysym);
             }
@@ -207,7 +258,7 @@ public class XServer {
     }
 
     public void injectKeyRelease(XKeycode xKeycode) {
-        inputExecutor.execute(() -> {
+        queueInput(() -> {
             try (XLock lock = lock(Lockable.WINDOW_MANAGER, Lockable.INPUT_DEVICE)) {
                 keyboard.setKeyRelease(xKeycode.id);
             }
