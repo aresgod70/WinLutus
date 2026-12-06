@@ -13,9 +13,6 @@
 #include <jni.h>
 #include <android/log.h>
 #include <android/sharedmem.h>
-#include <linux/dma-buf.h>
-#include <errno.h>
-#include <sys/ioctl.h>
 
 #define __u32 uint32_t
 #include <linux/ashmem.h>
@@ -87,17 +84,6 @@ Java_com_winlator_sysvshm_SysVSharedMemory_unmapSHMSegment(JNIEnv *env, jobject 
                                                            jlong size) {
     char *dataAddr = (*env)->GetDirectBufferAddress(env, data);
     munmap(dataAddr, size);
-}
-
-JNIEXPORT void JNICALL
-Java_com_winlator_sysvshm_SysVSharedMemory_syncDmaBuf(JNIEnv *env, jclass obj, jint fd, jboolean start, jboolean write) {
-    struct dma_buf_sync sync = {
-        .flags = (start ? DMA_BUF_SYNC_START : DMA_BUF_SYNC_END) | (write ? DMA_BUF_SYNC_WRITE : DMA_BUF_SYNC_READ)
-    };
-    int ret;
-    /* fails with ENOTTY on memfd/ashmem buffers, which need nothing */
-    do ret = ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
-    while (ret < 0 && (errno == EINTR || errno == EAGAIN));
 }
 
 JNIEXPORT jint JNICALL

@@ -53,7 +53,6 @@ public class GPUImage extends Texture {
 
     @Override
     public void updateFromDrawable() {
-        waitCopyFence();
         if (!isAllocated() && owner != null) allocateTexture(owner.width, owner.height, null);
         needsUpdate = false;
     }

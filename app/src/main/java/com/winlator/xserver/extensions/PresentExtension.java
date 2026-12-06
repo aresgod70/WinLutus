@@ -5,10 +5,8 @@ import static com.winlator.xserver.XClientRequestHandler.RESPONSE_CODE_SUCCESS;
 import android.util.SparseArray;
 
 import com.winlator.core.GPUHelper;
-import com.winlator.renderer.GLRenderer;
 import com.winlator.renderer.GPUImage;
 import com.winlator.renderer.Texture;
-import com.winlator.sysvshm.SysVSharedMemory;
 import com.winlator.xconnector.XInputStream;
 import com.winlator.xconnector.XOutputStream;
 import com.winlator.xconnector.XStreamLock;
@@ -31,9 +29,6 @@ import com.winlator.xserver.events.PresentConfigureNotify;
 import com.winlator.xserver.events.PresentIdleNotify;
 
 import java.io.IOException;
-import java.util.Collections;
-import java.util.Map;
-import java.util.WeakHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -119,73 +114,6 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
         idleNotifyScheduler.schedule(() -> sendIdleNotify(window, pixmap, serial, idleFence), delayNanos, TimeUnit.NANOSECONDS);
     }
 
-    /* Copies the pixmap of a window's last present once more when no other present followed it:
-     * the client may present a buffer its GPU hasn't finished drawing, and the copy then holds
-     * the previous frame. Games that only present on changes would show that stale frame until
-     * their next change; a stream of presents never gets here. */
-    private static final long RECOPY_DELAY_MS = 50;
-    private final Map<Window, Long> presentCounts = Collections.synchronizedMap(new WeakHashMap<>());
-
-    private boolean isLastPresent(Window window, long presentCount) {
-        Long count = presentCounts.get(window);
-        return count != null && count == presentCount;
-    }
-
-    private void scheduleRecopy(final Window window, final Pixmap pixmap, final short xOff, final short yOff) {
-        Long last = presentCounts.get(window);
-        final long presentCount = (last != null ? last : 0) + 1;
-        presentCounts.put(window, presentCount);
-        final Texture srcTexture = pixmap.drawable.getTexture();
-
-        if (idleNotifyScheduler == null) idleNotifyScheduler = Executors.newSingleThreadScheduledExecutor();
-        idleNotifyScheduler.schedule(() -> {
-            if (!isLastPresent(window, presentCount)) return;
-
-            if (!(srcTexture instanceof GPUImage)) {
-                /* client buffer mapped into memory: copy it again on this thread, while the
-                 * pixmap (and its mapping) is known to still exist */
-                try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.PIXMAP_MANAGER, XServer.Lockable.DRAWABLE_MANAGER)) {
-                    if (xServer.pixmapManager.getPixmap(pixmap.id) != pixmap) return;
-                    Drawable content = window.getContent();
-                    synchronized (content.renderLock) {
-                        if (!isLastPresent(window, presentCount)) return;
-                        copyPixmapData(content, pixmap, xOff, yOff);
-                    }
-                    if (content.isOffscreenStorage() && !content.isUseSharedData())
-                        xServer.windowManager.triggerOnUpdateWindowContent(window);
-                }
-                return;
-            }
-
-            GLRenderer renderer = xServer.getRenderer();
-            if (renderer == null) return;
-            renderer.runOnRenderThread(() -> {
-                Drawable content = window.getContent();
-                synchronized (content.renderLock) {
-                    if (!isLastPresent(window, presentCount)) return;
-                    if (pixmap.drawable.getTexture() != srcTexture || !srcTexture.isAllocated()) return;
-                    if (!(content.getTexture() instanceof GPUImage)) return;
-                    content.getTexture().copyFromSource(srcTexture);
-                }
-            });
-        }, RECOPY_DELAY_MS, TimeUnit.MILLISECONDS);
-    }
-
-    /* Copies a pixmap whose data is a mapped client buffer into the window. The window's pixels
-     * are usually the CPU mapping of the hardware buffer the renderer draws from, which stays
-     * locked; without the write sync the new frame can sit in the CPU caches, and the screen
-     * keeps showing the previous one until later writes push it out. */
-    private static void copyPixmapData(Drawable content, Pixmap pixmap, short xOff, short yOff) {
-        int srcFd = pixmap.drawable.getBufferFd();
-        Texture dst = content.getTexture();
-        int dstFd = dst instanceof GPUImage && content.getData() == ((GPUImage)dst).getVirtualData() ? ((GPUImage)dst).getNativeHandle() : -1;
-        if (srcFd >= 0) SysVSharedMemory.syncDmaBuf(srcFd, true, false);
-        if (dstFd > 0) SysVSharedMemory.syncDmaBuf(dstFd, true, true);
-        content.copyArea((short)0, (short)0, xOff, yOff, pixmap.drawable.width, pixmap.drawable.height, pixmap.drawable);
-        if (dstFd > 0) SysVSharedMemory.syncDmaBuf(dstFd, false, true);
-        if (srcFd >= 0) SysVSharedMemory.syncDmaBuf(srcFd, false, false);
-    }
-
     private void sendCompleteNotify(Window window, int serial, CompleteKind kind, CompleteMode mode, long ust, long msc) {
         if (events.size() == 0) return;
         int mask = (1<<PresentCompleteNotify.PRESENT_COMPLETE);
@@ -259,8 +187,7 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
                     content.getTexture().copyFromSource(srcTexture);
                     content.forceUpdate();
                 }
-                else copyPixmapData(content, pixmap, xOff, yOff);
-                scheduleRecopy(window, pixmap, xOff, yOff);
+                else content.copyArea((short)0, (short)0, xOff, yOff, pixmap.drawable.width, pixmap.drawable.height, pixmap.drawable);
 
                 if (targetMSC > 0) {
                     sendIdleNotifyScheduled(window, pixmap, serial, idleFence);
