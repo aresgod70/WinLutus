@@ -254,18 +254,26 @@ public abstract class WindowRequests {
         if (window == null) throw new BadWindow(windowId);
         short rootX = client.xServer.pointer.getClampedX();
         short rootY = client.xServer.pointer.getClampedY();
-        Window child = window.getChildByCoords(rootX, rootY, true);
-        short[] localPoint = window.rootPointToLocal(rootX, rootY);
 
-        if (child != null) {
-            FullscreenTransformation fullscreenTransformation = child.getFullscreenTransformation();
-            if (fullscreenTransformation != null) {
-                short[] transformedPoint = fullscreenTransformation.transformPointerCoords(rootX, rootY);
-                rootX = transformedPoint[0];
-                rootY = transformedPoint[1];
-                localPoint = child.rootPointToLocal(rootX, rootY);
-            }
+        // Report the pointer the same way as the motion events: in the coordinates of a
+        // stretched fullscreen window, whether the query is for that window, one of its
+        // children or the root window it sits in.
+        FullscreenTransformation fullscreenTransformation = null;
+        for (Window w = window; w != null && fullscreenTransformation == null; w = w.getParent()) {
+            fullscreenTransformation = w.getFullscreenTransformation();
         }
+        if (fullscreenTransformation == null) {
+            Window topChild = window.getChildByCoords(rootX, rootY, true);
+            if (topChild != null) fullscreenTransformation = topChild.getFullscreenTransformation();
+        }
+        if (fullscreenTransformation != null) {
+            short[] transformedPoint = fullscreenTransformation.transformPointerCoords(rootX, rootY);
+            rootX = transformedPoint[0];
+            rootY = transformedPoint[1];
+        }
+
+        Window child = window.getChildByCoords(rootX, rootY);
+        short[] localPoint = window.rootPointToLocal(rootX, rootY);
 
         try (XStreamLock lock = outputStream.lock()) {
             outputStream.writeByte(RESPONSE_CODE_SUCCESS);
