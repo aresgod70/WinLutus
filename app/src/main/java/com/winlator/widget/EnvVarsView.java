@@ -27,6 +27,7 @@ import java.util.Arrays;
 
 public class EnvVarsView extends FrameLayout {
     public static final String[][] knownEnvVars = {
+        {"WINEDEBUG", "TEXT"},
         {"LC_ALL", "SELECT", "zh_CN.utf8", "zh_TW.utf8", "en_US.utf8", "ja_JP.utf8", "sr_RS.utf8", "ru_RU.utf8"},
         {"TZ", "SELECT", "Asia/Shanghai", "Asia/Tokyo", "Europe/Berlin", "America/New_York"},
         {"WINE_FRAME_LIMIT", "SELECT", "0", "15", "20", "24", "25", "30", "40", "50", "60"},
@@ -38,7 +39,6 @@ public class EnvVarsView extends FrameLayout {
         {"WINE_FIXED_MEM_PADDING", "CHECKBOX", "0", "1"},
         {"BOX64_DYNAREC_DIRTY", "SELECT", "0", "1", "2"},
         {"WINEDLLOVERRIDES", "TEXT"},
-        {"WINEDEBUG", "TEXT"},
         {"TU_DEBUG", "SELECT_MULTIPLE", "startup", "nir", "nobin", "sysmem", "gmem", "forcebin", "layout", "noubwc", "nomultipos", "nolrz", "nolrzfc", "perf", "perfc", "flushall", "syncdraw", "push_consts_per_stage", "rast_order", "unaligned_store", "log_skip_gmem_ops", "dynamic", "bos", "3d_load", "fdm", "noconform", "rd"},
         {"DXVK_HUD", "SELECT_MULTIPLE", "devinfo", "fps", "frametimes", "submissions", "drawcalls", "pipelines", "descriptors", "memory", "gpuload", "version", "api", "cs", "compiler", "samplers"},
         {"DXVK_LOG_LEVEL", "SELECT", "none", "error", "warn", "info", "debug"},
