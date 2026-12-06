@@ -57,6 +57,7 @@ import com.winlator.runtime.ExternalRuntimeGame;
 import com.winlator.runtime.ExternalRuntimeLauncher;
 import com.winlator.runtime.GodotGameScanner;
 import com.winlator.runtime.RenPyGameScanner;
+import com.winlator.runtime.YurisGameScanner;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -793,6 +794,12 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
                     candidates.add(new ScanCandidate(c));
                 }
             }
+            for (YurisGameScanner.Candidate c : YurisGameScanner.scan(root, existingExternal)) {
+                String dirKey = canonicalPath(c.gameDir);
+                if (detectedDirs.add(dirKey)) {
+                    candidates.add(new ScanCandidate(c));
+                }
+            }
             HashSet<String> skipForEvb = new HashSet<>(detectedDirs);
             skipForEvb.addAll(existingDirs);
             for (EvbUnpacker.Candidate c : EvbUnpacker.scan(root, skipForEvb)) {
@@ -1078,7 +1085,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
             menu.add(0, 7, 0, R.string.krkr_launch_entry);
             menu.add(0, 6, 0, R.string.krkr_download_patch);
         }
-        else if (game.isExternal()) {
+        else if (game.isExternal() && !game.externalGame.engineType.isYuris()) {
             menu.add(0, 11, 0, R.string.external_runtime_settings);
             menu.add(0, 12, 0, R.string.external_runtime_version);
         }
