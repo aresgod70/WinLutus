@@ -3,6 +3,9 @@ package com.winlator.runtime.controls;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+
 /**
  * Base for an engine's input bridge. The engine only has to send a key and the
  * virtual gamepad; this class turns the controls' bindings into those.
@@ -15,6 +18,7 @@ public abstract class GameInputTarget implements InputControlsView.InputTarget {
 
     private final boolean[] prevButtons = new boolean[BUTTON_COUNT];
     private final float[] prevAxes = new float[6];
+    private final HashSet<Integer> pressedKeys = new HashSet<>();
     private int prevHatX, prevHatY;
     private boolean gamepadConnected;
 
@@ -58,7 +62,14 @@ public abstract class GameInputTarget implements InputControlsView.InputTarget {
         Binding.MouseButton mouseButton = binding.getMouseButton();
         if (mouseButton != null) keyCode = keyForMouseButton(mouseButton);
         else keyCode = binding.keyCode;
-        if (keyCode != KeyEvent.KEYCODE_UNKNOWN) sendKey(keyCode, pressed);
+        if (keyCode == KeyEvent.KEYCODE_UNKNOWN) return;
+        if (pressed) {
+            if (!pressedKeys.add(keyCode)) return;
+        }
+        else {
+            if (!pressedKeys.remove(keyCode)) return;
+        }
+        sendKey(keyCode, pressed);
     }
 
     /** a short press, for menu actions */
@@ -108,6 +119,10 @@ public abstract class GameInputTarget implements InputControlsView.InputTarget {
     public void onTouch(MotionEvent event) {}
 
     public void release() {
+        for (int keyCode : new ArrayList<>(pressedKeys)) {
+            sendKey(keyCode, false);
+        }
+        pressedKeys.clear();
         if (gamepadConnected) {
             gamepadConnected = false;
             disconnectGamepad();
