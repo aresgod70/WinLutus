@@ -952,6 +952,7 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
     private void showRtpFoldersDialog() {
         final Context context = getContext();
         if (context == null) return;
+        MkxpRtpManager.ensureExternalRtpDir();
 
         final MkxpEngine[] engines = {
             MkxpEngine.RPG_MAKER_XP,
@@ -961,7 +962,14 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         String[] items = new String[engines.length];
         for (int i = 0; i < engines.length; i++) {
             String path = MkxpRtpManager.getRtpPath(context, engines[i]);
-            String display = path.isEmpty() ? getString(R.string.mkxp_rtp_not_set) : path;
+            String display;
+            if (!path.isEmpty()) {
+                display = path;
+            }
+            else {
+                File auto = MkxpRtpManager.findAutoDetectedRtpDir(engines[i]);
+                display = auto != null ? "Auto: " + auto.getAbsolutePath() : getString(R.string.mkxp_rtp_not_set);
+            }
             items[i] = engines[i].title + "\n" + display;
         }
 
@@ -984,9 +992,13 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         if (context == null) return;
 
         String current = MkxpRtpManager.getRtpPath(context, engine);
+        File auto = current.isEmpty() ? MkxpRtpManager.findAutoDetectedRtpDir(engine) : null;
+        String message = !current.isEmpty()
+            ? current
+            : (auto != null ? "Auto: " + auto.getAbsolutePath() : getString(R.string.mkxp_rtp_not_set) + "\n(" + MkxpRtpManager.getExternalRtpRootDir().getAbsolutePath() + ")");
         ContentDialog dialog = new ContentDialog(context);
         dialog.setTitle(engine.title + " RTP");
-        dialog.setMessage(current.isEmpty() ? getString(R.string.mkxp_rtp_not_set) : current);
+        dialog.setMessage(message);
         Button btConfirm = dialog.findViewById(R.id.BTConfirm);
         btConfirm.setText(R.string.mkxp_rtp_pick);
         dialog.setOnConfirmCallback(() -> pickRtpFolder(engine));

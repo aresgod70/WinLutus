@@ -6,6 +6,7 @@ import android.graphics.fonts.Font;
 import android.graphics.fonts.FontStyle;
 import android.graphics.fonts.SystemFonts;
 import android.os.Build;
+import android.os.Environment;
 import android.os.LocaleList;
 import android.system.Os;
 
@@ -67,13 +68,111 @@ public class MkxpRtpManager {
         prefs.edit().putString(getPrefKey(engine), path != null ? path.trim() : "").apply();
     }
 
+    public static File getExternalRtpRootDir() {
+        File ext = Environment.getExternalStorageDirectory();
+        File preferred = new File(ext, "Winlutus/RTP");
+        if (preferred.isDirectory()) return preferred;
+        File alt = new File(ext, "WinLutus/RTP");
+        if (alt.isDirectory()) return alt;
+        return preferred;
+    }
+
+    /** Creates <ExternalStorage>/Winlutus/RTP if storage is writable so users can drop RPG Maker RTP folders there. */
+    public static File ensureExternalRtpDir() {
+        File dir = getExternalRtpRootDir();
+        try {
+            if (!dir.isDirectory()) dir.mkdirs();
+        }
+        catch (Exception ignored) {}
+        return dir;
+    }
+
+    private static String[] getAutoDetectFolderNames(MkxpEngine engine) {
+        switch (engine) {
+            case RPG_MAKER_XP:
+                return new String[]{"RPGXP", "XP", "RPG Maker XP", "RPGXP_RTP", "Standard"};
+            case RPG_MAKER_VX:
+                return new String[]{"RPGVX", "VX", "RPG Maker VX", "RPGVX_RTP"};
+            case RPG_MAKER_VX_ACE:
+            default:
+                return new String[]{"RPGVXACE", "RPGVXAce", "VXAce", "VX Ace", "RPG Maker VX Ace", "RPGVXAce_RTP"};
+        }
+    }
+
+    private static boolean hasRtpAssetSubdir(File dir) {
+        if (dir == null || !dir.isDirectory()) return false;
+        File[] children = dir.listFiles();
+        if (children == null) return false;
+        for (File child : children) {
+            if (child.isDirectory()) {
+                String name = child.getName();
+                if (name.equalsIgnoreCase("Graphics") || name.equalsIgnoreCase("Audio")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Resolves an RTP folder to the directory directly containing Graphics/ or Audio/.
+     * Handles both direct layouts (RPGXP/Graphics) and nested layouts (RPGXP/app/Graphics).
+     */
+    public static File resolveRtpContentDir(File dir) {
+        if (dir == null || !dir.isDirectory()) return null;
+        if (hasRtpAssetSubdir(dir)) return dir;
+
+        File[] children = dir.listFiles();
+        if (children == null) return null;
+        for (File child : children) {
+            if (child.isDirectory() && child.getName().equalsIgnoreCase("app") && hasRtpAssetSubdir(child)) {
+                return child;
+            }
+        }
+        for (File child : children) {
+            if (child.isDirectory() && hasRtpAssetSubdir(child)) {
+                return child;
+            }
+        }
+        return null;
+    }
+
+    /** Auto-detects an RTP content directory under <ExternalStorage>/Winlutus/RTP for the given RPG Maker version. */
+    public static File findAutoDetectedRtpDir(MkxpEngine engine) {
+        if (engine == null) return null;
+        File rtpRoot = getExternalRtpRootDir();
+        if (!rtpRoot.isDirectory()) return null;
+
+        File[] entries = rtpRoot.listFiles();
+        if (entries == null) return null;
+
+        for (String candidateName : getAutoDetectFolderNames(engine)) {
+            for (File entry : entries) {
+                if (entry.isDirectory() && entry.getName().equalsIgnoreCase(candidateName)) {
+                    File resolved = resolveRtpContentDir(entry);
+                    if (resolved != null) return resolved;
+                }
+            }
+        }
+        return null;
+    }
+
     public static List<String> getRtpDirsForVersion(Context context, int rgssVersion) {
         List<String> dirs = new ArrayList<>();
         MkxpEngine engine = MkxpEngine.fromRgssVersion(rgssVersion);
         String configured = getRtpPath(context, engine);
         if (!configured.isEmpty()) {
             File dir = new File(configured);
-            if (dir.isDirectory()) dirs.add(dir.getAbsolutePath());
+            if (dir.isDirectory()) {
+                File resolved = resolveRtpContentDir(dir);
+                dirs.add((resolved != null ? resolved : dir).getAbsolutePath());
+            }
+        }
+
+        File autoDetected = findAutoDetectedRtpDir(engine);
+        if (autoDetected != null) {
+            String path = autoDetected.getAbsolutePath();
+            if (!dirs.contains(path)) dirs.add(path);
         }
 
         String sub;
@@ -83,7 +182,8 @@ public class MkxpRtpManager {
 
         File defaultDir = new File(new File(context.getFilesDir(), "mkxp_rtp"), sub);
         if (defaultDir.isDirectory()) {
-            String path = defaultDir.getAbsolutePath();
+            File resolved = resolveRtpContentDir(defaultDir);
+            String path = (resolved != null ? resolved : defaultDir).getAbsolutePath();
             if (!dirs.contains(path)) dirs.add(path);
         }
         return dirs;
