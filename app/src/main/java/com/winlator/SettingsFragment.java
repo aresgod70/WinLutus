@@ -20,6 +20,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.RadioGroup;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -803,24 +804,59 @@ public class SettingsFragment extends Fragment {
     private void downloadMeikiModels(Runnable onDone) {
         final Activity activity = getActivity();
         if (activity == null) return;
-        final TextView msgView = new TextView(activity);
-        int pad = (int)(16 * activity.getResources().getDisplayMetrics().density);
-        msgView.setPadding(pad, pad, pad, pad);
-        msgView.setText(R.string.translator_meiki_downloading);
+        final boolean isDark = preferences.getInt("app_theme", APP_THEME_DARK) == APP_THEME_DARK;
+        final int themeRes = isDark
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
 
-        final AlertDialog dlg = new AlertDialog.Builder(activity)
+        float density = activity.getResources().getDisplayMetrics().density;
+        int pad = (int)(20 * density);
+
+        LinearLayout container = new LinearLayout(activity);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(pad, (int)(12 * density), pad, pad);
+
+        final TextView msgView = new TextView(activity);
+        msgView.setTextColor(isDark ? 0xFFFAFAFA : 0xFF212121);
+        msgView.setTextSize(15f);
+        msgView.setText(R.string.translator_meiki_downloading);
+        container.addView(msgView);
+
+        final ProgressBar progressBar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setIndeterminate(true);
+        progressBar.setMax(100);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pbLp.topMargin = (int)(12 * density);
+        container.addView(progressBar, pbLp);
+
+        final AlertDialog dlg = new AlertDialog.Builder(activity, themeRes)
                 .setTitle(R.string.screen_translator)
-                .setView(msgView)
+                .setView(container)
                 .setCancelable(false)
                 .create();
         dlg.show();
 
+        final long[] lastUiUpdate = {0L};
         Executors.newSingleThreadExecutor().execute(() -> {
             try {
-                MeikiOcrEngine.downloadModels((fileName, idx, totalFiles, read, total) -> {
-                    String pct = total > 0 ? String.format(" (%d%%)", (int)((read * 100L) / total)) : "";
-                    String line = String.format("Downloading %s (%d/%d)%s", fileName, idx + 1, totalFiles, pct);
-                    activity.runOnUiThread(() -> msgView.setText(line));
+                MeikiOcrEngine.downloadModels((fileName, fileNum, totalFiles, read, total) -> {
+                    long now = System.currentTimeMillis();
+                    if (now - lastUiUpdate[0] < 100L && read < total) return;
+                    lastUiUpdate[0] = now;
+                    final int pct = total > 0 ? (int)((read * 100L) / total) : -1;
+                    final String line = pct >= 0
+                            ? String.format("Downloading %s (%d/%d) — %.1f / %.1f MB (%d%%)",
+                                    fileName, fileNum, totalFiles, read / 1048576.0, total / 1048576.0, pct)
+                            : String.format("Downloading %s (%d/%d) — %.1f MB",
+                                    fileName, fileNum, totalFiles, read / 1048576.0);
+                    activity.runOnUiThread(() -> {
+                        msgView.setText(line);
+                        if (pct >= 0) {
+                            progressBar.setIndeterminate(false);
+                            progressBar.setProgress(pct);
+                        }
+                    });
                 });
                 activity.runOnUiThread(() -> {
                     if (dlg.isShowing()) dlg.dismiss();
