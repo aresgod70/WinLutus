@@ -22,10 +22,13 @@ import android.view.PixelCopy;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import com.google.mlkit.common.sdkinternal.MlKitContext;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -94,6 +97,12 @@ public final class ScreenTranslatorOverlay {
         this.activity = activity;
         this.captureTarget = captureTarget;
         this.config = TranslatorConfig.load();
+        try {
+            MlKitContext.initializeIfNeeded(activity.getApplicationContext());
+        }
+        catch (Throwable t) {
+            Log.w(TAG, "MlKitContext.initializeIfNeeded failed", t);
+        }
 
         overlayRoot = new FrameLayout(activity);
         overlayRoot.setVisibility(View.GONE);
@@ -300,6 +309,44 @@ public final class ScreenTranslatorOverlay {
             SurfaceView sv = (SurfaceView) captureTarget;
             try {
                 PixelCopy.request(sv, frame, result -> {
+                    if (result == PixelCopy.SUCCESS && !isBlankBitmap(frame)) {
+                        processCapturedBitmap(frame, viewW, viewH, checkFrameDiff);
+                    }
+                    else {
+                        frame.recycle();
+                        captureWindowFallback(bmpW, bmpH, viewW, viewH, checkFrameDiff);
+                    }
+                }, ui);
+            }
+            catch (Throwable t) {
+                frame.recycle();
+                captureWindowFallback(bmpW, bmpH, viewW, viewH, checkFrameDiff);
+            }
+        }
+        else {
+            frame.recycle();
+            captureWindowFallback(bmpW, bmpH, viewW, viewH, checkFrameDiff);
+        }
+    }
+
+    /**
+     * Captures the GPU-composited Activity window via PixelCopy (works for WebGL WebViews and
+     * SurfaceViews that return blank on direct SurfaceView PixelCopy), temporarily hiding our
+     * overlay for the single copy call so we never OCR our own translated boxes.
+     */
+    private void captureWindowFallback(int bmpW, int bmpH, int viewW, int viewH, boolean checkFrameDiff) {
+        Window window = activity.getWindow();
+        if (window == null) {
+            busy.set(false);
+            return;
+        }
+        final boolean wasVisible = overlayRoot.getVisibility() == View.VISIBLE;
+        if (wasVisible) overlayRoot.setVisibility(View.INVISIBLE);
+        overlayRoot.post(() -> {
+            final Bitmap frame = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888);
+            try {
+                PixelCopy.request(window, frame, result -> {
+                    if (wasVisible && visible && !released) overlayRoot.setVisibility(View.VISIBLE);
                     if (result == PixelCopy.SUCCESS) {
                         processCapturedBitmap(frame, viewW, viewH, checkFrameDiff);
                     }
@@ -310,22 +357,28 @@ public final class ScreenTranslatorOverlay {
                 }, ui);
             }
             catch (Throwable t) {
+                if (wasVisible && visible && !released) overlayRoot.setVisibility(View.VISIBLE);
                 frame.recycle();
                 busy.set(false);
             }
-        }
-        else {
-            try {
-                Canvas c = new Canvas(frame);
-                c.scale(capScale, capScale);
-                captureTarget.draw(c);
-                processCapturedBitmap(frame, viewW, viewH, checkFrameDiff);
+        });
+    }
+
+    private static boolean isBlankBitmap(Bitmap bmp) {
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        if (w <= 0 || h <= 0) return true;
+        int stepX = Math.max(1, w / 16);
+        int stepY = Math.max(1, h / 16);
+        for (int y = stepY / 2; y < h; y += stepY) {
+            for (int x = stepX / 2; x < w; x += stepX) {
+                int p = bmp.getPixel(x, y);
+                if (((p >>> 16) & 0xff) > 4 || ((p >>> 8) & 0xff) > 4 || (p & 0xff) > 4) {
+                    return false;
+                }
             }
-            catch (Throwable t) {
-                frame.recycle();
-                busy.set(false);
-            }
         }
+        return true;
     }
 
     private void processCapturedBitmap(Bitmap fullFrame, int viewW, int viewH, boolean checkFrameDiff) {

@@ -148,8 +148,8 @@ public final class MeikiOcrEngine implements Closeable {
 
     public static MeikiOcrEngine open() {
         File dir = TranslatorConfig.getMeikiModelDir();
-        // Detector can run fp16 (precision=2) for speed; recognizers run fp32 (precision=0) for character fidelity
-        MnnInterpreter det = MnnInterpreter.fromFile(new File(dir, "det.mnn").getAbsolutePath(), 4, 2);
+        // Use Normal (fp32) precision for detector & recognizers to avoid fp16 score underflow on some SoCs
+        MnnInterpreter det = MnnInterpreter.fromFile(new File(dir, "det.mnn").getAbsolutePath(), 4, 0);
         MnnInterpreter recH = MnnInterpreter.fromFile(new File(dir, "rec_horizontal.mnn").getAbsolutePath(), 4, 0);
         MnnInterpreter recV = MnnInterpreter.fromFile(new File(dir, "rec_vertical.mnn").getAbsolutePath(), 4, 0);
         return new MeikiOcrEngine(det, recH, recV);
