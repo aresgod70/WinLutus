@@ -10,7 +10,7 @@ It is based on [winlator-zmod](https://github.com/moze30/winlator-zmod), which c
 
 > **Use at your own risk.** This app comes with no warranty. It is fully open source, so you can modify it for your own needs.
 >
-> Most of the code was written with AI help (Claude Code, Opus 5.5) and reviewed by me. I am not a professional developer, just an enthusiast adding what I want to Winlator.
+> Most of the code was written with AI help (Claude Code, Opus 5.5) and reviewed by me. I am not a professional developer, just an enthusiast adding what I want to WinLutus.
 
 ## Features
 
