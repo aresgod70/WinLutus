@@ -1027,7 +1027,6 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
             if (activity == null) return;
             final Context context = getContext();
             PopupMenu listItemMenu = new PopupMenu(context, anchorView);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) listItemMenu.setForceShowIcon(true);
 
             listItemMenu.inflate(R.menu.shortcut_popup_menu);
             Menu menu = listItemMenu.getMenu();
