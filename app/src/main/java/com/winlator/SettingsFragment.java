@@ -302,7 +302,7 @@ public class SettingsFragment extends Fragment {
         final Context context = getContext();
 
         Runnable updateSpinner = () -> {
-            Box64PresetManager.loadSpinner(sBox64Preset, preferences.getString("box64_preset", Box64Preset.DEFAULT));
+            Box64PresetManager.loadSpinner(sBox64Preset, preferences.getString("box64_preset", Box64Preset.INTERMEDIATE));
         };
 
         updateSpinner.run();
