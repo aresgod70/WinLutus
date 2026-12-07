@@ -3146,6 +3146,55 @@ static void TVPDetectOldKirikiriScripts(const ttstr &nativedir) {
     app.write_text(text, encoding="utf-8")
     print(f"Patched {app} (detect Kirikiri 2.22 or older exe)")
 
+
+def patch_flash_overlay(root: pathlib.Path) -> None:
+    # VideoOverlay plays .swf movies (krflash.dll on Windows) with Ruffle in a
+    # WebView over the game; see src/FlashOverlay.cpp and KrkrFlashOverlay.java.
+    source = pathlib.Path(__file__).resolve().parent / "src" / "FlashOverlay.cpp"
+    target = root / "cpp" / "core" / "environ" / "sdl3" / "android" / "FlashOverlay.cpp"
+    text = source.read_text(encoding="utf-8").replace("\r\n", "\n")
+    if not target.exists() or target.read_text(encoding="utf-8") != text:
+        target.write_text(text, encoding="utf-8")
+        print(f"Wrote {target}")
+
+    cmake_path = root / "cpp" / "core" / "environ" / "CMakeLists.txt"
+    cmake_text = cmake_path.read_text(encoding="utf-8")
+    if "sdl3/android/FlashOverlay.cpp" not in cmake_text:
+        anchor = "        sdl3/android/NativeHost.cpp\n"
+        if anchor not in cmake_text:
+            raise RuntimeError(f"Expected NativeHost.cpp entry in {cmake_path}")
+        cmake_path.write_text(
+            cmake_text.replace(anchor, anchor + "        sdl3/android/FlashOverlay.cpp\n", 1),
+            encoding="utf-8",
+        )
+        print(f"Patched {cmake_path} (added FlashOverlay.cpp)")
+
+    path = root / "cpp" / "core" / "visual" / "impl" / "VideoOvlImpl.cpp"
+    text = path.read_text(encoding="utf-8")
+    if "TVPCreateFlashOverlay" in text:
+        return
+    old_decl = "//---------------------------------------------------------------------------\nstatic std::vector<tTJSNI_VideoOverlay *> TVPVideoOverlayVector;"
+    new_decl = (
+        "extern void TVPCreateFlashOverlay(tTJSNI_VideoOverlay *owner,\n"
+        "                                  struct IStream *stream,\n"
+        "                                  const ttstr &parameters, uint64_t size,\n"
+        "                                  class iTVPVideoOverlay **out);\n\n"
+        + old_decl
+    )
+    old_open = "            if(Mode == vomLayer)\n                GetVideoLayerObject("
+    new_open = (
+        "            if(Mode != vomLayer && ext == TJS_W(\".swf\"))\n"
+        "                TVPCreateFlashOverlay(EventQueue.GetOwner(), istream,\n"
+        "                                      param, size, &VideoOverlay);\n"
+        "            else if(Mode == vomLayer)\n                GetVideoLayerObject("
+    )
+    if old_decl not in text or old_open not in text:
+        raise RuntimeError(f"Unexpected VideoOverlay::Open layout in {path}")
+    text = text.replace(old_decl, new_decl, 1).replace(old_open, new_open, 1)
+    path.write_text(text, encoding="utf-8")
+    print(f"Patched {path} (.swf movies use FlashOverlay)")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sources.py <krkr2_source_dir>")
@@ -3164,6 +3213,7 @@ def main() -> None:
     patch_text_stream_encoding(root)
     patch_json_lenient_parser(root)
     patch_render_performance(root)
+    patch_flash_overlay(root)
     patch_old_kirikiri_class_vars(root)
 
 
