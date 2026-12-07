@@ -1084,13 +1084,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
                 if (changed || MainActivity.DEBUG_MODE) TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/gladio-"+DefaultVersion.GLADIO+".tzst", rootDir);
                 break;
-            case GraphicsDrivers.FREEDRENO:
-                /* Mesa's native Adreno OpenGL driver on /dev/kgsl-3d0 (no Zink, no Vulkan) */
-                envVars.remove("GALLIUM_DRIVER");
-                envVars.put("MESA_LOADER_DRIVER_OVERRIDE", "kgsl");
-
-                if (changed) TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/freedreno-"+DefaultVersion.FREEDRENO+".tzst", rootDir);
-                break;
         }
     }
 

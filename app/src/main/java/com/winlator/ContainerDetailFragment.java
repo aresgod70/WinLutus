@@ -843,7 +843,6 @@ public class ContainerDetailFragment extends Fragment {
     public static void updateFEXVersionSpinner(Context context, ContentsManager manager, Spinner spinner) {
         List<String> itemList = new ArrayList<>();
         itemList.add("FEX-2512");
-        itemList.add("FEX-2601");
         itemList.add("FEX-2603");
         itemList.add("FEX-2610");
         for (ContentProfile profile : manager.getProfiles(ContentProfile.ContentType.CONTENT_TYPE_FEX))
