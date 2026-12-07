@@ -46,10 +46,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class ScreenTranslatorOverlay {
     private static final String TAG = "WinLutusTranslator";
-    private static final long LIVE_POLL_MS = 650L;
-    private static final int DIFF_W = 64;
-    private static final int DIFF_H = 36;
-    private static final float DIFF_THRESHOLD = 4.5f;
+    private static final long LIVE_POLL_MS = 500L;
+    private static final int DIFF_W = 96;
+    private static final int DIFF_H = 54;
+    private static final float BLOCK_DIFF_THRESHOLD = 3.0f;
 
     public static final class TranslatedBox {
         final Rect rect;
@@ -84,6 +84,7 @@ public final class ScreenTranslatorOverlay {
     private Rect cropRegion = null; // in captureTarget coordinates, null = full screen
     private byte[] lastLuma = null;
     private boolean pendingSettle = false;
+    private String lastOcrSignature = null;
 
     private final Runnable liveTick = new Runnable() {
         @Override
@@ -146,6 +147,7 @@ public final class ScreenTranslatorOverlay {
             liveMode = !liveMode;
             lastLuma = null;
             pendingSettle = false;
+            lastOcrSignature = null;
             updateButtons();
             ui.removeCallbacks(liveTick);
             if (liveMode) {
@@ -243,6 +245,9 @@ public final class ScreenTranslatorOverlay {
         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
         regionView.setVisibility(View.GONE);
         overlayRoot.setVisibility(View.GONE);
+        lastLuma = null;
+        pendingSettle = false;
+        lastOcrSignature = null;
         updateButtons();
     }
 
@@ -406,11 +411,11 @@ public final class ScreenTranslatorOverlay {
                     offsetY = y;
                 }
 
+                byte[] curLuma = sampleLuma(targetBmp);
                 if (checkFrameDiff) {
-                    byte[] curLuma = sampleLuma(targetBmp);
                     if (lastLuma != null) {
-                        float diff = meanAbsDiff(lastLuma, curLuma);
-                        if (diff < DIFF_THRESHOLD) {
+                        float maxBlockDiff = maxBlockMeanAbsDiff(lastLuma, curLuma);
+                        if (maxBlockDiff < BLOCK_DIFF_THRESHOLD) {
                             if (!pendingSettle) return; // unchanged screen, skip OCR
                             pendingSettle = false;      // typewriter settled -> proceed to OCR!
                         }
@@ -424,11 +429,16 @@ public final class ScreenTranslatorOverlay {
                         lastLuma = curLuma;
                     }
                 }
+                else {
+                    lastLuma = curLuma;
+                    pendingSettle = false;
+                }
 
                 TranslatorConfig cfg = TranslatorConfig.load();
                 List<MeikiOcrEngine.TextBlock> blocks = runOcr(targetBmp, cfg);
                 blocks = filterBlocksForLanguage(blocks, cfg.sourceLang);
                 if (blocks.isEmpty()) {
+                    lastOcrSignature = null;
                     ui.post(() -> {
                         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
                         if (!checkFrameDiff) {
@@ -437,6 +447,16 @@ public final class ScreenTranslatorOverlay {
                     });
                     return;
                 }
+
+                StringBuilder sigBuilder = new StringBuilder();
+                for (MeikiOcrEngine.TextBlock b : blocks) {
+                    sigBuilder.append(b.text).append('\n');
+                }
+                String ocrSig = sigBuilder.toString();
+                if (checkFrameDiff && ocrSig.equals(lastOcrSignature) && canvasView.hasBoxes()) {
+                    return; // Text unchanged (e.g. background animation) -> keep current overlay
+                }
+                lastOcrSignature = ocrSig;
 
                 if (TranslatorConfig.isLocalLlmBackend(cfg.backend)) {
                     MnnLlmModels.ModelSpec spec = MnnLlmModels.forBackend(cfg.backend);
@@ -550,13 +570,32 @@ public final class ScreenTranslatorOverlay {
         return luma;
     }
 
-    private static float meanAbsDiff(byte[] a, byte[] b) {
-        if (a.length != b.length) return 255f;
-        long sum = 0;
-        for (int i = 0; i < a.length; i++) {
-            sum += Math.abs((a[i] & 0xff) - (b[i] & 0xff));
+    /** Computes the maximum mean absolute luma difference across an 8x6 grid of local blocks. */
+    private static float maxBlockMeanAbsDiff(byte[] a, byte[] b) {
+        if (a.length != b.length || a.length != DIFF_W * DIFF_H) return 255f;
+        final int cols = 8;
+        final int rows = 6;
+        final int bw = DIFF_W / cols; // 12
+        final int bh = DIFF_H / rows; // 9
+        final float blockPixels = bw * bh;
+        float maxDiff = 0f;
+        for (int by = 0; by < rows; by++) {
+            int y0 = by * bh;
+            for (int bx = 0; bx < cols; bx++) {
+                int x0 = bx * bw;
+                long sum = 0;
+                for (int y = y0; y < y0 + bh; y++) {
+                    int row = y * DIFF_W;
+                    for (int x = x0; x < x0 + bw; x++) {
+                        int idx = row + x;
+                        sum += Math.abs((a[idx] & 0xff) - (b[idx] & 0xff));
+                    }
+                }
+                float d = sum / blockPixels;
+                if (d > maxDiff) maxDiff = d;
+            }
         }
-        return (float) sum / a.length;
+        return maxDiff;
     }
 
     private int dp(int v) {
