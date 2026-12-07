@@ -3015,6 +3015,137 @@ void TVPExecThreadTask(int numThreads, TVP_THREAD_TASK_FUNC func) {
         print(f"Patched {io_path} (ARM64 NEON bilinear & bicubic warp sampling)")
 
 
+def patch_old_kirikiri_class_vars(root: pathlib.Path) -> None:
+    # Scripts written for Kirikiri 2.22 and older rely on class-level "var"
+    # declarations going through inherited properties (old TJS2 behaviour);
+    # enable that only when the game folder holds such an old engine exe.
+    hdr = root / "cpp" / "core" / "tjs2" / "tjsInterCodeGen.h"
+    text = hdr.read_text(encoding="utf-8")
+    if "TJSClassVarAssignsExistingMember" not in text:
+        old = """namespace TJS {
+    class tTJSScriptBlock;
+"""
+        new = """namespace TJS {
+    class tTJSScriptBlock;
+
+    // When true, a class-level "var" whose name is already a member of the
+    // object (e.g. an inherited property) is assigned through that member
+    // instead of replacing it, as TJS2 did in Kirikiri 2.22 and earlier.
+    extern bool TJSClassVarAssignsExistingMember;
+"""
+        if old not in text:
+            raise RuntimeError(f"Expected TJS namespace opening in {hdr}")
+        hdr.write_text(text.replace(old, new, 1), encoding="utf-8")
+        print(f"Patched {hdr} (old TJS2 class var flag)")
+
+    gen = root / "cpp" / "core" / "tjs2" / "tjsInterCodeGen.cpp"
+    text = gen.read_text(encoding="utf-8")
+    if "TJSClassVarAssignsExistingMember" not in text:
+        old_ns = """namespace TJS // following is in the namespace
+{
+"""
+        old_put = """            // create member on this
+            tjs_int dp = PutData(tTJSVariant(name));
+            PutCode(VM_SPDS, LEX_POS);"""
+        new_put = """            // create member on this
+            tjs_int dp = PutData(tTJSVariant(name));
+            // VM_SPDE goes through an existing property (old TJS2
+            // behaviour); VM_SPDS replaces it
+            PutCode(TJSClassVarAssignsExistingMember ? VM_SPDE : VM_SPDS,
+                    LEX_POS);"""
+        if old_ns not in text or old_put not in text:
+            raise RuntimeError(f"Expected class member var code in {gen}")
+        text = text.replace(
+            old_ns, old_ns + "    bool TJSClassVarAssignsExistingMember = false;\n\n", 1)
+        gen.write_text(text.replace(old_put, new_put, 1), encoding="utf-8")
+        print(f"Patched {gen} (old TJS2 class var assignment)")
+
+    app = root / "cpp" / "core" / "environ" / "Application.cpp"
+    text = app.read_text(encoding="utf-8")
+    if "TVPDetectOldKirikiriScripts" in text:
+        return
+    old_inc = """#include <algorithm>
+"""
+    old_dbg = """#include "tjsDebug.h"
+"""
+    old_static = """static bool _project_startup = false;
+"""
+    old_start = """        TVPProjectDir = TVPNormalizeStorageName(path);
+"""
+    for anchor in (old_inc, old_dbg, old_static, old_start):
+        if anchor not in text:
+            raise RuntimeError(f"Expected {anchor.strip()!r} in {app}")
+    helpers = """
+// Kirikiri 2.22 and earlier ran class-level "var" declarations through
+// existing properties of the object (for example a message layer class
+// declaring "var face;" still set Layer.face). Later engines replace the
+// property instead, so scripts written for the old engine draw wrongly.
+// Detect the old engine from the version resource of the game's exe.
+static bool TVPIsOldKirikiriExe(const std::filesystem::path &exe) {
+    std::error_code ec;
+    auto size = std::filesystem::file_size(exe, ec);
+    if(ec || size < 1024 || size > 64 * 1024 * 1024)
+        return false;
+    std::ifstream in(exe, std::ios::binary);
+    std::vector<char> data(size);
+    if(!in.read(data.data(), (std::streamsize)size))
+        return false;
+    static const char tvp[] = "TVP(kirikiri)";
+    if(std::search(data.begin(), data.end(), tvp, tvp + sizeof(tvp) - 1) ==
+       data.end())
+        return false;
+    // "FileVersion" in UTF-16LE, followed by NULs and the value
+    static const char key[] = "F\\0i\\0l\\0e\\0V\\0e\\0r\\0s\\0i\\0o\\0n\\0";
+    auto it = std::search(data.begin(), data.end(), key, key + sizeof(key) - 1);
+    if(it == data.end())
+        return false;
+    size_t pos = (it - data.begin()) + sizeof(key) - 1;
+    while(pos + 1 < data.size() && data[pos] == 0 && data[pos + 1] == 0)
+        pos += 2;
+    int part[2] = { 0, 0 }, n = 0;
+    for(; pos + 1 < data.size() && n < 2; pos += 2) {
+        char ch = data[pos];
+        if(data[pos + 1] != 0)
+            break;
+        if(ch >= '0' && ch <= '9')
+            part[n] = part[n] * 10 + (ch - '0');
+        else if(ch == '.' || ch == ',')
+            n++;
+        else
+            break;
+    }
+    if(n < 1)
+        return false;
+    return part[0] < 2 || (part[0] == 2 && part[1] <= 22);
+}
+
+static void TVPDetectOldKirikiriScripts(const ttstr &nativedir) {
+    std::error_code ec;
+    std::filesystem::path dir(nativedir.AsStdString());
+    if(!std::filesystem::is_directory(dir, ec))
+        dir = dir.parent_path();
+    for(const auto &entry : std::filesystem::directory_iterator(dir, ec)) {
+        if(!entry.is_regular_file(ec))
+            continue;
+        std::string ext = entry.path().extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+        if(ext != ".exe" || !TVPIsOldKirikiriExe(entry.path()))
+            continue;
+        TJS::TJSClassVarAssignsExistingMember = true;
+        TVPAddImportantLog(
+            ttstr(TJS_W("(info) Kirikiri 2.22 or older exe found; class "
+                        "variables assign existing members")));
+        return;
+    }
+}
+"""
+    text = text.replace(old_inc, old_inc + "#include <filesystem>\n#include <fstream>\n", 1)
+    text = text.replace(old_dbg, old_dbg + '#include "tjsInterCodeGen.h"\n', 1)
+    text = text.replace(old_static, old_static + helpers, 1)
+    text = text.replace(old_start, old_start + "        TVPDetectOldKirikiriScripts(path);\n", 1)
+    app.write_text(text, encoding="utf-8")
+    print(f"Patched {app} (detect Kirikiri 2.22 or older exe)")
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sources.py <krkr2_source_dir>")
@@ -3033,6 +3164,7 @@ def main() -> None:
     patch_text_stream_encoding(root)
     patch_json_lenient_parser(root)
     patch_render_performance(root)
+    patch_old_kirikiri_class_vars(root)
 
 
 if __name__ == "__main__":
