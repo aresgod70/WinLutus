@@ -29,7 +29,7 @@
             android:layout_height="match_parent"
             android:gravity="center"
             android:text="@string/press_any_button_on_your_controller"
-            android:textSize="24sp"
+            android:textSize="20sp"
             android:visibility="gone" />
     </FrameLayout>
 </LinearLayout>

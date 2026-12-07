@@ -17,6 +17,6 @@
         android:layout_height="match_parent"
         android:gravity="center"
         android:text="@string/no_items_to_display"
-        android:textSize="24sp"
+        android:textSize="20sp"
         android:visibility="gone" />
 </FrameLayout>

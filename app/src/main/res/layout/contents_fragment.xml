@@ -44,7 +44,7 @@
         android:layout_weight="1"
         android:gravity="center"
         android:text="@string/no_items_to_display"
-        android:textSize="24sp"
+        android:textSize="20sp"
         android:visibility="gone" />
 
     <View style="@style/HorizontalLine" />
