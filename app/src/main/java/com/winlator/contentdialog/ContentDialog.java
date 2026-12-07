@@ -52,14 +52,6 @@ public class ContentDialog extends Dialog {
             dismiss();
         });
 
-        View titleSaveButton = contentView.findViewById(R.id.BTTitleSave);
-        if (titleSaveButton != null) {
-            titleSaveButton.setOnClickListener((v) -> {
-                if (onConfirmCallback != null) onConfirmCallback.run();
-                dismiss();
-            });
-        }
-
         View cancelButton = contentView.findViewById(R.id.BTCancel);
         cancelButton.setOnClickListener((v) -> {
             if (onCancelCallback != null) onCancelCallback.run();
@@ -90,15 +82,6 @@ public class ContentDialog extends Dialog {
         ImageView imageView = findViewById(R.id.IVIcon);
         imageView.setImageResource(iconResId);
         imageView.setVisibility(View.VISIBLE);
-    }
-
-    public void showTitleSaveButton(boolean hideBottomConfirm) {
-        View titleSave = findViewById(R.id.BTTitleSave);
-        if (titleSave != null) titleSave.setVisibility(View.VISIBLE);
-        if (hideBottomConfirm) {
-            View confirm = findViewById(R.id.BTConfirm);
-            if (confirm != null) confirm.setVisibility(View.GONE);
-        }
     }
 
     public void setTitle(String title) {

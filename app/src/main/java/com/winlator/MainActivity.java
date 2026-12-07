@@ -197,7 +197,6 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     public boolean onOptionsItemSelected(MenuItem menuItem) {
         int itemId = menuItem.getItemId();
         if (itemId == R.id.menu_item_add ||
-            itemId == R.id.menu_item_save ||
             itemId == R.id.menu_item_filter ||
             itemId == R.id.menu_item_create_shortcut ||
             itemId == R.id.menu_item_add_html5_games ||
