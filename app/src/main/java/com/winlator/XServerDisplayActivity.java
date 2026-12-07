@@ -95,6 +95,8 @@ import com.winlator.xserver.ScreenInfo;
 import com.winlator.xserver.Window;
 import com.winlator.xserver.WindowManager;
 import com.winlator.xserver.XServer;
+import com.winlutus.translator.ScreenTranslatorOverlay;
+import com.winlutus.translator.TranslatorConfig;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -138,6 +140,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private float globalCursorSpeed = 1.0f;
     private boolean capturePointerOnExternalMouse = true;
     private MagnifierView magnifierView;
+    private ScreenTranslatorOverlay translatorOverlay;
     private DebugDialog debugDialog;
     public int frameRatingWindowId = -1;
     private Win32AppWorkarounds win32AppWorkarounds;
@@ -446,6 +449,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
+        if (translatorOverlay != null) {
+            translatorOverlay.release();
+            translatorOverlay = null;
+        }
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
         ForegroundService.stopSession(this);
@@ -498,6 +505,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     magnifierView = null;
                 });
                 container.addView(magnifierView);
+            }
+            drawerLayout.closeDrawers();
+        } else if (itemId == R.id.menu_item_screen_translator) {
+            if (!TranslatorConfig.isEnabledFast()) {
+                AppUtils.showToast(this, R.string.translator_enable_in_settings);
+            } else {
+                if (translatorOverlay == null) {
+                    translatorOverlay = ScreenTranslatorOverlay.create(this, xServerView);
+                }
+                translatorOverlay.toggle();
             }
             drawerLayout.closeDrawers();
         } else if (itemId == R.id.menu_item_screen_effect) {

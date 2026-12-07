@@ -93,6 +93,12 @@ dependencies {
     implementation 'org.tukaani:xz:1.9'
     implementation 'org.apache.commons:commons-compress:1.28.0'
     implementation 'androidx.lifecycle:lifecycle-process:2.5.1'
+    // Screen Translator (ML Kit OCR fallback + offline ML Kit Translate)
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
+    implementation 'com.google.mlkit:text-recognition-japanese:16.0.1'
+    implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
+    implementation 'com.google.mlkit:text-recognition-korean:16.0.1'
+    implementation 'com.google.mlkit:translate:17.0.3'
 }
 
 apply from: rootProject.file('signing.gradle')

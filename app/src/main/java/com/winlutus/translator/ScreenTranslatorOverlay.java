@@ -1,0 +1,600 @@
+package com.winlutus.translator;
+
+import android.app.Activity;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextPaint;
+import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.PixelCopy;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Minimal, opt-in in-game Screen Translator overlay.
+ * Captures the underlying game SurfaceView (via PixelCopy) or WebView/View directly in-process
+ * (zero MediaProjection/Accessibility permissions needed), runs Meiki OCR (Japanese) or ML Kit OCR,
+ * translates via ML Kit / online API, and draws readable translated boxes directly over the text.
+ */
+public final class ScreenTranslatorOverlay {
+    private static final String TAG = "WinLutusTranslator";
+    private static final long LIVE_POLL_MS = 650L;
+    private static final int DIFF_W = 64;
+    private static final int DIFF_H = 36;
+    private static final float DIFF_THRESHOLD = 4.5f;
+
+    public static final class TranslatedBox {
+        final Rect rect;
+        final String text;
+        TranslatedBox(Rect rect, String text) {
+            this.rect = rect;
+            this.text = text;
+        }
+    }
+
+    private final Activity activity;
+    private final View captureTarget;
+    private final FrameLayout overlayRoot;
+    private final BoxCanvasView canvasView;
+    private final RegionSelectView regionView;
+    private final LinearLayout toolbar;
+    private final TextView btnTranslate;
+    private final TextView btnLive;
+    private final TextView btnRegion;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean busy = new AtomicBoolean(false);
+
+    private TranslatorConfig config;
+    private MeikiOcrEngine meikiOcr;
+    private MlKitOcrEngine mlKitOcr;
+    private TextTranslator translator;
+
+    private boolean visible = false;
+    private boolean liveMode = false;
+    private boolean released = false;
+    private Rect cropRegion = null; // in captureTarget coordinates, null = full screen
+    private byte[] lastLuma = null;
+    private boolean pendingSettle = false;
+
+    private final Runnable liveTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!liveMode || !visible || released) return;
+            runPass(true);
+            ui.postDelayed(this, LIVE_POLL_MS);
+        }
+    };
+
+    private ScreenTranslatorOverlay(Activity activity, View captureTarget) {
+        this.activity = activity;
+        this.captureTarget = captureTarget;
+        this.config = TranslatorConfig.load();
+
+        overlayRoot = new FrameLayout(activity);
+        overlayRoot.setVisibility(View.GONE);
+
+        canvasView = new BoxCanvasView(activity);
+        canvasView.setOnClickListener(v -> {
+            if (!liveMode && canvasView.hasBoxes()) {
+                canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
+            }
+        });
+        overlayRoot.addView(canvasView, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        regionView = new RegionSelectView(activity, rect -> {
+            cropRegion = rect;
+            updateButtons();
+            lastLuma = null;
+            if (liveMode) runPass(false);
+            else Toast.makeText(activity, rect != null ? "Region set" : "Region reset to full screen", Toast.LENGTH_SHORT).show();
+        });
+        regionView.setVisibility(View.GONE);
+        overlayRoot.addView(regionView, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        toolbar = new LinearLayout(activity);
+        toolbar.setOrientation(LinearLayout.HORIZONTAL);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setColor(0xCC181B20);
+        barBg.setCornerRadius(dp(18));
+        barBg.setStroke(dp(1), 0x55FFFFFF);
+        toolbar.setBackground(barBg);
+        toolbar.setPadding(dp(6), dp(4), dp(6), dp(4));
+
+        btnTranslate = makePillButton("Translate");
+        btnTranslate.setOnClickListener(v -> runPass(false));
+
+        btnLive = makePillButton("Live");
+        btnLive.setOnClickListener(v -> {
+            liveMode = !liveMode;
+            lastLuma = null;
+            pendingSettle = false;
+            updateButtons();
+            ui.removeCallbacks(liveTick);
+            if (liveMode) {
+                runPass(false);
+                ui.postDelayed(liveTick, LIVE_POLL_MS);
+            }
+            else {
+                canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
+            }
+        });
+
+        btnRegion = makePillButton("Area");
+        btnRegion.setOnClickListener(v -> {
+            if (cropRegion != null) {
+                cropRegion = null;
+                lastLuma = null;
+                updateButtons();
+                Toast.makeText(activity, "Region reset to full screen", Toast.LENGTH_SHORT).show();
+            }
+            else {
+                regionView.setVisibility(View.VISIBLE);
+                Toast.makeText(activity, "Drag a box over the dialogue area", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        TextView btnClose = makePillButton("×");
+        btnClose.setOnClickListener(v -> hide());
+
+        toolbar.addView(btnTranslate);
+        toolbar.addView(btnLive);
+        toolbar.addView(btnRegion);
+        toolbar.addView(btnClose);
+
+        FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        barLp.topMargin = dp(10);
+        overlayRoot.addView(toolbar, barLp);
+
+        ViewGroup content = activity.findViewById(android.R.id.content);
+        if (content != null) {
+            content.addView(overlayRoot, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        updateButtons();
+    }
+
+    public static ScreenTranslatorOverlay create(Activity activity, View captureTarget) {
+        return new ScreenTranslatorOverlay(activity, captureTarget);
+    }
+
+    /**
+     * Locates the primary game rendering view (SurfaceView first, then WebView, fallback to content root).
+     */
+    public static View findCaptureTarget(Activity activity) {
+        View root = activity.findViewById(android.R.id.content);
+        if (root == null) return null;
+        View surface = findViewByClass(root, SurfaceView.class);
+        if (surface != null) return surface;
+        View web = findViewByClass(root, android.webkit.WebView.class);
+        if (web != null) return web;
+        return root;
+    }
+
+    private static View findViewByClass(View view, Class<?> cls) {
+        if (cls.isInstance(view) && view.getVisibility() == View.VISIBLE && view.getWidth() > 0 && view.getHeight() > 0) {
+            return view;
+        }
+        if (view instanceof ViewGroup) {
+            ViewGroup vg = (ViewGroup) view;
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                View found = findViewByClass(vg.getChildAt(i), cls);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    public boolean isVisible() {
+        return visible;
+    }
+
+    public void show() {
+        if (released) return;
+        config = TranslatorConfig.load();
+        visible = true;
+        overlayRoot.setVisibility(View.VISIBLE);
+        overlayRoot.bringToFront();
+        updateButtons();
+    }
+
+    public void hide() {
+        visible = false;
+        liveMode = false;
+        ui.removeCallbacks(liveTick);
+        canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
+        regionView.setVisibility(View.GONE);
+        overlayRoot.setVisibility(View.GONE);
+        updateButtons();
+    }
+
+    public void toggle() {
+        if (visible) hide();
+        else show();
+    }
+
+    public void release() {
+        released = true;
+        hide();
+        worker.execute(() -> {
+            if (meikiOcr != null) { meikiOcr.close(); meikiOcr = null; }
+            if (mlKitOcr != null) { mlKitOcr.close(); mlKitOcr = null; }
+            if (translator != null) { translator.close(); translator = null; }
+        });
+        worker.shutdown();
+    }
+
+    private void updateButtons() {
+        stylePill(btnTranslate, false);
+        stylePill(btnLive, liveMode);
+        stylePill(btnRegion, cropRegion != null);
+    }
+
+    private TextView makePillButton(String label) {
+        TextView tv = new TextView(activity);
+        tv.setText(label);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setTextColor(Color.WHITE);
+        tv.setPadding(dp(10), dp(4), dp(10), dp(4));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(2);
+        lp.rightMargin = dp(2);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private void stylePill(TextView tv, boolean active) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(12));
+        bg.setColor(active ? 0xDD1E88E5 : 0x44FFFFFF);
+        tv.setBackground(bg);
+    }
+
+    private void runPass(boolean checkFrameDiff) {
+        if (released || captureTarget == null) return;
+        if (!busy.compareAndSet(false, true)) return;
+
+        final int viewW = captureTarget.getWidth();
+        final int viewH = captureTarget.getHeight();
+        if (viewW <= 0 || viewH <= 0) {
+            busy.set(false);
+            return;
+        }
+
+        // Capture at max 1280px width for crisp OCR + fast PixelCopy
+        final float capScale = viewW > 1280 ? (1280f / viewW) : 1f;
+        final int bmpW = Math.max(1, Math.round(viewW * capScale));
+        final int bmpH = Math.max(1, Math.round(viewH * capScale));
+        final Bitmap frame = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888);
+
+        if (captureTarget instanceof SurfaceView) {
+            SurfaceView sv = (SurfaceView) captureTarget;
+            try {
+                PixelCopy.request(sv, frame, result -> {
+                    if (result == PixelCopy.SUCCESS) {
+                        processCapturedBitmap(frame, viewW, viewH, checkFrameDiff);
+                    }
+                    else {
+                        frame.recycle();
+                        busy.set(false);
+                    }
+                }, ui);
+            }
+            catch (Throwable t) {
+                frame.recycle();
+                busy.set(false);
+            }
+        }
+        else {
+            try {
+                Canvas c = new Canvas(frame);
+                c.scale(capScale, capScale);
+                captureTarget.draw(c);
+                processCapturedBitmap(frame, viewW, viewH, checkFrameDiff);
+            }
+            catch (Throwable t) {
+                frame.recycle();
+                busy.set(false);
+            }
+        }
+    }
+
+    private void processCapturedBitmap(Bitmap fullFrame, int viewW, int viewH, boolean checkFrameDiff) {
+        final Rect regionInView = cropRegion;
+        worker.execute(() -> {
+            Bitmap targetBmp = fullFrame;
+            int offsetX = 0;
+            int offsetY = 0;
+            try {
+                if (regionInView != null) {
+                    float sx = (float) fullFrame.getWidth() / viewW;
+                    float sy = (float) fullFrame.getHeight() / viewH;
+                    int x = Math.max(0, Math.min(fullFrame.getWidth() - 2, Math.round(regionInView.left * sx)));
+                    int y = Math.max(0, Math.min(fullFrame.getHeight() - 2, Math.round(regionInView.top * sy)));
+                    int w = Math.max(2, Math.min(fullFrame.getWidth() - x, Math.round(regionInView.width() * sx)));
+                    int h = Math.max(2, Math.min(fullFrame.getHeight() - y, Math.round(regionInView.height() * sy)));
+                    targetBmp = Bitmap.createBitmap(fullFrame, x, y, w, h);
+                    offsetX = x;
+                    offsetY = y;
+                }
+
+                if (checkFrameDiff) {
+                    byte[] curLuma = sampleLuma(targetBmp);
+                    if (lastLuma != null) {
+                        float diff = meanAbsDiff(lastLuma, curLuma);
+                        if (diff < DIFF_THRESHOLD) {
+                            if (!pendingSettle) return; // unchanged screen, skip OCR
+                            pendingSettle = false;      // typewriter settled -> proceed to OCR!
+                        }
+                        else {
+                            lastLuma = curLuma;
+                            pendingSettle = true;       // still changing -> wait one tick to settle
+                            return;
+                        }
+                    }
+                    else {
+                        lastLuma = curLuma;
+                    }
+                }
+
+                TranslatorConfig cfg = TranslatorConfig.load();
+                List<MeikiOcrEngine.TextBlock> blocks = runOcr(targetBmp, cfg);
+                if (blocks.isEmpty()) {
+                    ui.post(() -> {
+                        canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
+                        if (!checkFrameDiff) {
+                            Toast.makeText(activity, "No text detected", Toast.LENGTH_SHORT).show();
+                        }
+                    });
+                    return;
+                }
+
+                if (translator == null) translator = new TextTranslator(cfg);
+                List<TranslatedBox> out = new ArrayList<>(blocks.size());
+                for (MeikiOcrEngine.TextBlock b : blocks) {
+                    String tr;
+                    try {
+                        tr = translator.translate(b.text);
+                    }
+                    catch (Exception e) {
+                        Log.w(TAG, "Translate failed: " + e.getMessage());
+                        tr = b.text;
+                    }
+                    Rect r = new Rect(
+                        b.bounds.left + offsetX,
+                        b.bounds.top + offsetY,
+                        b.bounds.right + offsetX,
+                        b.bounds.bottom + offsetY
+                    );
+                    out.add(new TranslatedBox(r, tr));
+                }
+
+                final float scaleX = (float) viewW / fullFrame.getWidth();
+                final float scaleY = (float) viewH / fullFrame.getHeight();
+                ui.post(() -> canvasView.setBoxes(out, scaleX, scaleY));
+            }
+            catch (Throwable t) {
+                Log.e(TAG, "OCR/translate pass failed", t);
+                if (!checkFrameDiff) {
+                    ui.post(() -> Toast.makeText(activity, "Translate error: " + t.getMessage(), Toast.LENGTH_SHORT).show());
+                }
+            }
+            finally {
+                if (targetBmp != fullFrame && !targetBmp.isRecycled()) targetBmp.recycle();
+                if (!fullFrame.isRecycled()) fullFrame.recycle();
+                busy.set(false);
+            }
+        });
+    }
+
+    private List<MeikiOcrEngine.TextBlock> runOcr(Bitmap bmp, TranslatorConfig cfg) {
+        boolean wantMeiki = TranslatorConfig.OCR_MEIKI.equals(cfg.ocrEngine)
+            && "ja".equalsIgnoreCase(cfg.sourceLang)
+            && MeikiOcrEngine.isInstalled();
+        if (wantMeiki) {
+            try {
+                if (meikiOcr == null) meikiOcr = MeikiOcrEngine.open();
+                return meikiOcr.recognizeFrame(bmp);
+            }
+            catch (Throwable t) {
+                Log.w(TAG, "Meiki OCR failed, falling back to ML Kit", t);
+            }
+        }
+        if (mlKitOcr == null || !cfg.sourceLang.equalsIgnoreCase(mlKitOcr.getSourceLang())) {
+            if (mlKitOcr != null) mlKitOcr.close();
+            mlKitOcr = new MlKitOcrEngine(cfg.sourceLang);
+        }
+        return mlKitOcr.recognizeFrame(bmp);
+    }
+
+    private static byte[] sampleLuma(Bitmap bmp) {
+        Bitmap small = Bitmap.createScaledBitmap(bmp, DIFF_W, DIFF_H, false);
+        int[] px = new int[DIFF_W * DIFF_H];
+        small.getPixels(px, 0, DIFF_W, 0, 0, DIFF_W, DIFF_H);
+        if (small != bmp) small.recycle();
+        byte[] luma = new byte[px.length];
+        for (int i = 0; i < px.length; i++) {
+            int p = px[i];
+            int y = (((p >>> 16) & 0xff) * 77 + ((p >>> 8) & 0xff) * 150 + (p & 0xff) * 29) >>> 8;
+            luma[i] = (byte) y;
+        }
+        return luma;
+    }
+
+    private static float meanAbsDiff(byte[] a, byte[] b) {
+        if (a.length != b.length) return 255f;
+        long sum = 0;
+        for (int i = 0; i < a.length; i++) {
+            sum += Math.abs((a[i] & 0xff) - (b[i] & 0xff));
+        }
+        return (float) sum / a.length;
+    }
+
+    private int dp(int v) {
+        return Math.round(TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP, v, activity.getResources().getDisplayMetrics()));
+    }
+
+    /** Draws semi-transparent dark boxes with auto-fitted white translated text over OCR bounds. */
+    private final class BoxCanvasView extends View {
+        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private List<TranslatedBox> boxes = Collections.emptyList();
+        private float sx = 1f, sy = 1f;
+
+        BoxCanvasView(Context context) {
+            super(context);
+            bgPaint.setColor(0xD8121418);
+            bgPaint.setStyle(Paint.Style.FILL);
+            borderPaint.setColor(0x55FFFFFF);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeWidth(dp(1));
+            textPaint.setColor(Color.WHITE);
+        }
+
+        boolean hasBoxes() {
+            return !boxes.isEmpty();
+        }
+
+        void setBoxes(List<TranslatedBox> boxes, float sx, float sy) {
+            this.boxes = boxes != null ? boxes : Collections.emptyList();
+            this.sx = sx;
+            this.sy = sy;
+            setClickable(!this.boxes.isEmpty() && !liveMode);
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            if (boxes.isEmpty()) return;
+            float pad = dp(6);
+            float radius = dp(6);
+            for (TranslatedBox tb : boxes) {
+                float left = Math.max(dp(4), tb.rect.left * sx - pad);
+                float top = Math.max(dp(4), tb.rect.top * sy - pad);
+                float right = Math.min(getWidth() - dp(4), tb.rect.right * sx + pad);
+                float bottom = Math.min(getHeight() - dp(4), tb.rect.bottom * sy + pad);
+                float boxW = Math.max(dp(80), right - left);
+                float boxH = Math.max(dp(28), bottom - top);
+                if (left + boxW > getWidth() - dp(4)) left = Math.max(dp(4), getWidth() - dp(4) - boxW);
+
+                int innerW = Math.max(dp(40), Math.round(boxW - pad * 2));
+                StaticLayout layout = fitText(tb.text, innerW, Math.round(boxH - pad));
+                float drawH = Math.max(boxH, layout.getHeight() + pad * 2);
+                if (top + drawH > getHeight() - dp(4)) top = Math.max(dp(4), getHeight() - dp(4) - drawH);
+
+                RectF rf = new RectF(left, top, left + boxW, top + drawH);
+                canvas.drawRoundRect(rf, radius, radius, bgPaint);
+                canvas.drawRoundRect(rf, radius, radius, borderPaint);
+
+                canvas.save();
+                canvas.translate(left + pad, top + (drawH - layout.getHeight()) / 2f);
+                layout.draw(canvas);
+                canvas.restore();
+            }
+        }
+
+        private StaticLayout fitText(String text, int width, int maxHeight) {
+            float maxSp = 17f;
+            float minSp = 10f;
+            StaticLayout best = null;
+            for (float sp = maxSp; sp >= minSp; sp -= 1.5f) {
+                textPaint.setTextSize(TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP, sp, getResources().getDisplayMetrics()));
+                StaticLayout layout = StaticLayout.Builder.obtain(text, 0, text.length(), textPaint, width)
+                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                    .setLineSpacing(0f, 1.05f)
+                    .build();
+                best = layout;
+                if (layout.getHeight() <= maxHeight + dp(12)) break;
+            }
+            return best;
+        }
+    }
+
+    private interface RegionCallback { void onSelected(Rect rect); }
+
+    /** Full-screen drag-to-select dialogue region view. */
+    private final class RegionSelectView extends View {
+        private final RegionCallback callback;
+        private final Paint dimPaint = new Paint();
+        private final Paint rectPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float startX, startY, curX, curY;
+        private boolean dragging = false;
+
+        RegionSelectView(Context context, RegionCallback callback) {
+            super(context);
+            this.callback = callback;
+            dimPaint.setColor(0x66000000);
+            rectPaint.setColor(0xFF4FC3F7);
+            rectPaint.setStyle(Paint.Style.STROKE);
+            rectPaint.setStrokeWidth(dp(2));
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    startX = curX = e.getX();
+                    startY = curY = e.getY();
+                    dragging = true;
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    curX = e.getX();
+                    curY = e.getY();
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    dragging = false;
+                    int l = Math.round(Math.min(startX, curX));
+                    int t = Math.round(Math.min(startY, curY));
+                    int r = Math.round(Math.max(startX, curX));
+                    int b = Math.round(Math.max(startY, curY));
+                    setVisibility(View.GONE);
+                    callback.onSelected((r - l > dp(24) && b - t > dp(24)) ? new Rect(l, t, r, b) : null);
+                    return true;
+            }
+            return super.onTouchEvent(e);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            canvas.drawRect(0, 0, getWidth(), getHeight(), dimPaint);
+            if (dragging) {
+                canvas.drawRect(Math.min(startX, curX), Math.min(startY, curY),
+                    Math.max(startX, curX), Math.max(startY, curY), rectPaint);
+            }
+        }
+    }
+}
