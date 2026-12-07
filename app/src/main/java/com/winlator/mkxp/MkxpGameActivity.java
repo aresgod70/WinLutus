@@ -134,6 +134,19 @@ public class MkxpGameActivity extends SDLActivity {
         hideSystemUI();
     }
 
+    @Override
+    public void setOrientationBis(int w, int h, boolean resizable, String hint) {
+        if (game != null && "landscape".equals(game.orientation)) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            return;
+        }
+        if (game != null && "portrait".equals(game.orientation)) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+            return;
+        }
+        super.setOrientationBis(w, h, resizable, hint);
+    }
+
     /* the same side buttons, editor, keyboard and menu as the other native games,
      * plus this engine's own settings */
     private ControlsOverlay.Options createControlsOptions() {

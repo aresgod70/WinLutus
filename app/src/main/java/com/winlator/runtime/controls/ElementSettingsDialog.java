@@ -210,16 +210,6 @@ final class ElementSettingsDialog {
         rowLp.topMargin = dp(12);
         rowLp.bottomMargin = dp(4);
 
-        Button copy = new Button(context);
-        copy.setText("Copy button");
-        copy.setOnClickListener(v -> {
-            dialog[0].dismiss();
-            listener.onCopy(element);
-        });
-        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        copyLp.setMarginEnd(dp(6));
-        actionsRow.addView(copy, copyLp);
-
         Button delete = new Button(context);
         delete.setText("Delete button");
         delete.setOnClickListener(v -> {
@@ -227,8 +217,18 @@ final class ElementSettingsDialog {
             listener.onDelete(element);
         });
         LinearLayout.LayoutParams deleteLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        deleteLp.setMarginStart(dp(6));
+        deleteLp.setMarginEnd(dp(6));
         actionsRow.addView(delete, deleteLp);
+
+        Button copy = new Button(context);
+        copy.setText("Copy button");
+        copy.setOnClickListener(v -> {
+            dialog[0].dismiss();
+            listener.onCopy(element);
+        });
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        copyLp.setMarginStart(dp(6));
+        actionsRow.addView(copy, copyLp);
 
         root.addView(actionsRow, rowLp);
 
