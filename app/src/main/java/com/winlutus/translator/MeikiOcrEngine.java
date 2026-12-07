@@ -1,0 +1,435 @@
+package com.winlutus.translator;
+
+import android.graphics.Bitmap;
+import android.graphics.Rect;
+
+import java.io.Closeable;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
+
+/**
+ * Pure-Java + MNN driver for Meiki OCR (Japanese game/VN D-FINE detector + horizontal/vertical recognizers).
+ * Models are downloaded on demand into /storage/emulated/0/Winlutus/translator/meiki-ja/.
+ */
+public final class MeikiOcrEngine implements Closeable {
+    public static final class TextBlock {
+        public final Rect bounds;
+        public final String text;
+        public final boolean vertical;
+
+        public TextBlock(Rect bounds, String text, boolean vertical) {
+            this.bounds = bounds;
+            this.text = text;
+            this.vertical = vertical;
+        }
+    }
+
+    public interface DownloadProgress {
+        void onProgress(String fileName, int fileIndex, int totalFiles, long bytesRead, long totalBytes);
+    }
+
+    private static final String[] MODEL_FILES = {
+        "det.mnn",
+        "rec_horizontal.mnn",
+        "rec_vertical.mnn"
+    };
+    private static final String[] MODEL_URLS = {
+        "https://packs.playtranslate.com/models/playtranslate/ocr-models/meiki-ja/det.mnn",
+        "https://packs.playtranslate.com/models/playtranslate/ocr-models/meiki-ja/rec_horizontal.mnn",
+        "https://packs.playtranslate.com/models/playtranslate/ocr-models/meiki-ja/rec_vertical.mnn"
+    };
+    private static final String[] MODEL_SHA256 = {
+        "7ff93668ddd0cf454b18e44ac398d050758fd5bdfcaf2805d943af70f4d6373b",
+        "a018031161d1c967d57ec9bd379368f8595f912e31b3a1492c7aaa23871832b9",
+        "492169ab5dc65ccf8df2d4e73c6b48041aceb99db7614cec5a72f0f95eaef095"
+    };
+
+    private static final int DET_W = 960;
+    private static final int DET_H = 544;
+    private static final float DET_CONF = 0.4f;
+    private static final float DET_DEDUP_IOU = 0.8f;
+
+    private static final int REC_H_W = 960;
+    private static final int REC_H_H = 32;
+    private static final int REC_V_W = 32;
+    private static final int REC_V_H = 480;
+    private static final float REC_CONF = 0.1f;
+    private static final float OVERLAP = 0.3f;
+
+    private final MnnInterpreter det;
+    private final MnnInterpreter recH;
+    private final MnnInterpreter recV;
+
+    private MeikiOcrEngine(MnnInterpreter det, MnnInterpreter recH, MnnInterpreter recV) {
+        this.det = det;
+        this.recH = recH;
+        this.recV = recV;
+    }
+
+    public static boolean isInstalled() {
+        File dir = TranslatorConfig.getMeikiModelDir();
+        for (String name : MODEL_FILES) {
+            File f = new File(dir, name);
+            if (!f.isFile() || f.length() < 1024 * 1024) return false;
+        }
+        return MnnInterpreter.isNativeAvailable();
+    }
+
+    public static void deleteModels() {
+        File dir = TranslatorConfig.getMeikiModelDir();
+        if (!dir.isDirectory()) return;
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File f : files) f.delete();
+        }
+    }
+
+    public static void downloadModels(DownloadProgress progress) throws Exception {
+        File dir = TranslatorConfig.getMeikiModelDir();
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            throw new IllegalStateException("Cannot create folder: " + dir.getAbsolutePath());
+        }
+
+        for (int i = 0; i < MODEL_FILES.length; i++) {
+            String name = MODEL_FILES[i];
+            File target = new File(dir, name);
+            if (target.isFile() && target.length() > 1024 * 1024) continue;
+
+            File tmp = new File(dir, name + ".tmp");
+            if (tmp.exists()) tmp.delete();
+
+            HttpURLConnection conn = (HttpURLConnection) new URL(MODEL_URLS[i]).openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(15000);
+            conn.setReadTimeout(30000);
+            conn.connect();
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                conn.disconnect();
+                throw new IllegalStateException("HTTP " + code + " downloading " + name);
+            }
+            long total = conn.getContentLengthLong();
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[65536];
+            long readTotal = 0;
+            try (InputStream is = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(tmp)) {
+                int n;
+                while ((n = is.read(buf)) > 0) {
+                    fos.write(buf, 0, n);
+                    md.update(buf, 0, n);
+                    readTotal += n;
+                    if (progress != null) progress.onProgress(name, i + 1, MODEL_FILES.length, readTotal, total);
+                }
+            }
+            finally {
+                conn.disconnect();
+            }
+
+            String hex = toHex(md.digest());
+            if (!MODEL_SHA256[i].equalsIgnoreCase(hex)) {
+                tmp.delete();
+                throw new IllegalStateException("SHA-256 mismatch for " + name);
+            }
+            if (!tmp.renameTo(target)) {
+                tmp.delete();
+                throw new IllegalStateException("Failed to save " + target.getAbsolutePath());
+            }
+        }
+    }
+
+    public static MeikiOcrEngine open() {
+        File dir = TranslatorConfig.getMeikiModelDir();
+        // Detector can run fp16 (precision=2) for speed; recognizers run fp32 (precision=0) for character fidelity
+        MnnInterpreter det = MnnInterpreter.fromFile(new File(dir, "det.mnn").getAbsolutePath(), 4, 2);
+        MnnInterpreter recH = MnnInterpreter.fromFile(new File(dir, "rec_horizontal.mnn").getAbsolutePath(), 4, 0);
+        MnnInterpreter recV = MnnInterpreter.fromFile(new File(dir, "rec_vertical.mnn").getAbsolutePath(), 4, 0);
+        return new MeikiOcrEngine(det, recH, recV);
+    }
+
+    public synchronized List<TextBlock> recognizeFrame(Bitmap bitmap) {
+        List<DetBox> boxes = detect(bitmap);
+        if (boxes.isEmpty()) return Collections.emptyList();
+
+        List<TextBlock> lines = new ArrayList<>();
+        for (DetBox db : boxes) {
+            Rect r = db.rect;
+            int w = r.width();
+            int h = r.height();
+            if (w < 2 || h < 2) continue;
+            boolean vertical = h > w * 1.3f;
+            Bitmap crop = Bitmap.createBitmap(bitmap, r.left, r.top, w, h);
+            String text;
+            try {
+                text = recognizeCrop(crop, vertical);
+            }
+            finally {
+                if (crop != bitmap) crop.recycle();
+            }
+            if (!text.trim().isEmpty()) {
+                lines.add(new TextBlock(r, text.trim(), vertical));
+            }
+        }
+        return groupNearbyLines(lines);
+    }
+
+    private static final class DetBox {
+        final Rect rect;
+        final float score;
+        DetBox(Rect rect, float score) { this.rect = rect; this.score = score; }
+    }
+
+    private List<DetBox> detect(Bitmap bitmap) {
+        float scale = Math.min((float) DET_W / bitmap.getWidth(), (float) DET_H / bitmap.getHeight());
+        int newW = Math.min(DET_W, Math.max(1, Math.round(bitmap.getWidth() * scale)));
+        int newH = Math.min(DET_H, Math.max(1, Math.round(bitmap.getHeight() * scale)));
+
+        Bitmap scaled = Bitmap.createScaledBitmap(bitmap, newW, newH, true);
+        int[] px = new int[newW * newH];
+        scaled.getPixels(px, 0, newW, 0, 0, newW, newH);
+        if (scaled != bitmap) scaled.recycle();
+
+        float[] input = new float[3 * DET_W * DET_H];
+        int plane = DET_W * DET_H;
+        for (int y = 0; y < newH; y++) {
+            int src = y * newW;
+            int dst = y * DET_W;
+            for (int x = 0; x < newW; x++) {
+                int p = px[src + x];
+                int d = dst + x;
+                input[d] = (p & 0xff) / 255f;
+                input[plane + d] = ((p >>> 8) & 0xff) / 255f;
+                input[2 * plane + d] = ((p >>> 16) & 0xff) / 255f;
+            }
+        }
+
+        List<MnnInterpreter.NamedTensor> outs = det.runMulti(Arrays.asList(
+            new MnnInterpreter.NamedTensor("images", new int[]{1, 3, DET_H, DET_W}, input),
+            new MnnInterpreter.NamedTensor("orig_target_sizes", new int[]{1, 2}, new int[]{DET_W, DET_H})
+        ));
+        float[] boxes = boxesOf(outs);
+        float[] scores = scoresOf(outs);
+        if (boxes == null || scores == null) return Collections.emptyList();
+
+        float inv = 1f / scale;
+        List<DetBox> kept = new ArrayList<>();
+        for (int i = 0; i < scores.length; i++) {
+            if (scores[i] < DET_CONF) continue;
+            int x1 = clamp(Math.round(boxes[i * 4] * inv), 0, bitmap.getWidth() - 1);
+            int y1 = clamp(Math.round(boxes[i * 4 + 1] * inv), 0, bitmap.getHeight() - 1);
+            int x2 = clamp(Math.round(boxes[i * 4 + 2] * inv), 1, bitmap.getWidth());
+            int y2 = clamp(Math.round(boxes[i * 4 + 3] * inv), 1, bitmap.getHeight());
+            if (x2 - x1 >= 2 && y2 - y1 >= 2) {
+                kept.add(new DetBox(new Rect(x1, y1, x2, y2), scores[i]));
+            }
+        }
+        return dedupByIou(kept);
+    }
+
+    private String recognizeCrop(Bitmap crop, boolean vertical) {
+        int cropW = crop.getWidth();
+        int cropH = crop.getHeight();
+        int iw = vertical ? REC_V_W : REC_H_W;
+        int ih = vertical ? REC_V_H : REC_H_H;
+
+        int newW, newH;
+        if (vertical) {
+            newW = iw;
+            newH = Math.max(1, (int) Math.round(cropH * ((double) iw / cropW)));
+            if (newH > ih) {
+                newH = ih;
+                newW = Math.max(1, (int) Math.round(cropW * ((double) ih / cropH)));
+            }
+        }
+        else {
+            newH = ih;
+            newW = Math.max(1, (int) Math.round(cropW * ((double) ih / cropH)));
+            if (newW > iw) {
+                newW = iw;
+                newH = Math.max(1, (int) Math.round(cropH * ((double) iw / cropW)));
+            }
+        }
+
+        Bitmap scaled = Bitmap.createScaledBitmap(crop, newW, newH, true);
+        int[] px = new int[newW * newH];
+        scaled.getPixels(px, 0, newW, 0, 0, newW, newH);
+        if (scaled != crop) scaled.recycle();
+
+        float[] input = new float[3 * iw * ih];
+        int plane = iw * ih;
+        for (int y = 0; y < newH; y++) {
+            int src = y * newW;
+            int dst = y * iw;
+            for (int x = 0; x < newW; x++) {
+                int p = px[src + x];
+                int d = dst + x;
+                input[d] = (p & 0xff) / 255f;
+                input[plane + d] = ((p >>> 8) & 0xff) / 255f;
+                input[2 * plane + d] = ((p >>> 16) & 0xff) / 255f;
+            }
+        }
+
+        MnnInterpreter session = vertical ? recV : recH;
+        List<MnnInterpreter.NamedTensor> outs = session.runMulti(Arrays.asList(
+            new MnnInterpreter.NamedTensor("images", new int[]{1, 3, ih, iw}, input),
+            new MnnInterpreter.NamedTensor("orig_target_sizes", new int[]{1, 2}, new int[]{iw, ih})
+        ));
+        int[] codes = codesOf(outs);
+        float[] boxes = boxesOf(outs);
+        float[] scores = scoresOf(outs);
+        if (codes == null || boxes == null || scores == null) return "";
+
+        int axLo = vertical ? 1 : 0;
+        List<CharCand> cands = new ArrayList<>();
+        for (int i = 0; i < scores.length; i++) {
+            if (scores[i] < REC_CONF) continue;
+            int cp = i < codes.length ? codes[i] : 0;
+            if (cp <= 0) continue;
+            try {
+                String ch = new String(Character.toChars(cp));
+                float lo = boxes[i * 4 + axLo];
+                float hi = boxes[i * 4 + axLo + 2];
+                cands.add(new CharCand(ch, scores[i], lo, hi));
+            }
+            catch (Exception ignored) {}
+        }
+
+        Collections.sort(cands, (a, b) -> Float.compare(b.score, a.score));
+        List<CharCand> kept = new ArrayList<>();
+        for (CharCand c : cands) {
+            float wdt = (c.hi - c.lo) + 1e-6f;
+            boolean overlapped = false;
+            for (CharCand k : kept) {
+                float ov = Math.max(0f, Math.min(c.hi, k.hi) - Math.max(c.lo, k.lo));
+                if (ov / wdt > OVERLAP) {
+                    overlapped = true;
+                    break;
+                }
+            }
+            if (!overlapped) kept.add(c);
+        }
+        Collections.sort(kept, Comparator.comparingDouble(a -> a.lo));
+
+        StringBuilder sb = new StringBuilder(kept.size());
+        for (CharCand c : kept) sb.append(c.s);
+        return sb.toString();
+    }
+
+    private static final class CharCand {
+        final String s;
+        final float score, lo, hi;
+        CharCand(String s, float score, float lo, float hi) {
+            this.s = s; this.score = score; this.lo = lo; this.hi = hi;
+        }
+    }
+
+    /** Groups adjacent horizontal dialogue lines into coherent paragraphs so translation has full sentence context. */
+    private static List<TextBlock> groupNearbyLines(List<TextBlock> lines) {
+        if (lines.size() <= 1) return lines;
+        List<TextBlock> horiz = new ArrayList<>();
+        List<TextBlock> vert = new ArrayList<>();
+        for (TextBlock tb : lines) {
+            if (tb.vertical) vert.add(tb);
+            else horiz.add(tb);
+        }
+        Collections.sort(horiz, Comparator.comparingInt(a -> a.bounds.top));
+        List<TextBlock> grouped = new ArrayList<>();
+        for (TextBlock tb : horiz) {
+            boolean merged = false;
+            for (int i = grouped.size() - 1; i >= 0; i--) {
+                TextBlock prev = grouped.get(i);
+                int lineH = Math.max(12, Math.min(prev.bounds.height(), tb.bounds.height()));
+                int vGap = tb.bounds.top - prev.bounds.bottom;
+                boolean hOverlap = tb.bounds.left < prev.bounds.right + lineH && prev.bounds.left < tb.bounds.right + lineH;
+                if (vGap >= -lineH / 2 && vGap <= lineH * 1.4f && hOverlap) {
+                    Rect mergedRect = new Rect(
+                        Math.min(prev.bounds.left, tb.bounds.left),
+                        Math.min(prev.bounds.top, tb.bounds.top),
+                        Math.max(prev.bounds.right, tb.bounds.right),
+                        Math.max(prev.bounds.bottom, tb.bounds.bottom)
+                    );
+                    grouped.set(i, new TextBlock(mergedRect, prev.text + tb.text, false));
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged) grouped.add(tb);
+        }
+        // Sort vertical lines right-to-left (Japanese tategaki reading order)
+        Collections.sort(vert, (a, b) -> Integer.compare(b.bounds.right, a.bounds.right));
+        grouped.addAll(vert);
+        return grouped;
+    }
+
+    private static List<DetBox> dedupByIou(List<DetBox> boxes) {
+        if (boxes.size() < 2) return boxes;
+        List<Integer> order = new ArrayList<>(boxes.size());
+        for (int i = 0; i < boxes.size(); i++) order.add(i);
+        Collections.sort(order, (a, b) -> Float.compare(boxes.get(b).score, boxes.get(a).score));
+
+        boolean[] suppressed = new boolean[boxes.size()];
+        for (int oi = 0; oi < order.size(); oi++) {
+            int i = order.get(oi);
+            if (suppressed[i]) continue;
+            for (int oj = oi + 1; oj < order.size(); oj++) {
+                int j = order.get(oj);
+                if (!suppressed[j] && iou(boxes.get(i).rect, boxes.get(j).rect) > DET_DEDUP_IOU) {
+                    suppressed[j] = true;
+                }
+            }
+        }
+        List<DetBox> out = new ArrayList<>();
+        for (int i = 0; i < boxes.size(); i++) {
+            if (!suppressed[i]) out.add(boxes.get(i));
+        }
+        return out;
+    }
+
+    private static float iou(Rect a, Rect b) {
+        int iw = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+        int ih = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        if (iw <= 0 || ih <= 0) return 0f;
+        float inter = (float) iw * ih;
+        return inter / ((float) a.width() * a.height() + (float) b.width() * b.height() - inter);
+    }
+
+    private static int[] codesOf(List<MnnInterpreter.NamedTensor> outs) {
+        for (MnnInterpreter.NamedTensor t : outs) if (t.isInt()) return t.ints;
+        return null;
+    }
+
+    private static float[] boxesOf(List<MnnInterpreter.NamedTensor> outs) {
+        for (MnnInterpreter.NamedTensor t : outs) if (!t.isInt() && t.shape.length >= 3) return t.floats;
+        return null;
+    }
+
+    private static float[] scoresOf(List<MnnInterpreter.NamedTensor> outs) {
+        for (MnnInterpreter.NamedTensor t : outs) if (!t.isInt() && t.shape.length < 3) return t.floats;
+        return null;
+    }
+
+    private static int clamp(int v, int lo, int hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    private static String toHex(byte[] bytes) {
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) sb.append(String.format("%02x", b & 0xff));
+        return sb.toString();
+    }
+
+    @Override
+    public synchronized void close() {
+        det.close();
+        recH.close();
+        recV.close();
+    }
+}

@@ -19,6 +19,9 @@ import android.widget.PopupMenu;
 import android.widget.SeekBar;
 import android.widget.Toast;
 
+import com.winlutus.translator.ScreenTranslatorOverlay;
+import com.winlutus.translator.TranslatorConfig;
+
 import org.json.JSONArray;
 import org.json.JSONException;
 
@@ -38,7 +41,7 @@ public final class ControlsOverlay {
     private static final String PREFS = "runtime_controls";
     private static final int MENU_PROFILE = 1000, MENU_NEW = 1001, MENU_DUPLICATE = 1002, MENU_RENAME = 1003,
         MENU_DELETE = 1004, MENU_IMPORT = 1005, MENU_EXPORT = 1006, MENU_OPACITY = 1007, MENU_EXIT = 1008,
-        MENU_EDIT = 1010, MENU_KEYBOARD = 1011;
+        MENU_EDIT = 1010, MENU_KEYBOARD = 1011, MENU_TRANSLATOR = 1012;
 
     /** a menu entry that sends a key, e.g. "Game menu" = Esc */
     public static final class KeyAction {
@@ -101,6 +104,7 @@ public final class ControlsOverlay {
     private final ArrayList<String> undoStack = new ArrayList<>();
     private String editStartSnapshot;
     private boolean controlsVisible;
+    private ScreenTranslatorOverlay translatorOverlay;
 
     private ControlsOverlay(Activity activity, GameInputTarget target, Options options) {
         this.activity = activity;
@@ -183,6 +187,10 @@ public final class ControlsOverlay {
     }
 
     public void release() {
+        if (translatorOverlay != null) {
+            translatorOverlay.release();
+            translatorOverlay = null;
+        }
         target.release();
     }
 
@@ -322,6 +330,10 @@ public final class ControlsOverlay {
         ControlsProfile current = controlsView.getProfile();
         menu.add(2, MENU_EDIT, 1, "Edit controls");
         menu.add(2, MENU_KEYBOARD, 2, keyboardView.getVisibility() == View.VISIBLE ? "Hide keyboard" : "Show keyboard");
+        if (TranslatorConfig.isEnabledFast()) {
+            boolean trVisible = translatorOverlay != null && translatorOverlay.isVisible();
+            menu.add(2, MENU_TRANSLATOR, 2, trVisible ? "Hide translator" : "Screen Translator");
+        }
         menu.add(2, MENU_PROFILE, 3, "Profile: " + (current != null ? current.getName() : "none") + "...");
         menu.add(2, MENU_NEW, 4, "New profile");
         Menu profiles = menu.addSubMenu(1, 0, 5, "Manage profile");
@@ -357,6 +369,16 @@ public final class ControlsOverlay {
             switch (id) {
                 case MENU_EDIT: startEditing(); return true;
                 case MENU_KEYBOARD: toggleKeyboard(); return true;
+                case MENU_TRANSLATOR: {
+                    if (translatorOverlay == null) {
+                        View captureTarget = ScreenTranslatorOverlay.findCaptureTarget(activity);
+                        if (captureTarget != null) {
+                            translatorOverlay = ScreenTranslatorOverlay.create(activity, captureTarget);
+                        }
+                    }
+                    if (translatorOverlay != null) translatorOverlay.toggle();
+                    return true;
+                }
                 case MENU_PROFILE: chooseProfile(); return true;
                 case MENU_NEW: askName("New profile", "My controls", name -> selectProfile(manager.createProfile(name))); return true;
                 case MENU_DUPLICATE: {

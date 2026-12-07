@@ -563,4 +563,20 @@
     <string name="external_godot_diagonal">Diagonal D-pad movement</string>
     <string name="external_godot_haptic">Haptic feedback</string>
     <string name="external_godot_embedded_pck_unsupported">Embedded .exe Godot packs require Winlator Godot companion APK</string>
+    <string name="screen_translator">Screen Translator</string>
+    <string name="enable_screen_translator">Enable Screen Translator</string>
+    <string name="translator_source_lang">Source language</string>
+    <string name="translator_target_lang">Target language</string>
+    <string name="translator_ocr_engine">OCR engine</string>
+    <string name="translator_backend">Translation engine</string>
+    <string name="translator_meiki_download">Download Meiki OCR (~45 MB)</string>
+    <string name="translator_meiki_delete">Delete Meiki OCR (Installed)</string>
+    <string name="translator_meiki_downloading">Downloading Meiki OCR…</string>
+    <string name="translator_meiki_downloaded">Meiki OCR models installed</string>
+    <string name="translator_meiki_deleted">Meiki OCR models deleted</string>
+    <string name="translator_meiki_delete_confirm">Delete downloaded Meiki OCR models?</string>
+    <string name="translator_api_url">API URL</string>
+    <string name="translator_api_key">API Key</string>
+    <string name="translator_api_model">Model name</string>
+    <string name="translator_enable_in_settings">Enable Screen Translator in Settings first</string>
 </resources>

@@ -1,6 +1,7 @@
 package com.winlator;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -13,7 +14,9 @@ import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -64,6 +67,8 @@ import com.winlator.widget.SeekBar;
 import com.winlator.winhandler.GamepadHandler;
 import com.winlator.xenvironment.RootFS;
 import com.winlator.xenvironment.RootFSInstaller;
+import com.winlutus.translator.MeikiOcrEngine;
+import com.winlutus.translator.TranslatorConfig;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -235,6 +240,9 @@ public class SettingsFragment extends Fragment {
 
         loadGamepadPlayerConfigs(view);
 
+        final TranslatorConfig translatorConfig = TranslatorConfig.load();
+        loadScreenTranslatorSettings(view, translatorConfig);
+
         if (MainActivity.DEBUG_MODE) {
             view.findViewById(R.id.LLWineInstallation).setVisibility(View.VISIBLE);
         }
@@ -281,6 +289,8 @@ public class SettingsFragment extends Fragment {
                 editor.putString("wine_debug_channels", String.join(",", wineDebugChannels));
             }
             else if (preferences.contains("wine_debug_channels")) editor.remove("wine_debug_channels");
+
+            saveScreenTranslatorSettings(view, translatorConfig);
 
             if (editor.commit()) {
                 if (!restartApp) {
@@ -650,6 +660,181 @@ public class SettingsFragment extends Fragment {
             if (file.delete()) {
                 GeneralComponents.loadSpinner(GeneralComponents.Type.SOUNDFONT, sSoundFont, null, DefaultVersion.SOUNDFONT);
                 AppUtils.showToast(context, R.string.soundfont_removed_successfully);
+            }
+        });
+    }
+
+    private static final String[] TRANSLATOR_LANG_CODES = {"ja", "zh", "ko", "en", "es", "pt", "ru", "fr", "de"};
+    private static final String[] TRANSLATOR_LANG_NAMES = {"Japanese", "Chinese", "Korean", "English", "Spanish", "Portuguese", "Russian", "French", "German"};
+    private static final String[] TRANSLATOR_OCR_VALUES = {TranslatorConfig.OCR_MEIKI, TranslatorConfig.OCR_MLKIT};
+    private static final String[] TRANSLATOR_OCR_NAMES = {"Meiki OCR (Japanese)", "ML Kit (Multi-language)"};
+    private static final String[] TRANSLATOR_BACKEND_VALUES = {
+            TranslatorConfig.BACKEND_MLKIT,
+            TranslatorConfig.BACKEND_GOOGLE,
+            TranslatorConfig.BACKEND_DEEPL,
+            TranslatorConfig.BACKEND_OPENAI
+    };
+    private static final String[] TRANSLATOR_BACKEND_NAMES = {
+            "Offline (ML Kit)",
+            "Google Translate (Online)",
+            "DeepL API",
+            "OpenAI-compatible API"
+    };
+
+    private static int indexOfString(String[] arr, String val, int def) {
+        if (val != null) {
+            for (int i = 0; i < arr.length; i++) {
+                if (arr[i].equals(val)) return i;
+            }
+        }
+        return def;
+    }
+
+    private void loadScreenTranslatorSettings(View view, TranslatorConfig cfg) {
+        final Context context = getContext();
+        final CheckBox cbEnable = view.findViewById(R.id.CBEnableScreenTranslator);
+        final View optionsContainer = view.findViewById(R.id.LLScreenTranslatorOptions);
+        final Spinner sSource = view.findViewById(R.id.STranslatorSourceLang);
+        final Spinner sTarget = view.findViewById(R.id.STranslatorTargetLang);
+        final Spinner sOcr = view.findViewById(R.id.STranslatorOcrEngine);
+        final Button btMeiki = view.findViewById(R.id.BTMeikiModels);
+        final Spinner sBackend = view.findViewById(R.id.STranslatorBackend);
+        final View apiFields = view.findViewById(R.id.LLTranslatorApiFields);
+        final View apiUrlBox = view.findViewById(R.id.LLTranslatorApiUrl);
+        final View apiModelBox = view.findViewById(R.id.LLTranslatorApiModel);
+        final EditText etApiUrl = view.findViewById(R.id.ETTranslatorApiUrl);
+        final EditText etApiKey = view.findViewById(R.id.ETTranslatorApiKey);
+        final EditText etApiModel = view.findViewById(R.id.ETTranslatorApiModel);
+
+        cbEnable.setChecked(cfg.enabled);
+        optionsContainer.setVisibility(cfg.enabled ? View.VISIBLE : View.GONE);
+        cbEnable.setOnCheckedChangeListener((btn, checked) -> optionsContainer.setVisibility(checked ? View.VISIBLE : View.GONE));
+
+        sSource.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, TRANSLATOR_LANG_NAMES));
+        sSource.setSelection(indexOfString(TRANSLATOR_LANG_CODES, cfg.sourceLang, 0));
+
+        sTarget.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, TRANSLATOR_LANG_NAMES));
+        sTarget.setSelection(indexOfString(TRANSLATOR_LANG_CODES, cfg.targetLang, 3));
+
+        sOcr.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, TRANSLATOR_OCR_NAMES));
+        sOcr.setSelection(indexOfString(TRANSLATOR_OCR_VALUES, cfg.ocrEngine, 0));
+
+        Runnable updateMeikiButton = () -> {
+            boolean showMeiki = sOcr.getSelectedItemPosition() == 0;
+            btMeiki.setVisibility(showMeiki ? View.VISIBLE : View.GONE);
+            if (showMeiki) {
+                btMeiki.setText(MeikiOcrEngine.isInstalled()
+                        ? R.string.translator_meiki_delete
+                        : R.string.translator_meiki_download);
+            }
+        };
+        updateMeikiButton.run();
+        sOcr.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View v, int position, long id) {
+                updateMeikiButton.run();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
+
+        btMeiki.setOnClickListener((v) -> {
+            if (MeikiOcrEngine.isInstalled()) {
+                ContentDialog.confirm(context, R.string.translator_meiki_delete_confirm, () -> {
+                    MeikiOcrEngine.deleteModels();
+                    updateMeikiButton.run();
+                    AppUtils.showToast(context, R.string.translator_meiki_deleted);
+                });
+            }
+            else {
+                downloadMeikiModels(updateMeikiButton);
+            }
+        });
+
+        sBackend.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, TRANSLATOR_BACKEND_NAMES));
+        sBackend.setSelection(indexOfString(TRANSLATOR_BACKEND_VALUES, cfg.backend, 0));
+
+        etApiUrl.setText(cfg.apiUrl);
+        etApiKey.setText(cfg.apiKey);
+        etApiModel.setText(cfg.apiModel);
+
+        Runnable updateApiVisibility = () -> {
+            String backend = TRANSLATOR_BACKEND_VALUES[sBackend.getSelectedItemPosition()];
+            boolean isDeepl = TranslatorConfig.BACKEND_DEEPL.equals(backend);
+            boolean isOpenAi = TranslatorConfig.BACKEND_OPENAI.equals(backend);
+            apiFields.setVisibility((isDeepl || isOpenAi) ? View.VISIBLE : View.GONE);
+            apiUrlBox.setVisibility(isOpenAi ? View.VISIBLE : View.GONE);
+            apiModelBox.setVisibility(isOpenAi ? View.VISIBLE : View.GONE);
+        };
+        updateApiVisibility.run();
+        sBackend.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View v, int position, long id) {
+                updateApiVisibility.run();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
+    }
+
+    private void saveScreenTranslatorSettings(View view, TranslatorConfig cfg) {
+        CheckBox cbEnable = view.findViewById(R.id.CBEnableScreenTranslator);
+        Spinner sSource = view.findViewById(R.id.STranslatorSourceLang);
+        Spinner sTarget = view.findViewById(R.id.STranslatorTargetLang);
+        Spinner sOcr = view.findViewById(R.id.STranslatorOcrEngine);
+        Spinner sBackend = view.findViewById(R.id.STranslatorBackend);
+        EditText etApiUrl = view.findViewById(R.id.ETTranslatorApiUrl);
+        EditText etApiKey = view.findViewById(R.id.ETTranslatorApiKey);
+        EditText etApiModel = view.findViewById(R.id.ETTranslatorApiModel);
+
+        cfg.enabled = cbEnable.isChecked();
+        cfg.sourceLang = TRANSLATOR_LANG_CODES[sSource.getSelectedItemPosition()];
+        cfg.targetLang = TRANSLATOR_LANG_CODES[sTarget.getSelectedItemPosition()];
+        cfg.ocrEngine = TRANSLATOR_OCR_VALUES[sOcr.getSelectedItemPosition()];
+        cfg.backend = TRANSLATOR_BACKEND_VALUES[sBackend.getSelectedItemPosition()];
+        cfg.apiUrl = etApiUrl.getText().toString().trim();
+        cfg.apiKey = etApiKey.getText().toString().trim();
+        cfg.apiModel = etApiModel.getText().toString().trim();
+        cfg.save();
+    }
+
+    private void downloadMeikiModels(Runnable onDone) {
+        final Activity activity = getActivity();
+        if (activity == null) return;
+        final TextView msgView = new TextView(activity);
+        int pad = (int)(16 * activity.getResources().getDisplayMetrics().density);
+        msgView.setPadding(pad, pad, pad, pad);
+        msgView.setText(R.string.translator_meiki_downloading);
+
+        final AlertDialog dlg = new AlertDialog.Builder(activity)
+                .setTitle(R.string.screen_translator)
+                .setView(msgView)
+                .setCancelable(false)
+                .create();
+        dlg.show();
+
+        Executors.newSingleThreadExecutor().execute(() -> {
+            try {
+                MeikiOcrEngine.downloadModels((fileName, idx, totalFiles, read, total) -> {
+                    String pct = total > 0 ? String.format(" (%d%%)", (int)((read * 100L) / total)) : "";
+                    String line = String.format("Downloading %s (%d/%d)%s", fileName, idx + 1, totalFiles, pct);
+                    activity.runOnUiThread(() -> msgView.setText(line));
+                });
+                activity.runOnUiThread(() -> {
+                    if (dlg.isShowing()) dlg.dismiss();
+                    onDone.run();
+                    AppUtils.showToast(activity, R.string.translator_meiki_downloaded);
+                });
+            }
+            catch (Exception e) {
+                final String err = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                activity.runOnUiThread(() -> {
+                    if (dlg.isShowing()) dlg.dismiss();
+                    onDone.run();
+                    AppUtils.showToast(activity, "Download failed: " + err);
+                });
             }
         });
     }
