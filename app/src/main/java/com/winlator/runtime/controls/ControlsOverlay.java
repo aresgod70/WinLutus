@@ -41,7 +41,7 @@ public final class ControlsOverlay {
     private static final String PREFS = "runtime_controls";
     private static final int MENU_PROFILE = 1000, MENU_NEW = 1001, MENU_DUPLICATE = 1002, MENU_RENAME = 1003,
         MENU_DELETE = 1004, MENU_IMPORT = 1005, MENU_EXPORT = 1006, MENU_OPACITY = 1007, MENU_EXIT = 1008,
-        MENU_EDIT = 1010, MENU_KEYBOARD = 1011, MENU_TRANSLATOR = 1012;
+        MENU_EDIT = 1010, MENU_KEYBOARD = 1011, MENU_TRANSLATOR = 1012, MENU_TOGGLE_CONTROLS = 1013;
 
     /** a menu entry that sends a key, e.g. "Game menu" = Esc */
     public static final class KeyAction {
@@ -100,7 +100,7 @@ public final class ControlsOverlay {
     private final LinearLayout toolbar;
     /* the menu opens from here, left of the side buttons, so it covers none of them */
     private final View menuAnchor;
-    private final ToolbarButton menuButton, toggleButton, saveButton, undoButton, cancelButton;
+    private final ToolbarButton menuButton, saveButton, undoButton, cancelButton;
     private final ArrayList<String> undoStack = new ArrayList<>();
     private String editStartSnapshot;
     private boolean controlsVisible;
@@ -157,7 +157,6 @@ public final class ControlsOverlay {
         root.addView(menuAnchor, anchorParams);
 
         menuButton = addToolbarButton(ToolbarButton.Icon.MENU, this::showMenu);
-        toggleButton = addToolbarButton(ToolbarButton.Icon.GAMEPAD, v -> setControlsVisible(!controlsVisible));
         saveButton = addToolbarButton(ToolbarButton.Icon.CHECK, v -> stopEditing(true));
         undoButton = addToolbarButton(ToolbarButton.Icon.UNDO, v -> undo());
         cancelButton = addToolbarButton(ToolbarButton.Icon.CLOSE, v -> stopEditing(false));
@@ -215,13 +214,11 @@ public final class ControlsOverlay {
 
     private void updateToolbar() {
         boolean editing = controlsView.isEditMode();
-        toggleButton.setVisibility(editing ? View.GONE : View.VISIBLE);
         menuButton.setVisibility(editing ? View.GONE : View.VISIBLE);
         saveButton.setVisibility(editing ? View.VISIBLE : View.GONE);
         undoButton.setVisibility(editing ? View.VISIBLE : View.GONE);
         cancelButton.setVisibility(editing ? View.VISIBLE : View.GONE);
         undoButton.setBadge(String.valueOf(undoStack.size()));
-        toggleButton.setIcon(controlsVisible ? ToolbarButton.Icon.GAMEPAD_OFF : ToolbarButton.Icon.GAMEPAD);
     }
 
     private void setControlsVisible(boolean visible) {
@@ -328,6 +325,7 @@ public final class ControlsOverlay {
         PopupMenu popup = new PopupMenu(activity, menuAnchor, Gravity.END);
         Menu menu = popup.getMenu();
         ControlsProfile current = controlsView.getProfile();
+        menu.add(2, MENU_TOGGLE_CONTROLS, 0, controlsVisible ? "Hide controls" : "Show controls");
         menu.add(2, MENU_EDIT, 1, "Edit controls");
         menu.add(2, MENU_KEYBOARD, 2, keyboardView.getVisibility() == View.VISIBLE ? "Hide keyboard" : "Show keyboard");
         if (TranslatorConfig.isEnabledFast()) {
@@ -367,6 +365,7 @@ public final class ControlsOverlay {
                 return true;
             }
             switch (id) {
+                case MENU_TOGGLE_CONTROLS: setControlsVisible(!controlsVisible); return true;
                 case MENU_EDIT: startEditing(); return true;
                 case MENU_KEYBOARD: toggleKeyboard(); return true;
                 case MENU_TRANSLATOR: {

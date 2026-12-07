@@ -41,13 +41,17 @@ public class ToolbarButton extends View {
         float r = Math.min(w, h) * 0.12f;
         rect.set(0, 0, w, h);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(isPressed() ? 0xdd555555 : 0xcc333333);
+        if (icon == Icon.MENU) {
+            paint.setColor(isPressed() ? 0x88555555 : 0x44222222);
+        } else {
+            paint.setColor(isPressed() ? 0xdd555555 : 0xcc333333);
+        }
         canvas.drawRoundRect(rect, r, r, paint);
 
         float s = Math.min(w, h);
         float cx = w * 0.5f, cy = h * 0.5f;
         float u = s * 0.06f; // stroke unit
-        paint.setColor(0xffffffff);
+        paint.setColor(icon == Icon.MENU ? 0xddffffff : 0xffffffff);
         paint.setStrokeWidth(u);
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
