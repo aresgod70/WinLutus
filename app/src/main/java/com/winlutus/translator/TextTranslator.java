@@ -15,6 +15,7 @@ import org.json.JSONObject;
 import java.io.BufferedReader;
 import java.io.Closeable;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -22,8 +23,12 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Unified text translator supporting Offline ML Kit Translate + optional online APIs
@@ -37,6 +42,17 @@ public final class TextTranslator implements Closeable {
     private boolean mlKitReady = false;
     private String loadedLlmBackend = null;
     private String loadedLlmPromptKey = null;
+    private long replacementsStamp = -1L;
+    private final List<ReplacementRule> replacementRules = new ArrayList<>();
+
+    private static final class ReplacementRule {
+        final Pattern pattern;
+        final String replacement;
+        ReplacementRule(Pattern pattern, String replacement) {
+            this.pattern = pattern;
+            this.replacement = replacement;
+        }
+    }
 
     public TextTranslator(TranslatorConfig config) {
         this(config, null);
@@ -52,7 +68,9 @@ public final class TextTranslator implements Closeable {
         String trimmed = text.trim();
         if (trimmed.isEmpty()) return "";
 
-        String cacheKey = config.backend + "|" + config.sourceLang + "|" + config.targetLang + "|" + trimmed;
+        reloadReplacementsIfNeeded();
+        String promptTag = config.customPrompt != null ? config.customPrompt : "";
+        String cacheKey = config.backend + "|" + config.sourceLang + "|" + config.targetLang + "|" + promptTag.hashCode() + "|" + replacementsStamp + "|" + trimmed;
         String cached = cache.get(cacheKey);
         if (cached != null) return cached;
 
@@ -74,10 +92,61 @@ public final class TextTranslator implements Closeable {
         }
 
         if (translated != null && !translated.isEmpty()) {
+            translated = applyReplacements(translated);
             cache.put(cacheKey, translated);
             return translated;
         }
         return trimmed;
+    }
+
+    private synchronized void reloadReplacementsIfNeeded() {
+        File file = TranslatorConfig.getReplacementsFile();
+        long stamp = file.isFile() ? file.lastModified() : 0L;
+        if (stamp == replacementsStamp) return;
+        replacementsStamp = stamp;
+        replacementRules.clear();
+        if (!file.isFile()) return;
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                String s = line.trim();
+                if (s.isEmpty() || s.startsWith("#") || s.startsWith("//")) continue;
+                int sep = s.indexOf("->");
+                int sepLen = 2;
+                if (sep < 0) {
+                    sep = s.indexOf('=');
+                    sepLen = 1;
+                }
+                if (sep <= 0) continue;
+                String from = s.substring(0, sep).trim();
+                String to = s.substring(sep + sepLen).trim();
+                if (from.isEmpty()) continue;
+                boolean asciiWord = isAsciiWord(from);
+                String regex = asciiWord ? ("\\b" + Pattern.quote(from) + "\\b") : Pattern.quote(from);
+                int flags = Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
+                replacementRules.add(new ReplacementRule(Pattern.compile(regex, flags), to));
+            }
+        }
+        catch (Exception ignored) {}
+    }
+
+    private static boolean isAsciiWord(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '\'')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private String applyReplacements(String text) {
+        if (replacementRules.isEmpty() || text == null || text.isEmpty()) return text;
+        String out = text;
+        for (ReplacementRule rule : replacementRules) {
+            out = rule.pattern.matcher(out).replaceAll(Matcher.quoteReplacement(rule.replacement));
+        }
+        return out;
     }
 
     private synchronized String translateMlKit(String text) throws Exception {
@@ -117,9 +186,10 @@ public final class TextTranslator implements Closeable {
             loadedLlmBackend = config.backend;
             loadedLlmPromptKey = null;
         }
-        String promptKey = config.backend + "|" + config.sourceLang + "|" + config.targetLang;
+        String extra = config.customPrompt != null ? config.customPrompt.trim() : "";
+        String promptKey = config.backend + "|" + config.sourceLang + "|" + config.targetLang + "|" + extra;
         if (!promptKey.equals(loadedLlmPromptKey)) {
-            String sys = MnnLlmModels.buildSystemPrompt(spec, config.sourceLang, config.targetLang);
+            String sys = MnnLlmModels.buildSystemPrompt(spec, config.sourceLang, config.targetLang, extra);
             int rc = MnnLlm.setSystemPrompt(sys);
             if (rc != 0) {
                 throw new IllegalStateException("Failed to prefill system prompt (rc=" + rc + ")");
@@ -195,11 +265,15 @@ public final class TextTranslator implements Closeable {
             : "https://api.openai.com/v1/chat/completions";
         String model = (config.apiModel != null && !config.apiModel.isEmpty()) ? config.apiModel : "gpt-4o-mini";
 
+        String sysContent = "Translate the following game/visual novel text from " + langName(config.sourceLang)
+            + " to " + langName(config.targetLang) + ". Output ONLY the natural translation, nothing else.";
+        if (config.customPrompt != null && !config.customPrompt.trim().isEmpty()) {
+            sysContent += "\nAdditional rules: " + config.customPrompt.trim();
+        }
         JSONArray messages = new JSONArray();
         messages.put(new JSONObject()
             .put("role", "system")
-            .put("content", "Translate the following game/visual novel text from " + langName(config.sourceLang)
-                + " to " + langName(config.targetLang) + ". Output ONLY the natural translation, nothing else."));
+            .put("content", sysContent));
         messages.put(new JSONObject().put("role", "user").put("content", text));
 
         JSONObject payload = new JSONObject();

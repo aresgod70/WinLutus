@@ -35,6 +35,7 @@ public final class TranslatorConfig {
     public String apiUrl = "https://api.openai.com/v1/chat/completions";
     public String apiKey = "";
     public String apiModel = "gpt-4o-mini";
+    public String customPrompt = "";
 
     public static File getBaseDir() {
         File ext = Environment.getExternalStorageDirectory();
@@ -64,6 +65,39 @@ public final class TranslatorConfig {
         return new File(getBaseDir(), "config.json");
     }
 
+    public static File getReplacementsFile() {
+        return new File(getBaseDir(), "replacements.txt");
+    }
+
+    public static String loadReplacementsText() {
+        File file = getReplacementsFile();
+        if (!file.isFile()) return "";
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(line);
+            }
+            return sb.toString();
+        }
+        catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    public static void saveReplacementsText(String text) {
+        try {
+            File dir = getBaseDir();
+            if (!dir.isDirectory()) dir.mkdirs();
+            String clean = text != null ? text.replace("\r\n", "\n").trim() : "";
+            try (FileOutputStream fos = new FileOutputStream(getReplacementsFile())) {
+                fos.write(clean.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        catch (Exception ignored) {}
+    }
+
     public static boolean isEnabledFast() {
         return load().enabled;
     }
@@ -85,6 +119,7 @@ public final class TranslatorConfig {
             cfg.apiUrl = j.optString("apiUrl", cfg.apiUrl);
             cfg.apiKey = j.optString("apiKey", "");
             cfg.apiModel = j.optString("apiModel", cfg.apiModel);
+            cfg.customPrompt = j.optString("customPrompt", "");
         }
         catch (Exception ignored) {}
         return cfg;
@@ -103,6 +138,7 @@ public final class TranslatorConfig {
             j.put("apiUrl", apiUrl != null ? apiUrl.trim() : "");
             j.put("apiKey", apiKey != null ? apiKey.trim() : "");
             j.put("apiModel", apiModel != null ? apiModel.trim() : "");
+            j.put("customPrompt", customPrompt != null ? customPrompt.trim() : "");
             try (FileOutputStream fos = new FileOutputStream(getConfigFile())) {
                 fos.write(j.toString(2).getBytes(StandardCharsets.UTF_8));
             }

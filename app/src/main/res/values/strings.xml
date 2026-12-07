@@ -578,5 +578,7 @@
     <string name="translator_api_url">API URL</string>
     <string name="translator_api_key">API Key</string>
     <string name="translator_api_model">Model name</string>
+    <string name="translator_custom_prompt">Custom prompt / glossary (optional)</string>
+    <string name="translator_replacements">Word replacements (replacements.txt)</string>
     <string name="translator_enable_in_settings">Enable Screen Translator in Settings first</string>
 </resources>

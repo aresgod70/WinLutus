@@ -493,6 +493,48 @@
                                     android:hint="gpt-4o-mini" />
                             </LinearLayout>
                         </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/LLTranslatorCustomPrompt"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:visibility="gone"
+                            android:layout_marginTop="8dp">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/translator_custom_prompt" />
+
+                            <EditText
+                                style="@style/EditText"
+                                android:id="@+id/ETTranslatorCustomPrompt"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:minLines="2"
+                                android:maxLines="4"
+                                android:gravity="top|start"
+                                android:inputType="textMultiLine"
+                                android:hint="e.g. Keep -san/-kun; replace master with sensei" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/translator_replacements"
+                            android:layout_marginTop="8dp" />
+
+                        <EditText
+                            style="@style/EditText"
+                            android:id="@+id/ETTranslatorReplacements"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minLines="3"
+                            android:maxLines="6"
+                            android:gravity="top|start"
+                            android:inputType="textMultiLine|textNoSuggestions"
+                            android:hint="One per line: old = new&#10;master = sensei&#10;big brother = onii-chan" />
                     </LinearLayout>
                 </LinearLayout>
 

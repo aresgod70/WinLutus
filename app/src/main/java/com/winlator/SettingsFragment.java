@@ -715,6 +715,9 @@ public class SettingsFragment extends Fragment {
         final EditText etApiUrl = view.findViewById(R.id.ETTranslatorApiUrl);
         final EditText etApiKey = view.findViewById(R.id.ETTranslatorApiKey);
         final EditText etApiModel = view.findViewById(R.id.ETTranslatorApiModel);
+        final View customPromptBox = view.findViewById(R.id.LLTranslatorCustomPrompt);
+        final EditText etCustomPrompt = view.findViewById(R.id.ETTranslatorCustomPrompt);
+        final EditText etReplacements = view.findViewById(R.id.ETTranslatorReplacements);
 
         cbEnable.setChecked(cfg.enabled);
         optionsContainer.setVisibility(cfg.enabled ? View.VISIBLE : View.GONE);
@@ -768,6 +771,8 @@ public class SettingsFragment extends Fragment {
         etApiUrl.setText(cfg.apiUrl);
         etApiKey.setText(cfg.apiKey);
         etApiModel.setText(cfg.apiModel);
+        etCustomPrompt.setText(cfg.customPrompt);
+        etReplacements.setText(TranslatorConfig.loadReplacementsText());
 
         Runnable updateApiVisibility = () -> {
             String backend = TRANSLATOR_BACKEND_VALUES[sBackend.getSelectedItemPosition()];
@@ -778,6 +783,7 @@ public class SettingsFragment extends Fragment {
             apiModelBox.setVisibility(isOpenAi ? View.VISIBLE : View.GONE);
 
             MnnLlmModels.ModelSpec spec = MnnLlmModels.forBackend(backend);
+            customPromptBox.setVisibility((spec != null || isOpenAi) ? View.VISIBLE : View.GONE);
             if (spec != null) {
                 btLlmModel.setVisibility(View.VISIBLE);
                 btLlmModel.setText(MnnLlmModels.isInstalled(spec)
@@ -825,6 +831,8 @@ public class SettingsFragment extends Fragment {
         EditText etApiUrl = view.findViewById(R.id.ETTranslatorApiUrl);
         EditText etApiKey = view.findViewById(R.id.ETTranslatorApiKey);
         EditText etApiModel = view.findViewById(R.id.ETTranslatorApiModel);
+        EditText etCustomPrompt = view.findViewById(R.id.ETTranslatorCustomPrompt);
+        EditText etReplacements = view.findViewById(R.id.ETTranslatorReplacements);
 
         cfg.enabled = cbEnable.isChecked();
         cfg.sourceLang = TRANSLATOR_LANG_CODES[sSource.getSelectedItemPosition()];
@@ -834,7 +842,9 @@ public class SettingsFragment extends Fragment {
         cfg.apiUrl = etApiUrl.getText().toString().trim();
         cfg.apiKey = etApiKey.getText().toString().trim();
         cfg.apiModel = etApiModel.getText().toString().trim();
+        cfg.customPrompt = etCustomPrompt.getText().toString().trim();
         cfg.save();
+        TranslatorConfig.saveReplacementsText(etReplacements.getText().toString());
     }
 
     private void downloadMeikiModels(Runnable onDone) {

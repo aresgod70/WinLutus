@@ -323,17 +323,28 @@ public final class MnnLlmModels {
 
     // ---- Chat Templates (matching PlayTranslate's validated MNN envelopes) ----
 
-    public static String buildSystemPrompt(ModelSpec spec, String sourceLang, String targetLang) {
+    public static String buildSystemPrompt(ModelSpec spec, String sourceLang, String targetLang, String customPrompt) {
         String srcName = langName(sourceLang);
         String tgtName = langName(targetLang);
+        String extra = customPrompt != null ? customPrompt.trim() : "";
         if (spec == HY_MT2_1_8B) {
-            return "<｜hy_begin▁of▁sentence｜><｜hy_User｜>"
-                + "Translate the following text into " + tgtName
-                + ". Note that you should only output the translated result without any additional explanation:\n\n";
+            StringBuilder sb = new StringBuilder();
+            sb.append("<｜hy_begin▁of▁sentence｜><｜hy_User｜>")
+              .append("Translate the following text into ").append(tgtName)
+              .append(". Note that you should only output the translated result without any additional explanation");
+            if (!extra.isEmpty()) {
+                sb.append(". Additional rules: ").append(extra);
+            }
+            sb.append(":\n\n");
+            return sb.toString();
         }
-        String sys = "You are a professional game and visual novel translator. "
-            + "Translate the user's " + srcName + " text into natural " + tgtName + ". "
-            + "Output ONLY the translation without notes, quotes, or explanations.";
+        StringBuilder sys = new StringBuilder();
+        sys.append("You are a professional game and visual novel translator. ")
+           .append("Translate the user's ").append(srcName).append(" text into natural ").append(tgtName).append(". ")
+           .append("Output ONLY the translation without notes, quotes, or explanations.");
+        if (!extra.isEmpty()) {
+            sys.append("\nAdditional rules: ").append(extra);
+        }
         if (spec == GEMMA_4_E2B) {
             return "<bos><|turn>system\n" + sys + "<turn|>\n";
         }
