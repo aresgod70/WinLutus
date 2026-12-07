@@ -203,20 +203,34 @@ final class ElementSettingsDialog {
         scroll.addView(root);
 
         AlertDialog[] dialog = new AlertDialog[1];
+        LinearLayout actionsRow = new LinearLayout(context);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = dp(12);
+        rowLp.bottomMargin = dp(4);
+
         Button copy = new Button(context);
         copy.setText("Copy button");
         copy.setOnClickListener(v -> {
             dialog[0].dismiss();
             listener.onCopy(element);
         });
-        root.addView(copy);
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        copyLp.setMarginEnd(dp(6));
+        actionsRow.addView(copy, copyLp);
+
         Button delete = new Button(context);
         delete.setText("Delete button");
         delete.setOnClickListener(v -> {
             dialog[0].dismiss();
             listener.onDelete(element);
         });
-        root.addView(delete);
+        LinearLayout.LayoutParams deleteLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        deleteLp.setMarginStart(dp(6));
+        actionsRow.addView(delete, deleteLp);
+
+        root.addView(actionsRow, rowLp);
 
         dialog[0] = new AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setView(scroll)
