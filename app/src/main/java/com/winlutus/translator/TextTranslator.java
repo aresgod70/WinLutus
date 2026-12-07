@@ -170,8 +170,11 @@ public final class TextTranslator implements Closeable {
     private synchronized String translateLocalLlm(String text) throws Exception {
         MnnLlmModels.ModelSpec spec = MnnLlmModels.forBackend(config.backend);
         if (spec == null) throw new IllegalStateException("Unknown offline LLM backend");
+        if (!MnnLlm.isNativeAvailable()) {
+            throw new IllegalStateException("MNN LLM native library unavailable: " + MnnLlm.getLoadError());
+        }
         if (!MnnLlmModels.isInstalled(spec)) {
-            MnnLlmModels.downloadModel(spec, null, null);
+            throw new IllegalStateException(spec.displayName + " is not installed (download in Settings)");
         }
         if (!config.backend.equals(loadedLlmBackend)) {
             String mmapDir = "";

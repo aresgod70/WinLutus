@@ -46,6 +46,9 @@ public final class MnnInterpreter implements Closeable {
         synchronized (MnnInterpreter.class) {
             if (!libraryLoaded) {
                 try {
+                    System.loadLibrary("MNN");
+                    System.loadLibrary("MNN_Express");
+                    System.loadLibrary("llm");
                     System.loadLibrary("mnn_meiki");
                     libraryLoaded = true;
                 }

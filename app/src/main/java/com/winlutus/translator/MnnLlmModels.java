@@ -145,23 +145,29 @@ public final class MnnLlmModels {
     }
 
     public static boolean isInstalled(ModelSpec spec) {
-        if (spec == null || !MnnLlm.isNativeAvailable()) return false;
+        if (spec == null) return false;
         File dir = getModelDir(spec);
-        File sentinel = new File(dir, ".sentinel");
         File cfg = new File(dir, "config.json");
-        if (!dir.isDirectory() || !sentinel.isFile() || !cfg.isFile()) return false;
-        try {
-            byte[] b = new byte[(int) Math.min(sentinel.length(), 256)];
-            try (FileInputStream fis = new FileInputStream(sentinel)) {
-                int n = fis.read(b);
-                if (n <= 0) return false;
-                String stored = new String(b, 0, n, StandardCharsets.UTF_8).trim();
-                return spec.sentinelValue().equalsIgnoreCase(stored);
+        File mnn = new File(dir, "llm.mnn");
+        File weight = new File(dir, "llm.mnn.weight");
+        if (!dir.isDirectory() || !cfg.isFile() || !mnn.isFile() || !weight.isFile()) return false;
+        if (weight.length() < 10L * 1024L * 1024L) return false;
+
+        File sentinel = new File(dir, ".sentinel");
+        if (sentinel.isFile()) {
+            try {
+                byte[] b = new byte[(int) Math.min(sentinel.length(), 256)];
+                try (FileInputStream fis = new FileInputStream(sentinel)) {
+                    int n = fis.read(b);
+                    if (n > 0) {
+                        String stored = new String(b, 0, n, StandardCharsets.UTF_8).trim();
+                        if (!stored.isEmpty()) return spec.sentinelValue().equalsIgnoreCase(stored);
+                    }
+                }
             }
+            catch (Exception ignored) {}
         }
-        catch (Exception ignored) {
-            return false;
-        }
+        return true;
     }
 
     public static void deleteModel(ModelSpec spec) {
@@ -235,7 +241,20 @@ public final class MnnLlmModels {
 
         deleteRecursively(finalDir);
         if (!tmpDir.renameTo(finalDir)) {
-            throw new IOException("Failed to activate model directory");
+            // Fallback for Android FUSE filesystems where directory rename can fail
+            if (!finalDir.isDirectory() && !finalDir.mkdirs()) {
+                throw new IOException("Failed to create final model directory");
+            }
+            File[] kids = tmpDir.listFiles();
+            if (kids != null) {
+                for (File f : kids) {
+                    File dst = new File(finalDir, f.getName());
+                    if (!f.renameTo(dst)) {
+                        throw new IOException("Failed to move " + f.getName());
+                    }
+                }
+            }
+            deleteRecursively(tmpDir);
         }
     }
 

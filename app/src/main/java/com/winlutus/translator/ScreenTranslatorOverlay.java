@@ -442,8 +442,9 @@ public final class ScreenTranslatorOverlay {
                     MnnLlmModels.ModelSpec spec = MnnLlmModels.forBackend(cfg.backend);
                     if (spec != null && !MnnLlmModels.isInstalled(spec)) {
                         ui.post(() -> Toast.makeText(activity,
-                            "Downloading " + spec.displayName + " (" + spec.sizeLabel + ")…",
+                            spec.displayName + " not downloaded — open Settings → Screen Translator",
                             Toast.LENGTH_LONG).show());
+                        return;
                     }
                 }
                 if (translator == null) translator = new TextTranslator(cfg, activity.getCacheDir());
