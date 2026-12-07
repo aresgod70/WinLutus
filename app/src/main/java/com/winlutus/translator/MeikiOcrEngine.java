@@ -346,10 +346,15 @@ public final class MeikiOcrEngine implements Closeable {
             boolean merged = false;
             for (int i = grouped.size() - 1; i >= 0; i--) {
                 TextBlock prev = grouped.get(i);
-                int lineH = Math.max(12, Math.min(prev.bounds.height(), tb.bounds.height()));
+                int h1 = prev.bounds.height();
+                int h2 = tb.bounds.height();
+                int minH = Math.max(8, Math.min(h1, h2));
+                int maxH = Math.max(h1, h2);
                 int vGap = tb.bounds.top - prev.bounds.bottom;
-                boolean hOverlap = tb.bounds.left < prev.bounds.right + lineH && prev.bounds.left < tb.bounds.right + lineH;
-                if (vGap >= -lineH / 2 && vGap <= lineH * 1.4f && hOverlap) {
+                boolean similarSize = maxH <= minH * 1.65f;
+                boolean hOverlap = tb.bounds.left < prev.bounds.right + minH * 0.5f
+                    && prev.bounds.left < tb.bounds.right + minH * 0.5f;
+                if (similarSize && vGap >= -minH * 0.35f && vGap <= minH * 0.75f && hOverlap) {
                     Rect mergedRect = new Rect(
                         Math.min(prev.bounds.left, tb.bounds.left),
                         Math.min(prev.bounds.top, tb.bounds.top),

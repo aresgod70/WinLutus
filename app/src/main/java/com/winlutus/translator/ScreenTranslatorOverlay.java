@@ -8,6 +8,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -340,15 +341,20 @@ public final class ScreenTranslatorOverlay {
             busy.set(false);
             return;
         }
+        final int winW = overlayRoot.getWidth() > 0 ? overlayRoot.getWidth() : viewW;
+        final int winH = overlayRoot.getHeight() > 0 ? overlayRoot.getHeight() : viewH;
+        final float capScale = winW > 1280 ? (1280f / winW) : 1f;
+        final int outW = Math.max(1, Math.round(winW * capScale));
+        final int outH = Math.max(1, Math.round(winH * capScale));
         final boolean wasVisible = overlayRoot.getVisibility() == View.VISIBLE;
         if (wasVisible) overlayRoot.setVisibility(View.INVISIBLE);
         overlayRoot.post(() -> {
-            final Bitmap frame = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888);
+            final Bitmap frame = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
             try {
                 PixelCopy.request(window, frame, result -> {
                     if (wasVisible && visible && !released) overlayRoot.setVisibility(View.VISIBLE);
                     if (result == PixelCopy.SUCCESS) {
-                        processCapturedBitmap(frame, viewW, viewH, checkFrameDiff);
+                        processCapturedBitmap(frame, winW, winH, checkFrameDiff);
                     }
                     else {
                         frame.recycle();
@@ -525,7 +531,11 @@ public final class ScreenTranslatorOverlay {
             TypedValue.COMPLEX_UNIT_DIP, v, activity.getResources().getDisplayMetrics()));
     }
 
-    /** Draws semi-transparent dark boxes with auto-fitted white translated text over OCR bounds. */
+    /**
+     * Draws tight, PlayTranslate-style semi-transparent boxes mapped accurately onto OCR bounds:
+     * small padding, midline de-overlap between neighbouring boxes, and fine-grained auto-fit
+     * text sizing that stays inside the original text's footprint whenever possible.
+     */
     private final class BoxCanvasView extends View {
         private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -535,12 +545,13 @@ public final class ScreenTranslatorOverlay {
 
         BoxCanvasView(Context context) {
             super(context);
-            bgPaint.setColor(0xD8121418);
+            bgPaint.setColor(0xE014161A);
             bgPaint.setStyle(Paint.Style.FILL);
-            borderPaint.setColor(0x55FFFFFF);
+            borderPaint.setColor(0x40FFFFFF);
             borderPaint.setStyle(Paint.Style.STROKE);
-            borderPaint.setStrokeWidth(dp(1));
+            borderPaint.setStrokeWidth(Math.max(1f, dp(1) * 0.75f));
             textPaint.setColor(Color.WHITE);
+            textPaint.setTypeface(Typeface.DEFAULT_BOLD);
         }
 
         boolean hasBoxes() {
@@ -557,49 +568,131 @@ public final class ScreenTranslatorOverlay {
 
         @Override
         protected void onDraw(Canvas canvas) {
-            if (boxes.isEmpty()) return;
-            float pad = dp(6);
-            float radius = dp(6);
-            for (TranslatedBox tb : boxes) {
-                float left = Math.max(dp(4), tb.rect.left * sx - pad);
-                float top = Math.max(dp(4), tb.rect.top * sy - pad);
-                float right = Math.min(getWidth() - dp(4), tb.rect.right * sx + pad);
-                float bottom = Math.min(getHeight() - dp(4), tb.rect.bottom * sy + pad);
-                float boxW = Math.max(dp(80), right - left);
-                float boxH = Math.max(dp(28), bottom - top);
-                if (left + boxW > getWidth() - dp(4)) left = Math.max(dp(4), getWidth() - dp(4) - boxW);
+            int n = boxes.size();
+            if (n == 0) return;
 
-                int innerW = Math.max(dp(40), Math.round(boxW - pad * 2));
-                StaticLayout layout = fitText(tb.text, innerW, Math.round(boxH - pad));
-                float drawH = Math.max(boxH, layout.getHeight() + pad * 2);
-                if (top + drawH > getHeight() - dp(4)) top = Math.max(dp(4), getHeight() - dp(4) - drawH);
+            float viewW = getWidth();
+            float viewH = getHeight();
+            float pad = dp(3);
+            float inset = dp(3);
+            float radius = dp(4);
+            float margin = dp(2);
 
-                RectF rf = new RectF(left, top, left + boxW, top + drawH);
-                canvas.drawRoundRect(rf, radius, radius, bgPaint);
-                canvas.drawRoundRect(rf, radius, radius, borderPaint);
+            // 1. Map unpadded OCR source rects and tight padded draw rects
+            RectF[] srcRects = new RectF[n];
+            RectF[] drawRects = new RectF[n];
+            for (int i = 0; i < n; i++) {
+                Rect r = boxes.get(i).rect;
+                RectF sr = new RectF(
+                    Math.max(margin, r.left * sx),
+                    Math.max(margin, r.top * sy),
+                    Math.min(viewW - margin, r.right * sx),
+                    Math.min(viewH - margin, r.bottom * sy)
+                );
+                srcRects[i] = sr;
+                drawRects[i] = new RectF(
+                    Math.max(margin, sr.left - pad),
+                    Math.max(margin, sr.top - pad),
+                    Math.min(viewW - margin, sr.right + pad),
+                    Math.min(viewH - margin, sr.bottom + pad)
+                );
+            }
+
+            // 2. Midline de-overlap pass (PlayTranslate Pass 1): split overlapping padding bands
+            //    without carving inside each box's actual OCR text rect.
+            Integer[] order = new Integer[n];
+            for (int i = 0; i < n; i++) order[i] = i;
+            java.util.Arrays.sort(order, (a, b) -> Float.compare(drawRects[a].top, drawRects[b].top));
+            for (int a = 0; a < n; a++) {
+                int i = order[a];
+                RectF ri = drawRects[i];
+                RectF si = srcRects[i];
+                for (int b = a + 1; b < n; b++) {
+                    int j = order[b];
+                    RectF rj = drawRects[j];
+                    if (ri.bottom <= rj.top || ri.left >= rj.right || ri.right <= rj.left) continue;
+                    RectF sj = srcRects[j];
+                    boolean yDisjoint = si.bottom <= sj.top || sj.bottom <= si.top;
+                    boolean xDisjoint = si.right <= sj.left || sj.right <= si.left;
+                    if (yDisjoint || !xDisjoint) {
+                        float mid = (ri.bottom + rj.top) / 2f;
+                        ri.bottom = Math.min(ri.bottom, Math.max(si.bottom, mid));
+                        rj.top = Math.max(rj.top, Math.min(sj.top, mid));
+                    }
+                    else {
+                        boolean iLeft = si.right <= sj.left;
+                        RectF lRect = iLeft ? ri : rj;
+                        RectF rRect = iLeft ? rj : ri;
+                        RectF lSrc = iLeft ? si : sj;
+                        RectF rSrc = iLeft ? sj : si;
+                        float mid = (lSrc.right + rSrc.left) / 2f;
+                        lRect.right = Math.min(lRect.right, Math.max(lSrc.right, mid));
+                        rRect.left = Math.max(rRect.left, Math.min(rSrc.left, mid));
+                    }
+                }
+            }
+
+            // 3. Auto-fit text tightly into each resolved box
+            for (int i = 0; i < n; i++) {
+                RectF rf = drawRects[i];
+                String text = boxes.get(i).text;
+                float boxW = Math.max(dp(24), rf.width());
+                float boxH = Math.max(dp(14), rf.height());
+
+                int innerW = Math.max(dp(18), Math.round(boxW - inset * 2));
+                int innerH = Math.max(dp(10), Math.round(boxH - inset * 2));
+                StaticLayout layout = fitText(text, innerW, innerH);
+
+                // Only expand height slightly if even at min font size the translation still wraps taller
+                float finalH = Math.max(boxH, layout.getHeight() + inset * 2);
+                float top = rf.top;
+                if (top + finalH > viewH - margin) {
+                    top = Math.max(margin, viewH - margin - finalH);
+                }
+                RectF drawRf = new RectF(rf.left, top, rf.left + boxW, top + finalH);
+                canvas.drawRoundRect(drawRf, radius, radius, bgPaint);
+                canvas.drawRoundRect(drawRf, radius, radius, borderPaint);
 
                 canvas.save();
-                canvas.translate(left + pad, top + (drawH - layout.getHeight()) / 2f);
+                canvas.translate(drawRf.left + inset, drawRf.top + (finalH - layout.getHeight()) / 2f);
                 layout.draw(canvas);
                 canvas.restore();
             }
         }
 
         private StaticLayout fitText(String text, int width, int maxHeight) {
-            float maxSp = 17f;
-            float minSp = 10f;
-            StaticLayout best = null;
-            for (float sp = maxSp; sp >= minSp; sp -= 1.5f) {
-                textPaint.setTextSize(TypedValue.applyDimension(
-                    TypedValue.COMPLEX_UNIT_SP, sp, getResources().getDisplayMetrics()));
-                StaticLayout layout = StaticLayout.Builder.obtain(text, 0, text.length(), textPaint, width)
-                    .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                    .setLineSpacing(0f, 1.05f)
-                    .build();
-                best = layout;
-                if (layout.getHeight() <= maxHeight + dp(12)) break;
+            float density = getResources().getDisplayMetrics().scaledDensity;
+            float maxPx = Math.min(maxHeight * 0.85f, 18f * density);
+            float minPx = 7f * density;
+            if (maxPx < minPx) maxPx = minPx;
+
+            // Binary search for the largest font size whose wrapped layout fits inside maxHeight
+            float lo = minPx;
+            float hi = maxPx;
+            StaticLayout best = buildLayout(text, width, minPx);
+            if (best.getHeight() <= maxHeight) {
+                for (int iter = 0; iter < 8; iter++) {
+                    float mid = (lo + hi) * 0.5f;
+                    StaticLayout cand = buildLayout(text, width, mid);
+                    if (cand.getHeight() <= maxHeight) {
+                        best = cand;
+                        lo = mid;
+                    }
+                    else {
+                        hi = mid;
+                    }
+                }
             }
             return best;
+        }
+
+        private StaticLayout buildLayout(String text, int width, float textSizePx) {
+            textPaint.setTextSize(textSizePx);
+            return StaticLayout.Builder.obtain(text, 0, text.length(), textPaint, width)
+                .setAlignment(Layout.Alignment.ALIGN_CENTER)
+                .setLineSpacing(0f, 0.98f)
+                .setIncludePad(false)
+                .build();
         }
     }
 
