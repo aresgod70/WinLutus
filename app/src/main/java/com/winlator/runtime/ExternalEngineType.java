@@ -3,7 +3,7 @@ package com.winlator.runtime;
 import java.util.Locale;
 
 /**
- * External companion runtime APK definitions for Ren'Py, Godot and YU-RIS games.
+ * External companion runtime APK definitions for Ren'Py and Godot games.
  * Primary packages use our own com.winlutus.runtime.* APKs; compatible
  * third-party runtimes (Tyranor Ren'Py 8.6 / JoiPlay plugins) are supported
  * as automatic fallbacks when installed.
@@ -68,31 +68,17 @@ public enum ExternalEngineType {
         FallbackProtocol.JOIPLAY_GODOT,
         10100L,
         "https://github.com/Weiss-UltimateSavior/RinneMobile/releases/download/test/Godot4-Plugin-1.01.00.apk"
-    ),
-    YURIS(
-        "yuris",
-        "YU-RIS",
-        Family.YURIS,
-        "com.winlutus.runtime.yuris",
-        1L,
-        "com.tyranor.next.yuris",
-        "com.tyranor.next.yuris.action.RUN",
-        FallbackProtocol.TYRANOR_YURIS,
-        4L,
-        "https://github.com/SIRENA-Core/Tyranor-Next-YU-RIS/releases/latest"
     );
 
     public enum Family {
         RENPY,
-        GODOT,
-        YURIS
+        GODOT
     }
 
     public enum FallbackProtocol {
         JOIPLAY_RENPY,
         TYRANOR_RENPY86,
-        JOIPLAY_GODOT,
-        TYRANOR_YURIS
+        JOIPLAY_GODOT
     }
 
     public final String id;
@@ -138,16 +124,9 @@ public enum ExternalEngineType {
         return family == Family.GODOT;
     }
 
-    public boolean isYuris() {
-        return family == Family.YURIS;
-    }
-
     public ExternalEngineType[] getFamilyVersions() {
         if (isRenPy()) {
             return new ExternalEngineType[]{RENPY_7, RENPY_85, RENPY_86};
-        }
-        if (isYuris()) {
-            return new ExternalEngineType[]{YURIS};
         }
         return new ExternalEngineType[]{GODOT_3, GODOT_4};
     }

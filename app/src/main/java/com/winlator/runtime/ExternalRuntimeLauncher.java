@@ -23,7 +23,7 @@ import java.io.File;
 /**
  * Resolves installed companion runtime APKs (preferring our own com.winlutus.runtime.*
  * packages, with automatic fallback to compatible installed Tyranor/JoiPlay runtimes)
- * and launches Ren'Py, Godot or YU-RIS games via Intent.
+ * and launches Ren'Py or Godot games via Intent.
  */
 public final class ExternalRuntimeLauncher {
     // Winlator companion runtime v1 contract
@@ -41,11 +41,6 @@ public final class ExternalRuntimeLauncher {
     private static final String EXTRA_TYRANOR_GAME_TITLE = "com.tyranor.runtime.extra.GAME_TITLE";
     private static final String EXTRA_TYRANOR_PROTOCOL_VERSION = "com.tyranor.runtime.extra.PROTOCOL_VERSION";
     private static final String EXTRA_TYRANOR_SETTINGS = "com.tyranor.runtime.extra.SETTINGS";
-
-    // Tyranor-Next YU-RIS host contract (com.tyranor.next.yuris fallback)
-    private static final String TYRANOR_YURIS_ACTIVITY = "com.tyranor.next.yuris.YurisLaunchActivity";
-    private static final String EXTRA_TYRANOR_YURIS_GAME_DIR = "com.tyranor.next.yuris.extra.GAME_DIR";
-    private static final String EXTRA_TYRANOR_YURIS_TITLE = "com.tyranor.next.yuris.extra.TITLE";
 
     // JoiPlay contract fallback
     private static final String EXTRA_JOIPLAY_GAME = "game";
@@ -149,9 +144,6 @@ public final class ExternalRuntimeLauncher {
         else if (engine.fallbackProtocol == ExternalEngineType.FallbackProtocol.TYRANOR_RENPY86) {
             intent = buildTyranorRenPy86Intent(game, engine);
         }
-        else if (engine.fallbackProtocol == ExternalEngineType.FallbackProtocol.TYRANOR_YURIS) {
-            intent = buildTyranorYurisIntent(game, engine);
-        }
         else if (engine.fallbackProtocol == ExternalEngineType.FallbackProtocol.JOIPLAY_RENPY) {
             syncJoiPlayRenPyConfig(game);
             intent = buildJoiPlayRenPyIntent(game, engine);
@@ -238,7 +230,7 @@ public final class ExternalRuntimeLauncher {
                 values.put("recompile", game.recompile);
                 values.put("cheats", game.cheats);
             }
-            else if (engine.isGodot()) {
+            else {
                 values.put("rendering_method", game.compatibilityRenderer ? "gl_compatibility" : "auto");
                 values.put("hide_gamepad", game.hideGamepad);
                 values.put("diagonal_movement", game.diagonalMovement);
@@ -280,16 +272,6 @@ public final class ExternalRuntimeLauncher {
             intent.putExtra(EXTRA_TYRANOR_SETTINGS, settings);
         }
         catch (Exception ignored) {}
-        return intent;
-    }
-
-    /* The host validates the folder itself and keeps its own defaults when no settings are sent. */
-    private static Intent buildTyranorYurisIntent(ExternalRuntimeGame game, ExternalEngineType engine) {
-        Intent intent = new Intent(engine.fallbackAction);
-        intent.setClassName(engine.fallbackPackage, TYRANOR_YURIS_ACTIVITY);
-        intent.addCategory(Intent.CATEGORY_DEFAULT);
-        intent.putExtra(EXTRA_TYRANOR_YURIS_GAME_DIR, normalizeDirPath(game.gameDir));
-        intent.putExtra(EXTRA_TYRANOR_YURIS_TITLE, game.name != null ? game.name : engine.title);
         return intent;
     }
 
