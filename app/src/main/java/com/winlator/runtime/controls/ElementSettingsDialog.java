@@ -2,6 +2,7 @@ package com.winlator.runtime.controls;
 
 import android.app.AlertDialog;
 import android.content.Context;
+import android.view.ContextThemeWrapper;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.text.Editable;
@@ -53,7 +54,7 @@ final class ElementSettingsDialog {
     private View colorPreview;
 
     ElementSettingsDialog(Context context, InputControlsView view, ControlElement element, Listener listener) {
-        this.context = context;
+        this.context = new ContextThemeWrapper(context, android.R.style.Theme_DeviceDefault_Dialog_Alert);
         this.view = view;
         this.element = element;
         this.listener = listener;
@@ -217,7 +218,7 @@ final class ElementSettingsDialog {
         });
         root.addView(delete);
 
-        dialog[0] = new AlertDialog.Builder(context)
+        dialog[0] = new AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setView(scroll)
             .setPositiveButton(android.R.string.ok, null)
             .create();

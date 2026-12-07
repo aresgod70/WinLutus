@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.os.Environment;
 import android.util.TypedValue;
+import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.Menu;
@@ -415,7 +416,7 @@ public final class ControlsOverlay {
             names[i] = profiles.get(i).getName();
             if (current != null && profiles.get(i).id == current.id) selected = i;
         }
-        new AlertDialog.Builder(activity)
+        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Controls profile")
             .setSingleChoiceItems(names, selected, (d, which) -> {
                 selectProfile(profiles.get(which));
@@ -427,7 +428,7 @@ public final class ControlsOverlay {
     private void deleteProfile() {
         ControlsProfile current = controlsView.getProfile();
         if (current == null) return;
-        new AlertDialog.Builder(activity)
+        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setMessage("Delete profile \"" + current.getName() + "\"?")
             .setPositiveButton(android.R.string.ok, (d, w) -> {
                 manager.removeProfile(current);
@@ -451,7 +452,7 @@ public final class ControlsOverlay {
         Arrays.sort(files);
         String[] names = new String[files.length];
         for (int i = 0; i < files.length; i++) names[i] = files[i].getName();
-        new AlertDialog.Builder(activity)
+        new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Import profile")
             .setItems(names, (d, which) -> {
                 ControlsProfile profile = manager.importProfile(files[which]);
@@ -462,7 +463,8 @@ public final class ControlsOverlay {
     }
 
     private void chooseOpacity() {
-        SeekBar bar = new SeekBar(activity);
+        ContextThemeWrapper themed = new ContextThemeWrapper(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+        SeekBar bar = new SeekBar(themed);
         bar.setMax(100);
         bar.setProgress(Math.round(controlsView.getOverlayOpacity() * 100));
         bar.setPadding(dp(24), dp(24), dp(24), dp(24));
@@ -476,7 +478,7 @@ public final class ControlsOverlay {
                 prefs.edit().putFloat("opacity", controlsView.getOverlayOpacity()).apply();
             }
         });
-        new AlertDialog.Builder(activity).setTitle("Controls opacity").setView(bar).setPositiveButton(android.R.string.ok, null).show();
+        new AlertDialog.Builder(themed, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Controls opacity").setView(bar).setPositiveButton(android.R.string.ok, null).show();
     }
 
     private interface NameCallback {
@@ -484,11 +486,12 @@ public final class ControlsOverlay {
     }
 
     private void askName(String title, String initial, NameCallback callback) {
-        EditText input = new EditText(activity);
+        ContextThemeWrapper themed = new ContextThemeWrapper(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+        EditText input = new EditText(themed);
         input.setSingleLine(true);
         input.setText(initial);
         input.selectAll();
-        new AlertDialog.Builder(activity)
+        new AlertDialog.Builder(themed, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(title)
             .setView(input)
             .setPositiveButton(android.R.string.ok, (d, w) -> {
