@@ -35,7 +35,7 @@ public class InputControlsManager {
      * Access) sees the same layouts; without access they stay in the app's own folder.
      */
     public static File getProfilesDir(Context context) {
-        File shared = new File(Environment.getExternalStorageDirectory(), "Winlator/runtime-controls/profiles");
+        File shared = new File(Environment.getExternalStorageDirectory(), "Winlutus/runtime-controls/profiles");
         if (shared.isDirectory() || shared.mkdirs()) {
             if (shared.canWrite()) return shared;
         }
@@ -160,8 +160,9 @@ public class InputControlsManager {
     }
 
     public File exportProfile(ControlsProfile profile) {
-        File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-        File destination = new File(downloadsDir, "Winlator/profiles/"+profile.getName()+".icp");
+        File profilesDir = new File(Environment.getExternalStorageDirectory(), "Winlutus/profiles");
+        if (!profilesDir.isDirectory()) profilesDir.mkdirs();
+        File destination = new File(profilesDir, profile.getName()+".icp");
         FileUtils.copy(ControlsProfile.getProfileFile(context, profile.id), destination);
         MediaScannerConnection.scanFile(context, new String[]{destination.getAbsolutePath()}, null, null);
         return destination.isFile() ? destination : null;

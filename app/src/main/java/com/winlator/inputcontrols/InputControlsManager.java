@@ -184,8 +184,9 @@ public class InputControlsManager {
     }
 
     public File exportProfile(ControlsProfile profile) {
-        File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-        File destination = new File(downloadsDir, "Winlator/profiles/"+profile.getName()+".icp");
+        File profilesDir = new File(Environment.getExternalStorageDirectory(), "Winlutus/profiles");
+        if (!profilesDir.isDirectory()) profilesDir.mkdirs();
+        File destination = new File(profilesDir, profile.getName()+".icp");
         FileUtils.copy(ControlsProfile.getProfileFile(context, profile.id), destination);
         MediaScannerConnection.scanFile(context, new String[]{destination.getAbsolutePath()}, null, null);
         return destination.isFile() ? destination : null;

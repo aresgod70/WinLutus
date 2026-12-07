@@ -440,9 +440,9 @@ public final class ControlsOverlay {
             .show();
     }
 
-    /* Winlator exports to Download/Winlator/profiles too, so its profiles show up here */
+    /* WinLutus exports to Winlutus/profiles too, so its profiles show up here */
     private void importProfile() {
-        File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Winlator/profiles");
+        File dir = new File(Environment.getExternalStorageDirectory(), "Winlutus/profiles");
         File[] files = dir.listFiles((d, name) -> name.toLowerCase().endsWith(".icp"));
         if (files == null || files.length == 0) {
             Toast.makeText(activity, "No .icp files in " + dir.getPath(), Toast.LENGTH_LONG).show();

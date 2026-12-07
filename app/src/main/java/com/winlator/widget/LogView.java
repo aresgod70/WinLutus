@@ -222,7 +222,7 @@ public class LogView extends View {
     }
 
     public static File getLogFile() {
-        File parent = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "Winlator");
+        File parent = new File(Environment.getExternalStorageDirectory(), "Winlutus/logs");
         if (!parent.isDirectory()) parent.mkdirs();
         return new File(parent, "logs.txt");
     }
@@ -236,7 +236,8 @@ public class LogView extends View {
                 for (String line : lines) writer.write(line+"\n");
             }
 
-            String path = logPath.substring(logPath.indexOf(Environment.DIRECTORY_DOCUMENTS));
+            int idx = logPath.indexOf("Winlutus");
+            String path = idx >= 0 ? logPath.substring(idx) : logPath;
             Context context = getContext();
             AppUtils.showToast(context, context.getString(R.string.logs_exported_to)+" "+path);
         }

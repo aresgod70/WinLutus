@@ -213,7 +213,9 @@ public class InputControlsFragment extends Fragment implements InputManager.Inpu
             if (currentProfile != null) {
                 File exportedFile = manager.exportProfile(currentProfile);
                 if (exportedFile != null) {
-                    String path = exportedFile.getPath().substring(exportedFile.getPath().indexOf(Environment.DIRECTORY_DOWNLOADS));
+                    String exportedPath = exportedFile.getPath();
+                    int idx = exportedPath.indexOf("Winlutus");
+                    String path = idx >= 0 ? exportedPath.substring(idx) : exportedPath;
                     AppUtils.showToast(context, context.getString(R.string.profile_exported_to)+" "+path);
                 }
             }
