@@ -427,6 +427,7 @@ public final class ScreenTranslatorOverlay {
 
                 TranslatorConfig cfg = TranslatorConfig.load();
                 List<MeikiOcrEngine.TextBlock> blocks = runOcr(targetBmp, cfg);
+                blocks = filterBlocksForLanguage(blocks, cfg.sourceLang);
                 if (blocks.isEmpty()) {
                     ui.post(() -> {
                         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
@@ -481,6 +482,37 @@ public final class ScreenTranslatorOverlay {
                 busy.set(false);
             }
         });
+    }
+
+    private static List<MeikiOcrEngine.TextBlock> filterBlocksForLanguage(
+            List<MeikiOcrEngine.TextBlock> blocks, String sourceLang) {
+        if (blocks == null || blocks.isEmpty()) return Collections.emptyList();
+        boolean requireCjk = "ja".equalsIgnoreCase(sourceLang)
+            || "zh".equalsIgnoreCase(sourceLang)
+            || "ko".equalsIgnoreCase(sourceLang);
+        List<MeikiOcrEngine.TextBlock> out = new ArrayList<>(blocks.size());
+        for (MeikiOcrEngine.TextBlock b : blocks) {
+            if (b.text == null) continue;
+            String s = b.text.trim();
+            if (s.isEmpty()) continue;
+            if (requireCjk && !containsCjkOrKana(s)) continue;
+            out.add(b);
+        }
+        return out;
+    }
+
+    private static boolean containsCjkOrKana(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            // Hiragana, Katakana, CJK Unified Ideographs, Hangul Syllables
+            if ((c >= 0x3040 && c <= 0x30FF)
+                || (c >= 0x4E00 && c <= 0x9FFF)
+                || (c >= 0x3400 && c <= 0x4DBF)
+                || (c >= 0xAC00 && c <= 0xD7AF)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private List<MeikiOcrEngine.TextBlock> runOcr(Bitmap bmp, TranslatorConfig cfg) {
@@ -545,11 +577,11 @@ public final class ScreenTranslatorOverlay {
 
         BoxCanvasView(Context context) {
             super(context);
-            bgPaint.setColor(0xE014161A);
+            bgPaint.setColor(0xEE101218);
             bgPaint.setStyle(Paint.Style.FILL);
-            borderPaint.setColor(0x40FFFFFF);
+            borderPaint.setColor(0x00000000);
             borderPaint.setStyle(Paint.Style.STROKE);
-            borderPaint.setStrokeWidth(Math.max(1f, dp(1) * 0.75f));
+            borderPaint.setStrokeWidth(0f);
             textPaint.setColor(Color.WHITE);
             textPaint.setTypeface(Typeface.DEFAULT_BOLD);
         }
@@ -632,7 +664,7 @@ public final class ScreenTranslatorOverlay {
                 }
             }
 
-            // 3. Auto-fit text tightly into each resolved box
+            // 3. Auto-fit text tightly into each resolved box (PlayTranslate-style)
             for (int i = 0; i < n; i++) {
                 RectF rf = drawRects[i];
                 String text = boxes.get(i).text;
@@ -641,7 +673,9 @@ public final class ScreenTranslatorOverlay {
 
                 int innerW = Math.max(dp(18), Math.round(boxW - inset * 2));
                 int innerH = Math.max(dp(10), Math.round(boxH - inset * 2));
-                StaticLayout layout = fitText(text, innerW, innerH);
+                boolean isShortLabel = boxW < dp(140) && text.length() <= 14;
+                Layout.Alignment align = isShortLabel ? Layout.Alignment.ALIGN_CENTER : Layout.Alignment.ALIGN_NORMAL;
+                StaticLayout layout = fitText(text, innerW, innerH, align);
 
                 // Only expand height slightly if even at min font size the translation still wraps taller
                 float finalH = Math.max(boxH, layout.getHeight() + inset * 2);
@@ -650,8 +684,7 @@ public final class ScreenTranslatorOverlay {
                     top = Math.max(margin, viewH - margin - finalH);
                 }
                 RectF drawRf = new RectF(rf.left, top, rf.left + boxW, top + finalH);
-                canvas.drawRoundRect(drawRf, radius, radius, bgPaint);
-                canvas.drawRoundRect(drawRf, radius, radius, borderPaint);
+                canvas.drawRoundRect(drawRf, dp(3), dp(3), bgPaint);
 
                 canvas.save();
                 canvas.translate(drawRf.left + inset, drawRf.top + (finalH - layout.getHeight()) / 2f);
@@ -660,20 +693,20 @@ public final class ScreenTranslatorOverlay {
             }
         }
 
-        private StaticLayout fitText(String text, int width, int maxHeight) {
+        private StaticLayout fitText(String text, int width, int maxHeight, Layout.Alignment align) {
             float density = getResources().getDisplayMetrics().scaledDensity;
-            float maxPx = Math.min(maxHeight * 0.85f, 18f * density);
+            // Scale freely up to fill the OCR box height (just like PlayTranslate)
+            float maxPx = Math.min(maxHeight * 0.90f, 34f * density);
             float minPx = 7f * density;
             if (maxPx < minPx) maxPx = minPx;
 
-            // Binary search for the largest font size whose wrapped layout fits inside maxHeight
             float lo = minPx;
             float hi = maxPx;
-            StaticLayout best = buildLayout(text, width, minPx);
+            StaticLayout best = buildLayout(text, width, minPx, align);
             if (best.getHeight() <= maxHeight) {
-                for (int iter = 0; iter < 8; iter++) {
+                for (int iter = 0; iter < 10; iter++) {
                     float mid = (lo + hi) * 0.5f;
-                    StaticLayout cand = buildLayout(text, width, mid);
+                    StaticLayout cand = buildLayout(text, width, mid, align);
                     if (cand.getHeight() <= maxHeight) {
                         best = cand;
                         lo = mid;
@@ -686,11 +719,11 @@ public final class ScreenTranslatorOverlay {
             return best;
         }
 
-        private StaticLayout buildLayout(String text, int width, float textSizePx) {
+        private StaticLayout buildLayout(String text, int width, float textSizePx, Layout.Alignment align) {
             textPaint.setTextSize(textSizePx);
             return StaticLayout.Builder.obtain(text, 0, text.length(), textPaint, width)
-                .setAlignment(Layout.Alignment.ALIGN_CENTER)
-                .setLineSpacing(0f, 0.98f)
+                .setAlignment(align)
+                .setLineSpacing(0f, 1.02f)
                 .setIncludePad(false)
                 .build();
         }
