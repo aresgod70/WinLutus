@@ -69,6 +69,7 @@ import com.winlator.winhandler.GamepadHandler;
 import com.winlator.xenvironment.RootFS;
 import com.winlator.xenvironment.RootFSInstaller;
 import com.winlutus.translator.MeikiOcrEngine;
+import com.winlutus.translator.MnnLlmModels;
 import com.winlutus.translator.TranslatorConfig;
 
 import org.json.JSONArray;
@@ -78,6 +79,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 public class SettingsFragment extends Fragment {
@@ -671,12 +673,18 @@ public class SettingsFragment extends Fragment {
     private static final String[] TRANSLATOR_OCR_NAMES = {"Meiki OCR (Japanese)", "ML Kit (Multi-language)"};
     private static final String[] TRANSLATOR_BACKEND_VALUES = {
             TranslatorConfig.BACKEND_MLKIT,
+            TranslatorConfig.BACKEND_HYMT2,
+            TranslatorConfig.BACKEND_QWEN35,
+            TranslatorConfig.BACKEND_GEMMA4,
             TranslatorConfig.BACKEND_GOOGLE,
             TranslatorConfig.BACKEND_DEEPL,
             TranslatorConfig.BACKEND_OPENAI
     };
     private static final String[] TRANSLATOR_BACKEND_NAMES = {
-            "Offline (ML Kit)",
+            "Offline (ML Kit — Fast)",
+            "Offline LLM: HY-MT2 1.8B (~966 MB)",
+            "Offline LLM: Qwen 3.5 2B (~1.3 GB)",
+            "Offline LLM: Gemma 4 E2B (~2.8 GB)",
             "Google Translate (Online)",
             "DeepL API",
             "OpenAI-compatible API"
@@ -700,6 +708,7 @@ public class SettingsFragment extends Fragment {
         final Spinner sOcr = view.findViewById(R.id.STranslatorOcrEngine);
         final Button btMeiki = view.findViewById(R.id.BTMeikiModels);
         final Spinner sBackend = view.findViewById(R.id.STranslatorBackend);
+        final Button btLlmModel = view.findViewById(R.id.BTLlmModel);
         final View apiFields = view.findViewById(R.id.LLTranslatorApiFields);
         final View apiUrlBox = view.findViewById(R.id.LLTranslatorApiUrl);
         final View apiModelBox = view.findViewById(R.id.LLTranslatorApiModel);
@@ -767,6 +776,17 @@ public class SettingsFragment extends Fragment {
             apiFields.setVisibility((isDeepl || isOpenAi) ? View.VISIBLE : View.GONE);
             apiUrlBox.setVisibility(isOpenAi ? View.VISIBLE : View.GONE);
             apiModelBox.setVisibility(isOpenAi ? View.VISIBLE : View.GONE);
+
+            MnnLlmModels.ModelSpec spec = MnnLlmModels.forBackend(backend);
+            if (spec != null) {
+                btLlmModel.setVisibility(View.VISIBLE);
+                btLlmModel.setText(MnnLlmModels.isInstalled(spec)
+                        ? "Delete " + spec.displayName + " (Installed)"
+                        : "Download " + spec.displayName + " (" + spec.sizeLabel + ")");
+            }
+            else {
+                btLlmModel.setVisibility(View.GONE);
+            }
         };
         updateApiVisibility.run();
         sBackend.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
@@ -777,6 +797,22 @@ public class SettingsFragment extends Fragment {
 
             @Override
             public void onNothingSelected(AdapterView<?> parent) {}
+        });
+
+        btLlmModel.setOnClickListener((v) -> {
+            String backend = TRANSLATOR_BACKEND_VALUES[sBackend.getSelectedItemPosition()];
+            MnnLlmModels.ModelSpec spec = MnnLlmModels.forBackend(backend);
+            if (spec == null) return;
+            if (MnnLlmModels.isInstalled(spec)) {
+                ContentDialog.confirm(context, "Delete " + spec.displayName + "?", () -> {
+                    MnnLlmModels.deleteModel(spec);
+                    updateApiVisibility.run();
+                    AppUtils.showToast(context, spec.displayName + " deleted");
+                });
+            }
+            else {
+                downloadLlmModel(spec, updateApiVisibility);
+            }
         });
     }
 
@@ -870,6 +906,85 @@ public class SettingsFragment extends Fragment {
                     if (dlg.isShowing()) dlg.dismiss();
                     onDone.run();
                     AppUtils.showToast(activity, "Download failed: " + err);
+                });
+            }
+        });
+    }
+
+    private void downloadLlmModel(MnnLlmModels.ModelSpec spec, Runnable onDone) {
+        final Activity activity = getActivity();
+        if (activity == null) return;
+        final boolean isDark = preferences.getInt("app_theme", APP_THEME_DARK) == APP_THEME_DARK;
+        final int themeRes = isDark
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
+
+        float density = activity.getResources().getDisplayMetrics().density;
+        int pad = (int)(20 * density);
+
+        LinearLayout container = new LinearLayout(activity);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setPadding(pad, (int)(12 * density), pad, pad);
+
+        final TextView msgView = new TextView(activity);
+        msgView.setTextColor(isDark ? 0xFFFAFAFA : 0xFF212121);
+        msgView.setTextSize(15f);
+        msgView.setText("Starting download of " + spec.displayName + "…");
+        container.addView(msgView);
+
+        final ProgressBar progressBar = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setIndeterminate(true);
+        progressBar.setMax(100);
+        LinearLayout.LayoutParams pbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        pbLp.topMargin = (int)(12 * density);
+        container.addView(progressBar, pbLp);
+
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+        final AlertDialog dlg = new AlertDialog.Builder(activity, themeRes)
+                .setTitle(spec.displayName)
+                .setView(container)
+                .setCancelable(false)
+                .setNegativeButton(R.string.cancel, (d, w) -> cancelled.set(true))
+                .create();
+        dlg.show();
+
+        final long[] lastUiUpdate = {0L};
+        Executors.newSingleThreadExecutor().execute(() -> {
+            try {
+                MnnLlmModels.downloadModel(spec, cancelled, (phase, itemNum, totalItems, read, total) -> {
+                    long now = System.currentTimeMillis();
+                    if (now - lastUiUpdate[0] < 120L && total > 0 && read < total) return;
+                    lastUiUpdate[0] = now;
+                    final int pct = total > 0 ? Math.min(100, (int)((read * 100L) / total)) : -1;
+                    final String suffix = totalItems > 1 ? String.format(" (%d/%d)", itemNum, totalItems) : "";
+                    final String line = pct >= 0
+                            ? String.format("%s%s — %.1f / %.1f MB (%d%%)",
+                                    phase, suffix, read / 1048576.0, total / 1048576.0, pct)
+                            : phase + suffix;
+                    activity.runOnUiThread(() -> {
+                        msgView.setText(line);
+                        if (pct >= 0) {
+                            progressBar.setIndeterminate(false);
+                            progressBar.setProgress(pct);
+                        } else {
+                            progressBar.setIndeterminate(true);
+                        }
+                    });
+                });
+                activity.runOnUiThread(() -> {
+                    if (dlg.isShowing()) dlg.dismiss();
+                    onDone.run();
+                    AppUtils.showToast(activity, spec.displayName + " installed");
+                });
+            }
+            catch (Exception e) {
+                final boolean wasCancelled = cancelled.get();
+                final String err = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+                activity.runOnUiThread(() -> {
+                    if (dlg.isShowing()) dlg.dismiss();
+                    onDone.run();
+                    AppUtils.showToast(activity, wasCancelled ? "Download paused (tap again to resume)" : ("Download failed: " + err));
                 });
             }
         });

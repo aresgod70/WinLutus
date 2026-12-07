@@ -378,7 +378,15 @@ public final class ScreenTranslatorOverlay {
                     return;
                 }
 
-                if (translator == null) translator = new TextTranslator(cfg);
+                if (TranslatorConfig.isLocalLlmBackend(cfg.backend)) {
+                    MnnLlmModels.ModelSpec spec = MnnLlmModels.forBackend(cfg.backend);
+                    if (spec != null && !MnnLlmModels.isInstalled(spec)) {
+                        ui.post(() -> Toast.makeText(activity,
+                            "Downloading " + spec.displayName + " (" + spec.sizeLabel + ")…",
+                            Toast.LENGTH_LONG).show());
+                    }
+                }
+                if (translator == null) translator = new TextTranslator(cfg, activity.getCacheDir());
                 List<TranslatedBox> out = new ArrayList<>(blocks.size());
                 for (MeikiOcrEngine.TextBlock b : blocks) {
                     String tr;

@@ -14,6 +14,7 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.Closeable;
+import java.io.File;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -30,12 +31,20 @@ import java.util.concurrent.TimeUnit;
  */
 public final class TextTranslator implements Closeable {
     private final TranslatorConfig config;
+    private final File cacheDir;
     private final LruCache<String, String> cache = new LruCache<>(256);
     private Translator mlKitTranslator;
     private boolean mlKitReady = false;
+    private String loadedLlmBackend = null;
+    private String loadedLlmPromptKey = null;
 
     public TextTranslator(TranslatorConfig config) {
+        this(config, null);
+    }
+
+    public TextTranslator(TranslatorConfig config, File cacheDir) {
         this.config = config;
+        this.cacheDir = cacheDir;
     }
 
     public String translate(String text) throws Exception {
@@ -48,7 +57,10 @@ public final class TextTranslator implements Closeable {
         if (cached != null) return cached;
 
         String translated;
-        if (TranslatorConfig.BACKEND_GOOGLE.equals(config.backend)) {
+        if (TranslatorConfig.isLocalLlmBackend(config.backend)) {
+            translated = translateLocalLlm(trimmed);
+        }
+        else if (TranslatorConfig.BACKEND_GOOGLE.equals(config.backend)) {
             translated = translateGoogle(trimmed);
         }
         else if (TranslatorConfig.BACKEND_DEEPL.equals(config.backend)) {
@@ -84,6 +96,39 @@ public final class TextTranslator implements Closeable {
             mlKitReady = true;
         }
         return Tasks.await(mlKitTranslator.translate(text), 15, TimeUnit.SECONDS);
+    }
+
+    private synchronized String translateLocalLlm(String text) throws Exception {
+        MnnLlmModels.ModelSpec spec = MnnLlmModels.forBackend(config.backend);
+        if (spec == null) throw new IllegalStateException("Unknown offline LLM backend");
+        if (!MnnLlmModels.isInstalled(spec)) {
+            MnnLlmModels.downloadModel(spec, null, null);
+        }
+        if (!config.backend.equals(loadedLlmBackend)) {
+            String mmapDir = "";
+            if (cacheDir != null) {
+                File dir = new File(cacheDir, "mnn-llm-mmap/" + spec.dirName);
+                if (dir.isDirectory() || dir.mkdirs()) mmapDir = dir.getAbsolutePath();
+            }
+            int rc = MnnLlm.load(MnnLlmModels.getConfigFile(spec).getAbsolutePath(), mmapDir);
+            if (rc != 0) {
+                throw new IllegalStateException("Failed to load " + spec.displayName + " (rc=" + rc + ")");
+            }
+            loadedLlmBackend = config.backend;
+            loadedLlmPromptKey = null;
+        }
+        String promptKey = config.backend + "|" + config.sourceLang + "|" + config.targetLang;
+        if (!promptKey.equals(loadedLlmPromptKey)) {
+            String sys = MnnLlmModels.buildSystemPrompt(spec, config.sourceLang, config.targetLang);
+            int rc = MnnLlm.setSystemPrompt(sys);
+            if (rc != 0) {
+                throw new IllegalStateException("Failed to prefill system prompt (rc=" + rc + ")");
+            }
+            loadedLlmPromptKey = promptKey;
+        }
+        String userPrompt = MnnLlmModels.buildUserPrompt(spec, text);
+        String raw = MnnLlm.generate(userPrompt, 256);
+        return MnnLlmModels.cleanOutput(raw);
     }
 
     private String translateGoogle(String text) throws Exception {
@@ -243,6 +288,11 @@ public final class TextTranslator implements Closeable {
             catch (Exception ignored) {}
             mlKitTranslator = null;
             mlKitReady = false;
+        }
+        if (loadedLlmBackend != null) {
+            MnnLlm.unload();
+            loadedLlmBackend = null;
+            loadedLlmPromptKey = null;
         }
     }
 }

@@ -65,8 +65,9 @@
 -keep class org.libsdl3.app.** { *; }
 -keep class com.winlator.krkr2.KrkrGameActivity { *; }
 
-# Keep Screen Translator MNN JNI wrapper
+# Keep Screen Translator MNN JNI wrappers
 -keep class com.winlutus.translator.MnnInterpreter { *; }
+-keep class com.winlutus.translator.MnnLlm { *; }
 
 # Prevent obfuscation to make debugging easier
 -dontobfuscate

@@ -20,6 +20,9 @@ public final class TranslatorConfig {
     public static final String OCR_MLKIT = "mlkit";
 
     public static final String BACKEND_MLKIT = "mlkit";
+    public static final String BACKEND_HYMT2 = "hymt2";
+    public static final String BACKEND_QWEN35 = "qwen35";
+    public static final String BACKEND_GEMMA4 = "gemma4";
     public static final String BACKEND_GOOGLE = "google";
     public static final String BACKEND_DEEPL = "deepl";
     public static final String BACKEND_OPENAI = "openai";
@@ -45,6 +48,16 @@ public final class TranslatorConfig {
 
     public static File getMeikiModelDir() {
         return new File(getBaseDir(), "meiki-ja");
+    }
+
+    public static File getLlmBaseDir() {
+        return new File(getBaseDir(), "llm");
+    }
+
+    public static boolean isLocalLlmBackend(String backend) {
+        return BACKEND_HYMT2.equals(backend)
+            || BACKEND_QWEN35.equals(backend)
+            || BACKEND_GEMMA4.equals(backend);
     }
 
     public static File getConfigFile() {

@@ -421,6 +421,15 @@
                             android:id="@+id/STranslatorBackend"
                             android:layout_width="match_parent" />
 
+                        <Button
+                            style="@style/ButtonNeutral"
+                            android:id="@+id/BTLlmModel"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:visibility="gone"
+                            android:text="Download model" />
+
                         <LinearLayout
                             android:id="@+id/LLTranslatorApiFields"
                             android:layout_width="match_parent"
