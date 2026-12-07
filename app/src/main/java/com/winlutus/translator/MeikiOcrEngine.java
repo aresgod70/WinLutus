@@ -352,9 +352,14 @@ public final class MeikiOcrEngine implements Closeable {
                 int maxH = Math.max(h1, h2);
                 int vGap = tb.bounds.top - prev.bounds.bottom;
                 boolean similarSize = maxH <= minH * 1.65f;
+                // Keep short stacked choice/menu buttons (e.g. はい / いいえ) separate
+                boolean bothShortChoices = prev.text.length() <= 5 && tb.text.length() <= 5
+                    && prev.bounds.width() < minH * 6 && tb.bounds.width() < minH * 6;
+                boolean sameLeftCol = Math.abs(prev.bounds.left - tb.bounds.left) <= minH * 2.2f;
                 boolean hOverlap = tb.bounds.left < prev.bounds.right + minH * 0.5f
                     && prev.bounds.left < tb.bounds.right + minH * 0.5f;
-                if (similarSize && vGap >= -minH * 0.35f && vGap <= minH * 0.75f && hOverlap) {
+                if (!bothShortChoices && similarSize && sameLeftCol
+                        && vGap >= -minH * 0.35f && vGap <= minH * 0.95f && hOverlap) {
                     Rect mergedRect = new Rect(
                         Math.min(prev.bounds.left, tb.bounds.left),
                         Math.min(prev.bounds.top, tb.bounds.top),

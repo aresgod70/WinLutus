@@ -85,6 +85,7 @@ public final class ScreenTranslatorOverlay {
     private byte[] lastLuma = null;
     private boolean pendingSettle = false;
     private String lastOcrSignature = null;
+    private int emptyLiveStreak = 0;
 
     private final Runnable liveTick = new Runnable() {
         @Override
@@ -148,6 +149,7 @@ public final class ScreenTranslatorOverlay {
             lastLuma = null;
             pendingSettle = false;
             lastOcrSignature = null;
+            emptyLiveStreak = 0;
             updateButtons();
             ui.removeCallbacks(liveTick);
             if (liveMode) {
@@ -248,6 +250,7 @@ public final class ScreenTranslatorOverlay {
         lastLuma = null;
         pendingSettle = false;
         lastOcrSignature = null;
+        emptyLiveStreak = 0;
         updateButtons();
     }
 
@@ -313,10 +316,16 @@ public final class ScreenTranslatorOverlay {
 
         if (captureTarget instanceof SurfaceView) {
             SurfaceView sv = (SurfaceView) captureTarget;
+            int[] svLoc = new int[2];
+            int[] ovLoc = new int[2];
+            sv.getLocationInWindow(svLoc);
+            overlayRoot.getLocationInWindow(ovLoc);
+            final int viewOffX = svLoc[0] - ovLoc[0];
+            final int viewOffY = svLoc[1] - ovLoc[1];
             try {
                 PixelCopy.request(sv, frame, result -> {
                     if (result == PixelCopy.SUCCESS && !isBlankBitmap(frame)) {
-                        processCapturedBitmap(frame, viewW, viewH, checkFrameDiff);
+                        processCapturedBitmap(frame, viewW, viewH, viewOffX, viewOffY, checkFrameDiff);
                     }
                     else {
                         frame.recycle();
@@ -351,15 +360,16 @@ public final class ScreenTranslatorOverlay {
         final float capScale = winW > 1280 ? (1280f / winW) : 1f;
         final int outW = Math.max(1, Math.round(winW * capScale));
         final int outH = Math.max(1, Math.round(winH * capScale));
-        final boolean wasVisible = overlayRoot.getVisibility() == View.VISIBLE;
-        if (wasVisible) overlayRoot.setVisibility(View.INVISIBLE);
+        // Hide only canvasView (not the toolbar pill) during window PixelCopy to avoid toolbar flicker
+        final boolean hadBoxes = canvasView.hasBoxes() && canvasView.getVisibility() == View.VISIBLE;
+        if (hadBoxes) canvasView.setVisibility(View.INVISIBLE);
         overlayRoot.post(() -> {
             final Bitmap frame = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
             try {
                 PixelCopy.request(window, frame, result -> {
-                    if (wasVisible && visible && !released) overlayRoot.setVisibility(View.VISIBLE);
+                    if (hadBoxes && visible && !released) canvasView.setVisibility(View.VISIBLE);
                     if (result == PixelCopy.SUCCESS) {
-                        processCapturedBitmap(frame, winW, winH, checkFrameDiff);
+                        processCapturedBitmap(frame, winW, winH, 0, 0, checkFrameDiff);
                     }
                     else {
                         frame.recycle();
@@ -368,7 +378,7 @@ public final class ScreenTranslatorOverlay {
                 }, ui);
             }
             catch (Throwable t) {
-                if (wasVisible && visible && !released) overlayRoot.setVisibility(View.VISIBLE);
+                if (hadBoxes && visible && !released) canvasView.setVisibility(View.VISIBLE);
                 frame.recycle();
                 busy.set(false);
             }
@@ -392,7 +402,8 @@ public final class ScreenTranslatorOverlay {
         return true;
     }
 
-    private void processCapturedBitmap(Bitmap fullFrame, int viewW, int viewH, boolean checkFrameDiff) {
+    private void processCapturedBitmap(Bitmap fullFrame, int viewW, int viewH,
+                                       int viewOffX, int viewOffY, boolean checkFrameDiff) {
         final Rect regionInView = cropRegion;
         worker.execute(() -> {
             Bitmap targetBmp = fullFrame;
@@ -402,8 +413,10 @@ public final class ScreenTranslatorOverlay {
                 if (regionInView != null) {
                     float sx = (float) fullFrame.getWidth() / viewW;
                     float sy = (float) fullFrame.getHeight() / viewH;
-                    int x = Math.max(0, Math.min(fullFrame.getWidth() - 2, Math.round(regionInView.left * sx)));
-                    int y = Math.max(0, Math.min(fullFrame.getHeight() - 2, Math.round(regionInView.top * sy)));
+                    int relLeft = regionInView.left - viewOffX;
+                    int relTop = regionInView.top - viewOffY;
+                    int x = Math.max(0, Math.min(fullFrame.getWidth() - 2, Math.round(relLeft * sx)));
+                    int y = Math.max(0, Math.min(fullFrame.getHeight() - 2, Math.round(relTop * sy)));
                     int w = Math.max(2, Math.min(fullFrame.getWidth() - x, Math.round(regionInView.width() * sx)));
                     int h = Math.max(2, Math.min(fullFrame.getHeight() - y, Math.round(regionInView.height() * sy)));
                     targetBmp = Bitmap.createBitmap(fullFrame, x, y, w, h);
@@ -435,9 +448,17 @@ public final class ScreenTranslatorOverlay {
                 }
 
                 TranslatorConfig cfg = TranslatorConfig.load();
+                final float scaleX = (float) viewW / fullFrame.getWidth();
+                final float scaleY = (float) viewH / fullFrame.getHeight();
                 List<MeikiOcrEngine.TextBlock> blocks = runOcr(targetBmp, cfg);
-                blocks = filterBlocksForLanguage(blocks, cfg.sourceLang);
+                blocks = filterBlocksForLanguage(blocks, cfg.sourceLang, offsetX, offsetY, scaleX, scaleY, viewOffX, viewOffY);
                 if (blocks.isEmpty()) {
+                    if (checkFrameDiff && canvasView.hasBoxes()) {
+                        // Require 2 consecutive empty frames in Live mode so brief screen flashes don't flicker boxes
+                        emptyLiveStreak++;
+                        if (emptyLiveStreak < 2) return;
+                    }
+                    emptyLiveStreak = 0;
                     lastOcrSignature = null;
                     ui.post(() -> {
                         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
@@ -447,6 +468,7 @@ public final class ScreenTranslatorOverlay {
                     });
                     return;
                 }
+                emptyLiveStreak = 0;
 
                 StringBuilder sigBuilder = new StringBuilder();
                 for (MeikiOcrEngine.TextBlock b : blocks) {
@@ -487,9 +509,7 @@ public final class ScreenTranslatorOverlay {
                     out.add(new TranslatedBox(r, tr));
                 }
 
-                final float scaleX = (float) viewW / fullFrame.getWidth();
-                final float scaleY = (float) viewH / fullFrame.getHeight();
-                ui.post(() -> canvasView.setBoxes(out, scaleX, scaleY));
+                ui.post(() -> canvasView.setBoxes(out, scaleX, scaleY, viewOffX, viewOffY));
             }
             catch (Throwable t) {
                 Log.e(TAG, "OCR/translate pass failed", t);
@@ -505,18 +525,26 @@ public final class ScreenTranslatorOverlay {
         });
     }
 
-    private static List<MeikiOcrEngine.TextBlock> filterBlocksForLanguage(
-            List<MeikiOcrEngine.TextBlock> blocks, String sourceLang) {
+    private List<MeikiOcrEngine.TextBlock> filterBlocksForLanguage(
+            List<MeikiOcrEngine.TextBlock> blocks, String sourceLang,
+            int bmpOffX, int bmpOffY, float scaleX, float scaleY, int viewOffX, int viewOffY) {
         if (blocks == null || blocks.isEmpty()) return Collections.emptyList();
         boolean requireCjk = "ja".equalsIgnoreCase(sourceLang)
             || "zh".equalsIgnoreCase(sourceLang)
             || "ko".equalsIgnoreCase(sourceLang);
+        int ovW = overlayRoot.getWidth();
+        int menuExcludeX = ovW > 0 ? (ovW - dp(72)) : Integer.MAX_VALUE;
+        int menuExcludeY = dp(72);
         List<MeikiOcrEngine.TextBlock> out = new ArrayList<>(blocks.size());
         for (MeikiOcrEngine.TextBlock b : blocks) {
             if (b.text == null) continue;
             String s = b.text.trim();
             if (s.isEmpty()) continue;
             if (requireCjk && !containsCjkOrKana(s)) continue;
+            // Skip OCR artifacts over our own top-right 3-dots menu button
+            float scrLeft = (b.bounds.left + bmpOffX) * scaleX + viewOffX;
+            float scrTop = (b.bounds.top + bmpOffY) * scaleY + viewOffY;
+            if (scrLeft >= menuExcludeX && scrTop <= menuExcludeY) continue;
             out.add(b);
         }
         return out;
@@ -614,10 +642,11 @@ public final class ScreenTranslatorOverlay {
         private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private List<TranslatedBox> boxes = Collections.emptyList();
         private float sx = 1f, sy = 1f;
+        private float offX = 0f, offY = 0f;
 
         BoxCanvasView(Context context) {
             super(context);
-            bgPaint.setColor(0xEE101218);
+            bgPaint.setColor(0xF80E1016);
             bgPaint.setStyle(Paint.Style.FILL);
             borderPaint.setColor(0x00000000);
             borderPaint.setStyle(Paint.Style.STROKE);
@@ -631,9 +660,15 @@ public final class ScreenTranslatorOverlay {
         }
 
         void setBoxes(List<TranslatedBox> boxes, float sx, float sy) {
+            setBoxes(boxes, sx, sy, 0f, 0f);
+        }
+
+        void setBoxes(List<TranslatedBox> boxes, float sx, float sy, float offX, float offY) {
             this.boxes = boxes != null ? boxes : Collections.emptyList();
             this.sx = sx;
             this.sy = sy;
+            this.offX = offX;
+            this.offY = offY;
             setClickable(!this.boxes.isEmpty() && !liveMode);
             invalidate();
         }
@@ -656,10 +691,10 @@ public final class ScreenTranslatorOverlay {
             for (int i = 0; i < n; i++) {
                 Rect r = boxes.get(i).rect;
                 RectF sr = new RectF(
-                    Math.max(margin, r.left * sx),
-                    Math.max(margin, r.top * sy),
-                    Math.min(viewW - margin, r.right * sx),
-                    Math.min(viewH - margin, r.bottom * sy)
+                    Math.max(margin, r.left * sx + offX),
+                    Math.max(margin, r.top * sy + offY),
+                    Math.min(viewW - margin, r.right * sx + offX),
+                    Math.min(viewH - margin, r.bottom * sy + offY)
                 );
                 srcRects[i] = sr;
                 drawRects[i] = new RectF(
