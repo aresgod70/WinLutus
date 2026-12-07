@@ -70,7 +70,6 @@ public class KrkrGameActivity extends SDLActivity {
     private ControlsOverlay controlsOverlay;
     private KrkrCursorView cursorView;
     private KrkrGameInput gameInput;
-    private KrkrFlashOverlay flashOverlay;
     private PrintStream logStream;
     private Process logcatProcess;
     private Thread logcatThread;
@@ -187,7 +186,6 @@ public class KrkrGameActivity extends SDLActivity {
         gameInput = new KrkrGameInput(mSurface, cursorView);
         gameInput.setTouchInputEnabled(game.touchInput);
         gameInput.setVirtualMouseEnabled(game.virtualMouse);
-        flashOverlay = new KrkrFlashOverlay(this, mLayout, mSurface);
         mSurface.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (gameInput != null) gameInput.onSurfaceResized(right - left, bottom - top);
         });
@@ -389,43 +387,6 @@ public class KrkrGameActivity extends SDLActivity {
         return session.result;
     }
 
-    /* Flash movies of VideoOverlay objects, called on the engine thread by FlashOverlay.cpp */
-
-    @SuppressWarnings("unused")
-    public int flashCreate(byte[] swf, String parameters) {
-        return flashOverlay != null ? flashOverlay.create(swf, parameters) : -1;
-    }
-
-    @SuppressWarnings("unused")
-    public void flashSetRect(int id, int left, int top, int right, int bottom) {
-        if (flashOverlay != null) flashOverlay.setRect(id, left, top, right, bottom);
-    }
-
-    @SuppressWarnings("unused")
-    public void flashSetVisible(int id, boolean visible) {
-        if (flashOverlay != null) flashOverlay.setVisible(id, visible);
-    }
-
-    @SuppressWarnings("unused")
-    public void flashPlay(int id) {
-        if (flashOverlay != null) flashOverlay.play(id);
-    }
-
-    @SuppressWarnings("unused")
-    public void flashPause(int id) {
-        if (flashOverlay != null) flashOverlay.pause(id);
-    }
-
-    @SuppressWarnings("unused")
-    public void flashRewind(int id) {
-        if (flashOverlay != null) flashOverlay.rewind(id);
-    }
-
-    @SuppressWarnings("unused")
-    public void flashDestroy(int id) {
-        if (flashOverlay != null) flashOverlay.destroy(id);
-    }
-
     private void showPromptDialog(DialogSession session, int mode, String title, String text, String initial, String[] buttons) {
         AlertDialog.Builder builder = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(title != null && !title.isEmpty() ? title : "KiriKiri2")
@@ -565,10 +526,6 @@ public class KrkrGameActivity extends SDLActivity {
     @Override
     protected void onDestroy() {
         if (activeDialog != null) completeDialog(activeDialog, -1, "");
-        if (flashOverlay != null) {
-            flashOverlay.destroyAll();
-            flashOverlay = null;
-        }
         if (gameInput != null) {
             gameInput.destroy();
             gameInput = null;
