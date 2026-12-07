@@ -179,7 +179,6 @@ public class MkxpGameActivity extends SDLActivity {
         options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.mkxp_soft_reset), null, () -> {
             if (gameInput != null) gameInput.sendTapKey(KeyEvent.KEYCODE_F12);
         }));
-        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.restart), null, this::restartGame));
         return options;
     }
 
