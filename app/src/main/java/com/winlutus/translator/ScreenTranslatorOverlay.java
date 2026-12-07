@@ -54,9 +54,13 @@ public final class ScreenTranslatorOverlay {
     public static final class TranslatedBox {
         final Rect rect;
         final String text;
-        TranslatedBox(Rect rect, String text) {
+        final int bgColor;
+        final int textColor;
+        TranslatedBox(Rect rect, String text, int bgColor, int textColor) {
             this.rect = rect;
             this.text = text;
+            this.bgColor = bgColor;
+            this.textColor = textColor;
         }
     }
 
@@ -506,7 +510,9 @@ public final class ScreenTranslatorOverlay {
                         b.bounds.right + offsetX,
                         b.bounds.bottom + offsetY
                     );
-                    out.add(new TranslatedBox(r, tr));
+                    int sampledBg = sampleBoxBgColor(fullFrame, r);
+                    int textCol = isLightColor(sampledBg) ? 0xFF14161A : Color.WHITE;
+                    out.add(new TranslatedBox(r, tr, sampledBg, textCol));
                 }
 
                 ui.post(() -> canvasView.setBoxes(out, scaleX, scaleY, viewOffX, viewOffY));
@@ -582,6 +588,44 @@ public final class ScreenTranslatorOverlay {
             mlKitOcr = new MlKitOcrEngine(cfg.sourceLang);
         }
         return mlKitOcr.recognizeFrame(bmp);
+    }
+
+    /** Samples the perimeter pixels around an OCR box to blend naturally with the game UI (~83% opacity). */
+    private static int sampleBoxBgColor(Bitmap bmp, Rect r) {
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        int x1 = Math.max(0, Math.min(w - 1, r.left));
+        int y1 = Math.max(0, Math.min(h - 1, r.top));
+        int x2 = Math.max(x1, Math.min(w - 1, r.right - 1));
+        int y2 = Math.max(y1, Math.min(h - 1, r.bottom - 1));
+        long sumR = 0, sumG = 0, sumB = 0;
+        int count = 0;
+        int stepX = Math.max(1, (x2 - x1) / 8);
+        for (int x = x1; x <= x2; x += stepX) {
+            int p1 = bmp.getPixel(x, y1);
+            sumR += (p1 >>> 16) & 0xff; sumG += (p1 >>> 8) & 0xff; sumB += p1 & 0xff; count++;
+            int p2 = bmp.getPixel(x, y2);
+            sumR += (p2 >>> 16) & 0xff; sumG += (p2 >>> 8) & 0xff; sumB += p2 & 0xff; count++;
+        }
+        int stepY = Math.max(1, (y2 - y1) / 4);
+        for (int y = y1; y <= y2; y += stepY) {
+            int p1 = bmp.getPixel(x1, y);
+            sumR += (p1 >>> 16) & 0xff; sumG += (p1 >>> 8) & 0xff; sumB += p1 & 0xff; count++;
+            int p2 = bmp.getPixel(x2, y);
+            sumR += (p2 >>> 16) & 0xff; sumG += (p2 >>> 8) & 0xff; sumB += p2 & 0xff; count++;
+        }
+        if (count == 0) return 0xD4101218;
+        int cr = (int) (sumR / count);
+        int cg = (int) (sumG / count);
+        int cb = (int) (sumB / count);
+        return Color.argb(0xD4, cr, cg, cb);
+    }
+
+    private static boolean isLightColor(int color) {
+        int r = (color >>> 16) & 0xff;
+        int g = (color >>> 8) & 0xff;
+        int b = color & 0xff;
+        return (r * 299 + g * 587 + b * 114) / 1000 > 165;
     }
 
     private static byte[] sampleLuma(Bitmap bmp) {
@@ -742,7 +786,8 @@ public final class ScreenTranslatorOverlay {
             // 3. Auto-fit text tightly into each resolved box (PlayTranslate-style)
             for (int i = 0; i < n; i++) {
                 RectF rf = drawRects[i];
-                String text = boxes.get(i).text;
+                TranslatedBox tb = boxes.get(i);
+                String text = tb.text;
                 float boxW = Math.max(dp(24), rf.width());
                 float boxH = Math.max(dp(14), rf.height());
 
@@ -750,6 +795,7 @@ public final class ScreenTranslatorOverlay {
                 int innerH = Math.max(dp(10), Math.round(boxH - inset * 2));
                 boolean isShortLabel = boxW < dp(140) && text.length() <= 14;
                 Layout.Alignment align = isShortLabel ? Layout.Alignment.ALIGN_CENTER : Layout.Alignment.ALIGN_NORMAL;
+                textPaint.setColor(tb.textColor);
                 StaticLayout layout = fitText(text, innerW, innerH, align);
 
                 // Only expand height slightly if even at min font size the translation still wraps taller
@@ -759,6 +805,7 @@ public final class ScreenTranslatorOverlay {
                     top = Math.max(margin, viewH - margin - finalH);
                 }
                 RectF drawRf = new RectF(rf.left, top, rf.left + boxW, top + finalH);
+                bgPaint.setColor(tb.bgColor);
                 canvas.drawRoundRect(drawRf, dp(3), dp(3), bgPaint);
 
                 canvas.save();
