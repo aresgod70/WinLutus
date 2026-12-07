@@ -164,6 +164,54 @@ public class GameFolderScanner {
         return result;
     }
 
+    /** Walks up past common binary subfolders (bin, Binaries/Win64, x64, etc.) to find the game root folder. */
+    public static File resolveGameRoot(File exeFile) {
+        if (exeFile == null) return null;
+        File dir = exeFile.isDirectory() ? exeFile : exeFile.getParentFile();
+        for (int i = 0; i < 3 && dir != null; i++) {
+            if (isJunkName(dir.getName()) && dir.getParentFile() != null && dir.getParentFile().isDirectory()) {
+                dir = dir.getParentFile();
+            } else {
+                break;
+            }
+        }
+        return dir;
+    }
+
+    /** Lists all .exe and .bat files inside a game folder (up to MAX_DEPTH), sorted by relevance score. */
+    public static List<File> listExecutables(File gameDir) {
+        if (gameDir == null || !gameDir.isDirectory()) return Collections.emptyList();
+        List<File> all = collectAllExesAndBats(gameDir, 0);
+        if (all.isEmpty()) return Collections.emptyList();
+        List<Pair<File, Integer>> scored = new ArrayList<>();
+        for (File f : all) {
+            scored.add(new Pair<>(f, scoreExe(f, gameDir)));
+        }
+        scored.sort((a, b) -> b.second.compareTo(a.second));
+        List<File> result = new ArrayList<>();
+        for (Pair<File, Integer> p : scored) result.add(p.first);
+        return result;
+    }
+
+    private static List<File> collectAllExesAndBats(File dir, int depth) {
+        if (depth > MAX_DEPTH) return Collections.emptyList();
+        File[] entries = dir.listFiles();
+        if (entries == null) return Collections.emptyList();
+
+        List<File> result = new ArrayList<>();
+        for (File entry : entries) {
+            if (entry.isFile()) {
+                String low = entry.getName().toLowerCase();
+                if (low.endsWith(".exe") || low.endsWith(".bat")) {
+                    result.add(entry);
+                }
+            } else if (entry.isDirectory() && !isSkippedDir(entry.getName())) {
+                result.addAll(collectAllExesAndBats(entry, depth + 1));
+            }
+        }
+        return result;
+    }
+
     private static int scoreExe(File exe, File folder) {
         int score = 0;
         String base = FileUtils.getBasename(exe.getName());

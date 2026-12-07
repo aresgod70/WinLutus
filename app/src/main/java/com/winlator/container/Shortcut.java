@@ -22,7 +22,7 @@ public class Shortcut {
     private static final String SNAPSHOT = "containerSnapshot";
     public final Container container;
     public final String name;
-    public final String path;
+    public String path;
     private Bitmap icon;
     public final File file;
     public final File iconFile;
@@ -229,6 +229,45 @@ public class Shortcut {
         }
     }
 
+
+    public void updateTargetPath(String newDosPath) {
+        if (newDosPath == null || newDosPath.isEmpty() || file == null || !file.isFile()) return;
+        this.path = newDosPath;
+
+        StringBuilder content = new StringBuilder("[Desktop Entry]\n");
+        boolean execWritten = false;
+        for (String line : FileUtils.readLines(file)) {
+            if (line.contains("[Extra Data]")) break;
+            if (line.contains("[Desktop Entry]") || line.isEmpty()) continue;
+            if (line.startsWith("Exec=")) {
+                content.append("Exec=wine ").append(newDosPath).append("\n");
+                execWritten = true;
+            }
+            else if (line.startsWith("Path=")) {
+                continue;
+            }
+            else {
+                content.append(line).append("\n");
+            }
+        }
+        if (!execWritten) {
+            content.append("Exec=wine ").append(newDosPath).append("\n");
+        }
+
+        if (extraData.length() > 0) {
+            content.append("\n[Extra Data]\n");
+            Iterator<String> keys = extraData.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                try {
+                    content.append(key).append("=").append(extraData.getString(key)).append("\n");
+                }
+                catch (JSONException e) {}
+            }
+        }
+
+        FileUtils.writeString(file, content.toString());
+    }
 
     public void saveData() {
         String content = "[Desktop Entry]\n";

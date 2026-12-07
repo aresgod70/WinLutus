@@ -20,10 +20,12 @@ import com.winlator.core.AppUtils;
 import com.winlator.container.DXWrapperPicker;
 import com.winlator.core.DefaultVersion;
 import com.winlator.core.EnvVars;
+import com.winlator.core.GameFolderScanner;
 import com.winlator.container.GraphicsDriverPicker;
 import com.winlator.core.GeneralComponents;
 import com.winlator.core.StringUtils;
 import com.winlator.core.WineInfo;
+import com.winlator.core.WineUtils;
 import com.winlator.inputcontrols.ControlsProfile;
 import com.winlator.inputcontrols.InputControlsManager;
 import com.winlator.widget.EnvVarsView;
@@ -33,6 +35,7 @@ import com.winlator.winhandler.GamepadHandler;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 public class ShortcutSettingsDialog extends ContentDialog {
     private static final int SCREEN_SIZE_AUTO_POSITION = 1;
@@ -60,6 +63,49 @@ public class ShortcutSettingsDialog extends ContentDialog {
 
         final EditText etName = findViewById(R.id.ETName);
         etName.setText(shortcut.name);
+
+        final List<File> targetExeChoices = new ArrayList<>();
+        final Spinner sTargetExe = findViewById(R.id.STargetExe);
+        final View llTargetExe = findViewById(R.id.LLTargetExe);
+        int initialExeIndex = -1;
+        if (shortcut.path != null && !shortcut.path.isEmpty() && !shortcut.path.endsWith(".lnk") && !shortcut.path.contains("://")) {
+            String unixPath = WineUtils.dosToUnixPath(shortcut.path, shortcut.container);
+            File currentExe = !unixPath.isEmpty() ? new File(unixPath) : null;
+            File gameRoot = GameFolderScanner.resolveGameRoot(currentExe);
+            if (gameRoot != null && gameRoot.isDirectory()) {
+                List<File> found = GameFolderScanner.listExecutables(gameRoot);
+                if (currentExe != null && currentExe.isFile()) {
+                    boolean present = false;
+                    String curPath = currentExe.getAbsolutePath();
+                    for (File f : found) {
+                        if (f.getAbsolutePath().equalsIgnoreCase(curPath)) {
+                            present = true;
+                            break;
+                        }
+                    }
+                    if (!present) targetExeChoices.add(currentExe);
+                }
+                targetExeChoices.addAll(found);
+
+                if (!targetExeChoices.isEmpty()) {
+                    String rootPrefix = gameRoot.getAbsolutePath();
+                    if (!rootPrefix.endsWith("/")) rootPrefix += "/";
+                    ArrayList<String> labels = new ArrayList<>();
+                    String curPath = currentExe != null ? currentExe.getAbsolutePath() : "";
+                    for (int i = 0; i < targetExeChoices.size(); i++) {
+                        File f = targetExeChoices.get(i);
+                        String abs = f.getAbsolutePath();
+                        String rel = abs.startsWith(rootPrefix) ? abs.substring(rootPrefix.length()) : f.getName();
+                        labels.add(rel);
+                        if (abs.equalsIgnoreCase(curPath)) initialExeIndex = i;
+                    }
+                    sTargetExe.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, labels));
+                    if (initialExeIndex >= 0) sTargetExe.setSelection(initialExeIndex, false);
+                    llTargetExe.setVisibility(View.VISIBLE);
+                }
+            }
+        }
+        final int originalExeIndex = initialExeIndex;
 
         final EditText etExecArgs = findViewById(R.id.ETExecArgs);
         etExecArgs.setText(shortcut.getExtra("execArgs"));
@@ -210,7 +256,20 @@ public class ShortcutSettingsDialog extends ContentDialog {
                 String winVersion = ((WinVersions.WinVersion)sWinVersion.getSelectedItem()).version;
                 shortcut.putExtra("winVersion", winVersion);
 
-                shortcut.saveData();
+                boolean targetChanged = false;
+                if (!targetExeChoices.isEmpty()) {
+                    int selectedExeIdx = sTargetExe.getSelectedItemPosition();
+                    if (selectedExeIdx >= 0 && selectedExeIdx < targetExeChoices.size() && selectedExeIdx != originalExeIndex) {
+                        File chosenExe = targetExeChoices.get(selectedExeIdx);
+                        String newDosPath = WineUtils.unixToDOSPath(chosenExe.getAbsolutePath(), shortcut.container);
+                        if (newDosPath != null && newDosPath.contains(":")) {
+                            shortcut.updateTargetPath(newDosPath);
+                            targetChanged = true;
+                        }
+                    }
+                }
+                if (!targetChanged) shortcut.saveData();
+                else fragment.refreshContent();
 
                 boolean requireRestart = graphicsDriver.equals(GraphicsDrivers.VORTEK) && VortekConfigDialog.isRequireRestart(oldGraphicsDriverConfig, graphicsDriverConfig);
                 if (requireRestart) ContentDialog.confirm(context, R.string.the_settings_have_been_changed_do_you_want_to_restart_the_app, () -> AppUtils.restartApplication(context));
