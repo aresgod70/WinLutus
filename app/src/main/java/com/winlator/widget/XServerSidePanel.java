@@ -75,16 +75,17 @@ public final class XServerSidePanel extends FrameLayout {
         super(context);
         this.host = host;
 
-        setPadding(dp(10), dp(10), dp(10), dp(10));
+        setPadding(0, 0, 0, 0);
         setClickable(true);
         setFocusable(true);
 
-        // Outer dark rounded card
+        // Outer dark card anchored flush to left, top, and bottom (rounded on right edge only)
         LinearLayout card = new LinearLayout(context);
         card.setOrientation(LinearLayout.HORIZONTAL);
         GradientDrawable cardBg = new GradientDrawable();
         cardBg.setColor(0xF513161B);
-        cardBg.setCornerRadius(dp(18));
+        float r = dp(18);
+        cardBg.setCornerRadii(new float[]{0f, 0f, r, r, r, r, 0f, 0f});
         cardBg.setStroke(dp(1), 0xFF2B313C);
         card.setBackground(cardBg);
 
