@@ -40,21 +40,31 @@
     </style>
     <style name="AppThemeDark" parent="@style/AppThemeBase">
         <item name="colorAccent">#0288d1</item>
-        <item name="colorPrimary">#505963</item>
-        <item name="colorPrimaryDark">#3f474f</item>
-        <item name="colorControlNormal">#616161</item>
-        <item name="colorPrimaryText">#fafafa</item>
-        <item name="colorSecondaryText">#9e9e9e</item>
-        <item name="colorPrimarySurface">#1b1e21</item>
-        <item name="colorSecondarySurface">#2d3238</item>
-        <item name="colorPrimaryVariant">#56677a</item>
-        <item name="colorSecondaryVariant">#37424f</item>
-        <item name="colorError">#ef5350</item>
-        <item name="popupMenuBackground">@drawable/content_dialog_background_dark</item>
-        <item name="toolboxBackground">@drawable/toolbox_dark</item>
-        <item name="panelBackground">@drawable/panel_background_dark</item>
-        <item name="preloaderBackground">@drawable/preloader_background_dark</item>
+        <item name="colorPrimary">#13161B</item>
+        <item name="colorPrimaryDark">#0D1014</item>
+        <item name="colorControlNormal">#353C47</item>
+        <item name="colorPrimaryText">#E6E9EF</item>
+        <item name="colorSecondaryText">#9AA3B2</item>
+        <item name="colorPrimarySurface">#0D1014</item>
+        <item name="colorSecondarySurface">#13161B</item>
+        <item name="colorPrimaryVariant">#9AA3B2</item>
+        <item name="colorSecondaryVariant">#1A1E26</item>
+        <item name="colorError">#F28B82</item>
+        <item name="android:navigationBarColor">#0D1014</item>
+        <item name="android:alertDialogTheme">@style/AppAlertDialogDark</item>
+        <item name="alertDialogTheme">@style/AppAlertDialogDark</item>
+        <item name="popupMenuBackground">@drawable/dark_dialog_bg</item>
+        <item name="toolboxBackground">@drawable/dark_toolbox_bg</item>
+        <item name="panelBackground">@drawable/dark_panel_bg</item>
+        <item name="preloaderBackground">@drawable/dark_preloader_bg</item>
         <item name="progressBarIndeterminateImage">@drawable/progress_bar_indeterminate_dark</item>
+    </style>
+    <style name="AppAlertDialogDark" parent="@android:style/Theme.DeviceDefault.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dark_dialog_bg</item>
+        <item name="android:colorBackground">#13161B</item>
+        <item name="android:textColorPrimary">#E6E9EF</item>
+        <item name="android:textColorSecondary">#9AA3B2</item>
+        <item name="android:colorAccent">#0288d1</item>
     </style>
     <style name="AppThemeFullscreenLight" parent="@style/AppThemeLight">
         <item name="android:windowFullscreen">true</item>
@@ -209,15 +219,15 @@
     </style>
     <style name="HorizontalLine">
         <item name="android:layout_width">match_parent</item>
-        <item name="android:layout_height">2dp</item>
-        <item name="android:background">?attr/colorPrimaryVariant</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:background">?attr/colorControlNormal</item>
         <item name="android:layout_marginTop">8dp</item>
         <item name="android:layout_marginBottom">8dp</item>
     </style>
     <style name="FieldSeparator">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">1dp</item>
-        <item name="android:background">?attr/colorPrimaryVariant</item>
+        <item name="android:background">?attr/colorControlNormal</item>
         <item name="android:layout_marginTop">8dp</item>
         <item name="android:layout_marginBottom">8dp</item>
     </style>

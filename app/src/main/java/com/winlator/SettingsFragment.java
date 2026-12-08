@@ -852,7 +852,7 @@ public class SettingsFragment extends Fragment {
         if (activity == null) return;
         final boolean isDark = preferences.getInt("app_theme", APP_THEME_DARK) == APP_THEME_DARK;
         final int themeRes = isDark
-                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                ? R.style.AppAlertDialogDark
                 : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
 
         float density = activity.getResources().getDisplayMetrics().density;
@@ -926,7 +926,7 @@ public class SettingsFragment extends Fragment {
         if (activity == null) return;
         final boolean isDark = preferences.getInt("app_theme", APP_THEME_DARK) == APP_THEME_DARK;
         final int themeRes = isDark
-                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                ? R.style.AppAlertDialogDark
                 : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert;
 
         float density = activity.getResources().getDisplayMetrics().density;

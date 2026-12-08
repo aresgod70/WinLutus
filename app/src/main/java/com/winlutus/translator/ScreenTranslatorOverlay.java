@@ -446,6 +446,7 @@ public final class ScreenTranslatorOverlay {
             .setNegativeButton("Cancel", null)
             .create();
         dlg.show();
+        styleDarkDialogWindow(dlg);
     }
 
     private void applyGamePrompt(String key, String text) {
@@ -557,6 +558,16 @@ public final class ScreenTranslatorOverlay {
             })
             .create();
         dlg.show();
+        styleDarkDialogWindow(dlg);
+    }
+
+    private void styleDarkDialogWindow(AlertDialog dlg) {
+        if (dlg == null || dlg.getWindow() == null) return;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(0xFF13161B);
+        bg.setCornerRadius(dp(14));
+        bg.setStroke(dp(1), 0xFF2B313C);
+        dlg.getWindow().setBackgroundDrawable(bg);
     }
 
     /**
