@@ -39,6 +39,7 @@ import java.util.List;
  */
 public final class ControlsOverlay {
     private static final String PREFS = "runtime_controls";
+    private static final int CORNER_TOP_RIGHT = 0, CORNER_TOP_LEFT = 1, CORNER_BOTTOM_RIGHT = 2, CORNER_BOTTOM_LEFT = 3;
     private static final int MENU_PROFILE = 1000, MENU_NEW = 1001, MENU_DUPLICATE = 1002, MENU_RENAME = 1003,
         MENU_DELETE = 1004, MENU_IMPORT = 1005, MENU_EXPORT = 1006, MENU_OPACITY = 1007, MENU_EXIT = 1008,
         MENU_EDIT = 1010, MENU_KEYBOARD = 1011, MENU_TRANSLATOR = 1012, MENU_TOGGLE_CONTROLS = 1013;
@@ -106,6 +107,7 @@ public final class ControlsOverlay {
     private final ArrayList<String> undoStack = new ArrayList<>();
     private String editStartSnapshot;
     private boolean controlsVisible;
+    private int menuCorner = CORNER_TOP_RIGHT;
     private ScreenTranslatorOverlay translatorOverlay;
 
     private ControlsOverlay(Activity activity, GameInputTarget target, Options options) {
@@ -159,9 +161,11 @@ public final class ControlsOverlay {
         root.addView(menuAnchor, anchorParams);
 
         menuButton = addToolbarButton(ToolbarButton.Icon.MENU, this::showMenu);
+        setupMenuButtonDrag();
         saveButton = addToolbarButton(ToolbarButton.Icon.CHECK, v -> stopEditing(true));
         undoButton = addToolbarButton(ToolbarButton.Icon.UNDO, v -> undo());
         cancelButton = addToolbarButton(ToolbarButton.Icon.CLOSE, v -> stopEditing(false));
+        applyMenuCorner(prefs.getInt(key("menu_corner"), CORNER_TOP_RIGHT), false);
         updateToolbar();
 
         ControlsProfile profile = findProfile(prefs.getInt(key("profile"), this.options.defaultProfileId));
@@ -321,10 +325,87 @@ public final class ControlsOverlay {
         }).show();
     }
 
+    private void setupMenuButtonDrag() {
+        final float[] drag = new float[5]; // downRawX, downRawY, startTx, startTy, moved
+        final int slop = dp(10);
+        menuButton.setOnTouchListener((v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    drag[0] = ev.getRawX();
+                    drag[1] = ev.getRawY();
+                    drag[2] = toolbar.getTranslationX();
+                    drag[3] = toolbar.getTranslationY();
+                    drag[4] = 0f;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = ev.getRawX() - drag[0];
+                    float dy = ev.getRawY() - drag[1];
+                    if (drag[4] == 0f && Math.hypot(dx, dy) > slop) {
+                        drag[4] = 1f;
+                    }
+                    if (drag[4] != 0f) {
+                        toolbar.setTranslationX(drag[2] + dx);
+                        toolbar.setTranslationY(drag[3] + dy);
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (drag[4] == 0f) {
+                        v.performClick();
+                    } else {
+                        int rw = root.getWidth();
+                        int rh = root.getHeight();
+                        float cx = toolbar.getX() + toolbar.getWidth() * 0.5f;
+                        float cy = toolbar.getY() + toolbar.getHeight() * 0.5f;
+                        boolean right = rw <= 0 || cx >= rw * 0.5f;
+                        boolean bottom = rh > 0 && cy >= rh * 0.5f;
+                        int corner = bottom
+                            ? (right ? CORNER_BOTTOM_RIGHT : CORNER_BOTTOM_LEFT)
+                            : (right ? CORNER_TOP_RIGHT : CORNER_TOP_LEFT);
+                        toolbar.setTranslationX(0f);
+                        toolbar.setTranslationY(0f);
+                        applyMenuCorner(corner, true);
+                    }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    toolbar.setTranslationX(0f);
+                    toolbar.setTranslationY(0f);
+                    return true;
+            }
+            return false;
+        });
+    }
+
+    private void applyMenuCorner(int corner, boolean persist) {
+        if (corner < CORNER_TOP_RIGHT || corner > CORNER_BOTTOM_LEFT) corner = CORNER_TOP_RIGHT;
+        menuCorner = corner;
+        boolean right = (corner == CORNER_TOP_RIGHT || corner == CORNER_BOTTOM_RIGHT);
+        boolean bottom = (corner == CORNER_BOTTOM_RIGHT || corner == CORNER_BOTTOM_LEFT);
+        int grav = (bottom ? Gravity.BOTTOM : Gravity.TOP) | (right ? Gravity.END : Gravity.START);
+
+        FrameLayout.LayoutParams tp = (FrameLayout.LayoutParams) toolbar.getLayoutParams();
+        tp.gravity = grav;
+        tp.setMargins(right ? 0 : dp(16), bottom ? 0 : dp(16), right ? dp(16) : 0, bottom ? dp(16) : 0);
+        toolbar.setLayoutParams(tp);
+
+        int anchorOff = dp(16) + dp(44) + dp(8);
+        FrameLayout.LayoutParams ap = (FrameLayout.LayoutParams) menuAnchor.getLayoutParams();
+        ap.gravity = grav;
+        ap.setMargins(right ? 0 : anchorOff, bottom ? 0 : dp(16), right ? anchorOff : 0, bottom ? dp(16) : 0);
+        menuAnchor.setLayoutParams(ap);
+
+        if (translatorOverlay != null) {
+            translatorOverlay.setMenuCorner(corner);
+        }
+        if (persist) {
+            prefs.edit().putInt(key("menu_corner"), corner).apply();
+        }
+    }
+
     // ---- menu ----
 
     private void showMenu(View anchor) {
-        PopupMenu popup = new PopupMenu(activity, menuAnchor, Gravity.END);
+        boolean right = (menuCorner == CORNER_TOP_RIGHT || menuCorner == CORNER_BOTTOM_RIGHT);
+        PopupMenu popup = new PopupMenu(activity, menuAnchor, right ? Gravity.END : Gravity.START);
         Menu menu = popup.getMenu();
         ControlsProfile current = controlsView.getProfile();
         menu.add(2, MENU_TOGGLE_CONTROLS, 0, controlsVisible ? "Hide controls" : "Show controls");
@@ -384,6 +465,7 @@ public final class ControlsOverlay {
                                 }
                             }
                             translatorOverlay = ScreenTranslatorOverlay.create(activity, captureTarget, gk);
+                            translatorOverlay.setMenuCorner(menuCorner);
                         }
                     }
                     if (translatorOverlay != null) translatorOverlay.toggle();

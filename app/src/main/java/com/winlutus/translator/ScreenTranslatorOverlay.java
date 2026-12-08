@@ -91,6 +91,7 @@ public final class ScreenTranslatorOverlay {
     private boolean menuExpanded = false;
     private boolean toolbarPositioned = false;
     private float savedCollapsedX = -1f;
+    private int menuCorner = 0; // 0=TopRight, 1=TopLeft, 2=BottomRight, 3=BottomLeft
     private volatile String gamePrompt = "";
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -409,6 +410,10 @@ public final class ScreenTranslatorOverlay {
         return null;
     }
 
+    public void setMenuCorner(int corner) {
+        this.menuCorner = corner;
+    }
+
     public boolean isVisible() {
         return visible;
     }
@@ -440,11 +445,18 @@ public final class ScreenTranslatorOverlay {
             if (!visible || released) return;
             if (!toolbarPositioned) {
                 int pw = overlayRoot.getWidth();
+                int ph = overlayRoot.getHeight();
                 int tw = toolbar.getWidth();
-                if (pw > 0 && tw > 0) {
-                    // Align directly underneath the top-right 3-dots menu button (44dp at 16dp top/right)
-                    float x = Math.max(dp(8), pw - dp(16) - (dp(44) + tw) / 2f);
-                    float y = dp(16 + 44 + 8);
+                int th = toolbar.getHeight();
+                if (pw > 0 && ph > 0 && tw > 0 && th > 0) {
+                    boolean right = (menuCorner == 0 || menuCorner == 2);
+                    boolean bottom = (menuCorner == 2 || menuCorner == 3);
+                    float x = right
+                        ? Math.max(dp(8), pw - dp(16) - (dp(44) + tw) / 2f)
+                        : Math.max(dp(8), dp(16) + (dp(44) - tw) / 2f);
+                    float y = bottom
+                        ? Math.max(dp(8), ph - dp(16 + 44 + 8) - th)
+                        : dp(16 + 44 + 8);
                     toolbar.setX(x);
                     toolbar.setY(y);
                     toolbarPositioned = true;
@@ -947,8 +959,10 @@ public final class ScreenTranslatorOverlay {
             || "zh".equalsIgnoreCase(sourceLang)
             || "ko".equalsIgnoreCase(sourceLang);
         int ovW = overlayRoot.getWidth();
-        int menuExcludeX = ovW > 0 ? (ovW - dp(72)) : Integer.MAX_VALUE;
-        int menuExcludeY = dp(72);
+        int ovH = overlayRoot.getHeight();
+        int exSize = dp(72);
+        boolean menuRight = (menuCorner == 0 || menuCorner == 2);
+        boolean menuBottom = (menuCorner == 2 || menuCorner == 3);
         // Also exclude our own floating translator handle/toolbar so "文A" / pills are never OCR'd
         boolean hasToolbarBounds = toolbar.getVisibility() == View.VISIBLE && toolbar.getWidth() > 0;
         float tbL = toolbar.getX() - dp(4);
@@ -961,12 +975,12 @@ public final class ScreenTranslatorOverlay {
             String s = b.text.trim();
             if (s.isEmpty()) continue;
             if (requireCjk && !containsCjkOrKana(s)) continue;
-            // Skip OCR artifacts over our own top-right 3-dots menu button or floating translator button
-            float scrLeft = (b.bounds.left + bmpOffX) * scaleX + viewOffX;
-            float scrTop = (b.bounds.top + bmpOffY) * scaleY + viewOffY;
+            // Skip OCR artifacts over our own 3-dots menu button (in whichever corner it's parked) or floating translator button
             float scrCx = ((b.bounds.left + b.bounds.right) * 0.5f + bmpOffX) * scaleX + viewOffX;
             float scrCy = ((b.bounds.top + b.bounds.bottom) * 0.5f + bmpOffY) * scaleY + viewOffY;
-            if (scrLeft >= menuExcludeX && scrTop <= menuExcludeY) continue;
+            boolean inMenuX = menuRight ? (ovW > 0 && scrCx >= ovW - exSize) : (scrCx <= exSize);
+            boolean inMenuY = menuBottom ? (ovH > 0 && scrCy >= ovH - exSize) : (scrCy <= exSize);
+            if (inMenuX && inMenuY) continue;
             if (hasToolbarBounds && scrCx >= tbL && scrCx <= tbR && scrCy >= tbT && scrCy <= tbB) continue;
             out.add(b);
         }
