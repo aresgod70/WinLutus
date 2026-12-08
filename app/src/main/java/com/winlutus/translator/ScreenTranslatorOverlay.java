@@ -647,23 +647,48 @@ public final class ScreenTranslatorOverlay {
 
     private void setMenuExpanded(boolean expanded) {
         menuExpanded = expanded;
-        menuGroup.setVisibility(expanded ? View.VISIBLE : View.GONE);
-        updateButtons();
         if (expanded) {
             savedCollapsedX = toolbar.getX();
             savedCollapsedY = toolbar.getY();
-            toolbar.post(this::clampToolbarToScreen);
-        }
-        else if (savedCollapsedX >= 0f || savedCollapsedY >= 0f) {
-            final float restoreX = savedCollapsedX;
-            final float restoreY = savedCollapsedY;
-            savedCollapsedX = -1f;
-            savedCollapsedY = -1f;
+            final float anchorRight = savedCollapsedX + toolbar.getWidth();
+            int pw = overlayRoot.getWidth();
+            final boolean expandLeft = pw > 0 && (savedCollapsedX + toolbar.getWidth() * 0.5f) > pw * 0.5f;
+
+            // Place btnHandle on the anchored side so 文A stays directly under the user's finger
+            toolbar.removeAllViews();
+            if (expandLeft) {
+                menuGroup.setPadding(dp(2), 0, dp(4), 0);
+                toolbar.addView(menuGroup);
+                toolbar.addView(btnHandle);
+            }
+            else {
+                menuGroup.setPadding(dp(4), 0, dp(2), 0);
+                toolbar.addView(btnHandle);
+                toolbar.addView(menuGroup);
+            }
+            menuGroup.setVisibility(View.VISIBLE);
+            updateButtons();
             toolbar.post(() -> {
-                if (restoreX >= 0f) toolbar.setX(restoreX);
-                if (restoreY >= 0f) toolbar.setY(restoreY);
+                if (expandLeft && toolbar.getWidth() > 0) {
+                    toolbar.setX(anchorRight - toolbar.getWidth());
+                }
                 clampToolbarToScreen();
             });
+        }
+        else {
+            menuGroup.setVisibility(View.GONE);
+            updateButtons();
+            if (savedCollapsedX >= 0f || savedCollapsedY >= 0f) {
+                final float restoreX = savedCollapsedX;
+                final float restoreY = savedCollapsedY;
+                savedCollapsedX = -1f;
+                savedCollapsedY = -1f;
+                toolbar.post(() -> {
+                    if (restoreX >= 0f) toolbar.setX(restoreX);
+                    if (restoreY >= 0f) toolbar.setY(restoreY);
+                    clampToolbarToScreen();
+                });
+            }
         }
     }
 
