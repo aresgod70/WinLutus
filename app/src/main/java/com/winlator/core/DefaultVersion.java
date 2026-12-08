@@ -6,7 +6,7 @@ import java.util.Locale;
 
 public abstract class DefaultVersion {
     public static final String BOX64 = "0.4.5";
-    public static final String TURNIP = "26.2.0";
+    public static final String TURNIP = "26.3.1";
     public static final String VORTEK = "2.1";
     public static final String ZINK = "22.2.5";
     public static final String VIRGL = "23.1.9";
@@ -19,7 +19,9 @@ public abstract class DefaultVersion {
     public static final String CNC_DDRAW = "6.6";
     public static final String SOUNDFONT = "SONiVOX-EAS-GM-Wavetable";
     public static final String MINOR_DXVK = "1.12.0-sarek";
-    public static final String MAJOR_DXVK = "2.7.1";
+    public static final String MAJOR_DXVK = "3.2";
+    /* DXVK 3.x needs maintenance5/6 and robustness2, so other Vulkan 1.3 drivers keep 2.x */
+    public static final String DXVK_2 = "2.7.1";
 
     public static String DXVK() {
         return DXVK(null);
@@ -28,7 +30,8 @@ public abstract class DefaultVersion {
     public static String DXVK(String vulkanDriver) {
         int vkApiVersion = 0;
         if (vulkanDriver != null && vulkanDriver.equals(GraphicsDrivers.VORTEK)) vkApiVersion = GPUHelper.vkGetApiVersion();
-        return vulkanDriver == null || vulkanDriver.equals(GraphicsDrivers.TURNIP) || vkApiVersion >= GPUHelper.vkMakeVersion(1, 3, 0) ? MAJOR_DXVK : MINOR_DXVK;
+        if (vulkanDriver == null || vulkanDriver.equals(GraphicsDrivers.TURNIP)) return MAJOR_DXVK;
+        return vkApiVersion >= GPUHelper.vkMakeVersion(1, 3, 0) ? DXVK_2 : MINOR_DXVK;
     }
 
     public static String valueOf(String name) {

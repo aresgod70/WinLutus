@@ -128,10 +128,10 @@ public abstract class GeneralComponents {
                 items = new String[]{DefaultVersion.BOX64, "0.4.0"};
                 break;
             case TURNIP:
-                items = new String[]{DefaultVersion.TURNIP, "25.3.0", "26.1.0"};
+                items = new String[]{DefaultVersion.TURNIP, "26.2.0", "26.1.0", "25.3.0"};
                 break;
             case DXVK:
-                items = new String[]{DefaultVersion.MINOR_DXVK, DefaultVersion.MAJOR_DXVK, "2.4.1" };
+                items = new String[]{DefaultVersion.MINOR_DXVK, DefaultVersion.MAJOR_DXVK, "3.2-gplasync", DefaultVersion.DXVK_2, "2.4.1"};
                 break;
             case VKD3D:
                 items = new String[]{DefaultVersion.VKD3D, "3.0.1"};
