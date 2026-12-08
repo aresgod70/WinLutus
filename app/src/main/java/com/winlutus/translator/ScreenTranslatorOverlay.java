@@ -167,7 +167,9 @@ public final class ScreenTranslatorOverlay {
             settleQuietCount = 0;
             peekPendingSettle = false;
             peekQuietCount = 0;
+            consecutiveUnchangedClean = 0;
             lastRenderedBoxes = Collections.emptyList();
+            canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
             runPass(false);
         });
 
@@ -180,6 +182,7 @@ public final class ScreenTranslatorOverlay {
             lastPeekLuma = null;
             peekPendingSettle = false;
             peekQuietCount = 0;
+            consecutiveUnchangedClean = 0;
             lastRenderedBoxes = Collections.emptyList();
             emptyLiveStreak = 0;
             updateButtons();
@@ -646,22 +649,46 @@ public final class ScreenTranslatorOverlay {
                     }
                 }
                 if (translator == null) translator = new TextTranslator(cfg, activity.getCacheDir());
-                List<TranslatedBox> out = new ArrayList<>(blocks.size());
-                // Reuse matching boxes in Live mode (even after peek-triggered clean capture) so unchanged text stays static
+                int blockCount = blocks.size();
+                Rect[] rects = new Rect[blockCount];
+                TranslatedBox[] reused = new TranslatedBox[blockCount];
                 int reusedCount = 0;
-                for (MeikiOcrEngine.TextBlock b : blocks) {
-                    Rect r = new Rect(
+                for (int i = 0; i < blockCount; i++) {
+                    MeikiOcrEngine.TextBlock b = blocks.get(i);
+                    rects[i] = new Rect(
                         b.bounds.left + offsetX,
                         b.bounds.top + offsetY,
                         b.bounds.right + offsetX,
                         b.bounds.bottom + offsetY
                     );
-                    TranslatedBox existing = liveMode ? findMatchingBox(lastRenderedBoxes, r, b.text) : null;
-                    if (existing != null) {
-                        out.add(existing);
-                        reusedCount++;
+                    if (liveMode) {
+                        TranslatedBox existing = findMatchingBox(lastRenderedBoxes, rects[i], b.text);
+                        if (existing != null) {
+                            reused[i] = existing;
+                            reusedCount++;
+                        }
+                    }
+                }
+
+                // If every box matched an already-rendered box in Live mode, keep overlay completely static
+                // and back off peek sensitivity so pulsing menu cursors don't keep triggering clean captures.
+                if (liveMode && reusedCount == blockCount && blockCount == lastRenderedBoxes.size() && canvasView.hasBoxes()) {
+                    consecutiveUnchangedClean = Math.min(3, consecutiveUnchangedClean + 1);
+                    return;
+                }
+
+                // Clear previous translated text before starting translation of the new frame
+                if (canvasView.hasBoxes()) {
+                    ui.post(() -> canvasView.setBoxes(Collections.emptyList(), 1f, 1f));
+                }
+
+                List<TranslatedBox> out = new ArrayList<>(blockCount);
+                for (int i = 0; i < blockCount; i++) {
+                    if (reused[i] != null) {
+                        out.add(reused[i]);
                         continue;
                     }
+                    MeikiOcrEngine.TextBlock b = blocks.get(i);
                     String tr;
                     try {
                         tr = translator.translate(b.text);
@@ -670,17 +697,11 @@ public final class ScreenTranslatorOverlay {
                         Log.w(TAG, "Translate failed: " + e.getMessage());
                         tr = b.text;
                     }
-                    int sampledBg = sampleBoxBgColor(fullFrame, r);
+                    int sampledBg = sampleBoxBgColor(fullFrame, rects[i]);
                     int textCol = isLightColor(sampledBg) ? 0xFF14161A : Color.WHITE;
-                    out.add(new TranslatedBox(r, b.text, tr, sampledBg, textCol));
+                    out.add(new TranslatedBox(rects[i], b.text, tr, sampledBg, textCol));
                 }
 
-                // If every box matched an already-rendered box in Live mode, keep overlay completely static
-                // and back off peek sensitivity so pulsing menu cursors don't keep triggering clean captures.
-                if (liveMode && reusedCount == out.size() && out.size() == lastRenderedBoxes.size() && canvasView.hasBoxes()) {
-                    consecutiveUnchangedClean = Math.min(3, consecutiveUnchangedClean + 1);
-                    return;
-                }
                 consecutiveUnchangedClean = 0;
                 lastRenderedBoxes = out;
                 ui.post(() -> canvasView.setBoxes(out, scaleX, scaleY, viewOffX, viewOffY));
