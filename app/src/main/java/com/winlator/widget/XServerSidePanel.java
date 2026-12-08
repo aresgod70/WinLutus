@@ -178,12 +178,17 @@ public final class XServerSidePanel extends FrameLayout {
     }
 
     private void buildScreenTab() {
+        Context ctx = getContext();
         contentContainer.addView(makeTitle("Screen"));
-        contentContainer.addView(makeActionButton(getContext().getString(R.string.toggle_fullscreen), host::onToggleFullscreen));
-        contentContainer.addView(makeActionButton(getContext().getString(R.string.resolution), host::onOpenResolution));
-        contentContainer.addView(makeActionButton(getContext().getString(R.string.screen_effect), host::onOpenScreenEffects));
-        contentContainer.addView(makeActionButton(getContext().getString(R.string.pip_mode), host::onEnterPip));
-        contentContainer.addView(makeActionButton(getContext().getString(R.string.magnifier), host::onToggleMagnifier));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.toggle_fullscreen), host::onToggleFullscreen));
+        String trLabel = host.isTranslatorActive()
+            ? "Hide Translator"
+            : ctx.getString(R.string.screen_translator);
+        contentContainer.addView(makeActionButton(trLabel, host::onToggleTranslator));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.resolution), host::onOpenResolution));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.screen_effect), host::onOpenScreenEffects));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.pip_mode), host::onEnterPip));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.magnifier), host::onToggleMagnifier));
     }
 
     private void buildInputTab() {
@@ -314,10 +319,6 @@ public final class XServerSidePanel extends FrameLayout {
         Context ctx = getContext();
         contentContainer.addView(makeTitle("Tools"));
 
-        String trLabel = host.isTranslatorActive()
-            ? "Hide Translator"
-            : ctx.getString(R.string.screen_translator);
-        contentContainer.addView(makeActionButton(trLabel, host::onToggleTranslator));
         contentContainer.addView(makeActionButton(ctx.getString(R.string.task_manager), host::onOpenTaskManager));
         contentContainer.addView(makeActionButton(ctx.getString(R.string.active_windows), host::onOpenActiveWindows));
         if (host.isLogsEnabled()) {
