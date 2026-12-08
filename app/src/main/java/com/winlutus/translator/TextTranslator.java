@@ -57,6 +57,10 @@ public final class TextTranslator implements Closeable {
         recentDialogue.clear();
     }
 
+    public void clearCache() {
+        cache.evictAll();
+    }
+
     private static boolean isDialogueForContext(String s) {
         if (s == null) return false;
         if (s.length() >= 6) return true;

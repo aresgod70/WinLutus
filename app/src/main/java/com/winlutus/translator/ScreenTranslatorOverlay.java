@@ -297,6 +297,16 @@ public final class ScreenTranslatorOverlay {
             showGamePromptDialog();
         });
 
+        TextView btnClearCtx = makePillButton("Clear");
+        btnClearCtx.setOnClickListener(v -> {
+            setMenuExpanded(false);
+            if (translator != null) {
+                translator.clearContext();
+                translator.clearCache();
+            }
+            Toast.makeText(activity, "Translation context cleared", Toast.LENGTH_SHORT).show();
+        });
+
         TextView btnClose = makePillButton("×");
         btnClose.setOnClickListener(v -> hide());
 
@@ -304,6 +314,7 @@ public final class ScreenTranslatorOverlay {
         menuGroup.addView(btnLive);
         menuGroup.addView(btnRegion);
         menuGroup.addView(btnPrompt);
+        menuGroup.addView(btnClearCtx);
         menuGroup.addView(btnClose);
 
         toolbar.addView(btnHandle);
