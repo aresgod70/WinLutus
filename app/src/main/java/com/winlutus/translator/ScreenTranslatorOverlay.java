@@ -114,6 +114,8 @@ public final class ScreenTranslatorOverlay {
     private boolean peekPendingSettle = false;
     private int peekQuietCount = 0;
     private long peekSettleStartMs = 0L;
+    private volatile long noisyPeekMask = 0L;
+    private volatile long pendingPeekChangeMask = 0L;
     private List<TranslatedBox> lastRenderedBoxes = Collections.emptyList();
     private int emptyLiveStreak = 0;
 
@@ -163,6 +165,8 @@ public final class ScreenTranslatorOverlay {
                 lastPeekLuma = null;
                 peekPendingSettle = false;
                 peekQuietCount = 0;
+                noisyPeekMask = 0L;
+                pendingPeekChangeMask = 0L;
                 lastRenderedBoxes = Collections.emptyList();
                 canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
                 if (liveMode) runPass(false);
@@ -247,6 +251,8 @@ public final class ScreenTranslatorOverlay {
             settleQuietCount = 0;
             peekPendingSettle = false;
             peekQuietCount = 0;
+            noisyPeekMask = 0L;
+            pendingPeekChangeMask = 0L;
             lastRenderedBoxes = Collections.emptyList();
             canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
             runPass(false);
@@ -262,6 +268,8 @@ public final class ScreenTranslatorOverlay {
             lastPeekLuma = null;
             peekPendingSettle = false;
             peekQuietCount = 0;
+            noisyPeekMask = 0L;
+            pendingPeekChangeMask = 0L;
             lastRenderedBoxes = Collections.emptyList();
             emptyLiveStreak = 0;
             updateButtons();
@@ -666,11 +674,13 @@ public final class ScreenTranslatorOverlay {
                     busy.set(false);
                     return;
                 }
-                float diff = maxBlockMeanAbsDiff(lastPeekLuma, cur);
                 // Through an 83%-opaque box use 1.8f; once boxes are hidden during settle use 2.5f
                 float thresh = canvasView.hasBoxes() ? 1.8f : 2.5f;
+                long[] changedOut = new long[1];
+                float diff = maxBlockMeanAbsDiffMasked(lastPeekLuma, cur, noisyPeekMask, thresh, changedOut);
                 long now = System.currentTimeMillis();
                 if (diff >= thresh) {
+                    pendingPeekChangeMask |= changedOut[0];
                     // Cap settle wait so continuously pulsing menu cursors / animations still translate!
                     if (peekPendingSettle && (now - peekSettleStartMs) >= MAX_SETTLE_WAIT_MS) {
                         peekPendingSettle = false;
@@ -680,8 +690,9 @@ public final class ScreenTranslatorOverlay {
                         captureWindowClean(window, winW, winH, false);
                         return;
                     }
-                    // Hide stale translation immediately when text starts changing
-                    if (canvasView.hasBoxes()) {
+                    // Only hide stale boxes early on a major visual change (>= 10f); subtle cursor/arrow
+                    // animations stay steady until OCR confirms text actually changed.
+                    if (canvasView.hasBoxes() && diff >= 10.0f) {
                         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
                         lastPeekLuma = null; // Re-baseline next tick without our boxes in the way
                     }
@@ -859,6 +870,8 @@ public final class ScreenTranslatorOverlay {
                 blocks = filterBlocksForLanguage(blocks, cfg.sourceLang, offsetX, offsetY, scaleX, scaleY, viewOffX, viewOffY);
                 if (blocks.isEmpty()) {
                     emptyLiveStreak = 0;
+                    noisyPeekMask = 0L;
+                    pendingPeekChangeMask = 0L;
                     lastRenderedBoxes = Collections.emptyList();
                     ui.post(() -> {
                         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
@@ -905,9 +918,18 @@ public final class ScreenTranslatorOverlay {
                 }
 
                 // If every box matched an already-rendered box in Live mode, keep overlay completely static
+                // and mask ONLY the specific 8x6 block(s) that triggered this no-op check (e.g. RPG Maker's
+                // bouncing continue arrow or pulsing menu cursor) while keeping all text blocks at 1.8f.
                 if (liveMode && reusedCount == blockCount && blockCount == lastRenderedBoxes.size() && canvasView.hasBoxes()) {
+                    long candidate = noisyPeekMask | pendingPeekChangeMask;
+                    if (Long.bitCount(candidate) <= 16) {
+                        noisyPeekMask = candidate;
+                    }
+                    pendingPeekChangeMask = 0L;
                     return;
                 }
+                noisyPeekMask = 0L;
+                pendingPeekChangeMask = 0L;
 
                 // Clear previous translated text before starting translation of the new frame
                 if (canvasView.hasBoxes()) {
@@ -1133,6 +1155,14 @@ public final class ScreenTranslatorOverlay {
 
     /** Computes the maximum mean absolute luma difference across an 8x6 grid of local blocks. */
     private static float maxBlockMeanAbsDiff(byte[] a, byte[] b) {
+        return maxBlockMeanAbsDiffMasked(a, b, 0L, 0f, null);
+    }
+
+    /**
+     * Same 8x6 local-block luma diff, but skips known animated noise blocks (ignoreMask) unless
+     * they experience a major change (>= 18.0f), and records which blocks exceeded thresh.
+     */
+    private static float maxBlockMeanAbsDiffMasked(byte[] a, byte[] b, long ignoreMask, float thresh, long[] outChangedMask) {
         if (a.length != b.length || a.length != DIFF_W * DIFF_H) return 255f;
         final int cols = 8;
         final int rows = 6;
@@ -1140,6 +1170,7 @@ public final class ScreenTranslatorOverlay {
         final int bh = DIFF_H / rows; // 9
         final float blockPixels = bw * bh;
         float maxDiff = 0f;
+        long changed = 0L;
         for (int by = 0; by < rows; by++) {
             int y0 = by * bh;
             for (int bx = 0; bx < cols; bx++) {
@@ -1153,9 +1184,13 @@ public final class ScreenTranslatorOverlay {
                     }
                 }
                 float d = sum / blockPixels;
+                long bit = 1L << (by * cols + bx);
+                if ((ignoreMask & bit) != 0L && d < 18.0f) continue;
                 if (d > maxDiff) maxDiff = d;
+                if (d >= thresh) changed |= bit;
             }
         }
+        if (outChangedMask != null && outChangedMask.length > 0) outChangedMask[0] = changed;
         return maxDiff;
     }
 
