@@ -336,18 +336,39 @@ public final class ScreenTranslatorOverlay {
         overlayRoot.setVisibility(View.VISIBLE);
         overlayRoot.bringToFront();
         setMenuExpanded(false);
+
+        // Auto-start Live mode when activating translator
+        liveMode = true;
+        lastLuma = null;
+        pendingSettle = false;
+        settleQuietCount = 0;
+        lastPeekLuma = null;
+        peekPendingSettle = false;
+        peekQuietCount = 0;
+        lastRenderedBoxes = Collections.emptyList();
+        emptyLiveStreak = 0;
         updateButtons();
-        if (!toolbarPositioned) {
-            overlayRoot.post(() -> {
+
+        ui.removeCallbacks(liveTick);
+        overlayRoot.post(() -> {
+            if (!visible || released) return;
+            if (!toolbarPositioned) {
                 int pw = overlayRoot.getWidth();
                 int tw = toolbar.getWidth();
                 if (pw > 0 && tw > 0) {
-                    toolbar.setX(Math.max(dp(10), (pw - tw) / 2f));
-                    toolbar.setY(dp(10));
+                    // Align directly underneath the top-right 3-dots menu button (44dp at 16dp top/right)
+                    float x = Math.max(dp(8), pw - dp(16) - (dp(44) + tw) / 2f);
+                    float y = dp(16 + 44 + 8);
+                    toolbar.setX(x);
+                    toolbar.setY(y);
                     toolbarPositioned = true;
                 }
-            });
-        }
+            }
+            if (liveMode) {
+                runPass(false);
+                ui.postDelayed(liveTick, LIVE_POLL_MS);
+            }
+        });
     }
 
     public void hide() {
