@@ -725,14 +725,37 @@ public class XServerDisplayActivity extends AppCompatActivity {
             if (size != null && size.equals(current)) checked = i;
         }
 
-        new android.app.AlertDialog.Builder(this)
+        final float density = getResources().getDisplayMetrics().density;
+        final boolean compact = (getResources().getDisplayMetrics().heightPixels / density) < 460f;
+        final int padH = Math.round((compact ? 14 : 18) * density);
+        final int padV = Math.round((compact ? 6 : 10) * density);
+        final float textSp = compact ? 13.5f : 15f;
+
+        ArrayAdapter<String> adapter = new ArrayAdapter<String>(this, android.R.layout.simple_list_item_single_choice, labels) {
+            @Override
+            public View getView(int position, View convertView, android.view.ViewGroup parent) {
+                android.widget.CheckedTextView tv = (android.widget.CheckedTextView) super.getView(position, convertView, parent);
+                tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, textSp);
+                tv.setTextColor(0xFFE6E9EF);
+                tv.setMinHeight(Math.round((compact ? 34 : 44) * density));
+                tv.setPadding(padH, padV, padH, padV);
+                return tv;
+            }
+        };
+
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
             .setTitle(R.string.resolution)
-            .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+            .setSingleChoiceItems(adapter, checked, (dialog, which) -> {
                 dialog.dismiss();
                 setDesktopResolution(sizes.get(which));
             })
             .setNegativeButton(android.R.string.cancel, null)
-            .show();
+            .create();
+        dlg.show();
+        if (dlg.getListView() != null) {
+            dlg.getListView().setPadding(0, Math.round(4 * density), 0, Math.round(4 * density));
+            dlg.getListView().setClipToPadding(false);
+        }
     }
 
     /* size "WxH", or null for the size the desktop was started with */

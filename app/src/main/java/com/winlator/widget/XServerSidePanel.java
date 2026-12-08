@@ -66,6 +66,7 @@ public final class XServerSidePanel extends FrameLayout {
     private static final int TAB_TOOLS = 2;
 
     private final Host host;
+    private final boolean compact;
     private final ImageView[] railButtons = new ImageView[3];
     private final LinearLayout contentContainer;
     private int activeTab = TAB_SCREEN;
@@ -74,6 +75,9 @@ public final class XServerSidePanel extends FrameLayout {
     public XServerSidePanel(Context context, Host host) {
         super(context);
         this.host = host;
+        float hDp = context.getResources().getDisplayMetrics().heightPixels
+            / context.getResources().getDisplayMetrics().density;
+        this.compact = hDp < 460f;
 
         setPadding(0, 0, 0, 0);
         setClickable(true);
@@ -130,7 +134,8 @@ public final class XServerSidePanel extends FrameLayout {
 
         contentContainer = new LinearLayout(context);
         contentContainer.setOrientation(LinearLayout.VERTICAL);
-        contentContainer.setPadding(dp(16), dp(16), dp(16), dp(16));
+        int cPad = dp(compact ? 12 : 16);
+        contentContainer.setPadding(cPad, cPad, cPad, cPad);
         scroll.addView(contentContainer, new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -338,11 +343,11 @@ public final class XServerSidePanel extends FrameLayout {
         TextView tv = new TextView(getContext());
         tv.setText(title);
         tv.setTextColor(Color.WHITE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 17 : 20);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(14);
+        lp.bottomMargin = dp(compact ? 10 : 14);
         tv.setLayoutParams(lp);
         return tv;
     }
@@ -351,10 +356,10 @@ public final class XServerSidePanel extends FrameLayout {
         TextView tv = new TextView(getContext());
         tv.setText(label);
         tv.setTextColor(Color.WHITE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 13 : 14);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding(dp(12), dp(11), dp(12), dp(11));
+        tv.setPadding(dp(10), dp(compact ? 8 : 11), dp(10), dp(compact ? 8 : 11));
 
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0xFF181C23);
@@ -364,7 +369,7 @@ public final class XServerSidePanel extends FrameLayout {
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(10);
+        lp.bottomMargin = dp(compact ? 7 : 10);
         tv.setLayoutParams(lp);
         tv.setOnClickListener(v -> onClick.run());
         return tv;
