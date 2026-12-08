@@ -172,6 +172,7 @@ public class Html5GameActivity extends AppCompatActivity {
     private ControlsOverlay.Options createControlsOptions() {
         ControlsOverlay.Options options = new ControlsOverlay.Options();
         options.gameKey = game.id;
+        options.translatorGamePath = game.gameDir != null ? game.gameDir.getAbsolutePath() : game.name;
         options.defaultProfileId = DEFAULT_PROFILE_ID;
         options.startHidden = !game.showControls;
         options.onExit = this::finish;

@@ -74,6 +74,8 @@ public final class ControlsOverlay {
     public static final class Options {
         /** identifies the game for the remembered profile and visibility (the game folder) */
         public String gameKey = "";
+        /** optional full game folder path (or display name) used for per-game Screen Translator prompts */
+        public String translatorGamePath = "";
         /** profile used the first time a game starts */
         public int defaultProfileId = 0;
         public boolean startHidden = false;
@@ -372,7 +374,15 @@ public final class ControlsOverlay {
                     if (translatorOverlay == null) {
                         View captureTarget = ScreenTranslatorOverlay.findCaptureTarget(activity);
                         if (captureTarget != null) {
-                            String gk = (options != null && options.gameKey != null) ? options.gameKey : "";
+                            String gk = "";
+                            if (options != null) {
+                                if (options.translatorGamePath != null && !options.translatorGamePath.isEmpty()) {
+                                    gk = options.translatorGamePath;
+                                }
+                                else if (options.gameKey != null) {
+                                    gk = options.gameKey;
+                                }
+                            }
                             translatorOverlay = ScreenTranslatorOverlay.create(activity, captureTarget, gk);
                         }
                     }

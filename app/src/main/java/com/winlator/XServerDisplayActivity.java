@@ -512,7 +512,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 AppUtils.showToast(this, R.string.translator_enable_in_settings);
             } else {
                 if (translatorOverlay == null) {
-                    String gk = shortcut != null ? shortcut.name : (container != null ? container.getName() : "wine");
+                    String gk;
+                    if (shortcut != null && shortcut.path != null && !shortcut.path.trim().isEmpty()) {
+                        gk = shortcut.path;
+                    } else if (shortcut != null && shortcut.name != null && !shortcut.name.trim().isEmpty()) {
+                        gk = shortcut.name;
+                    } else {
+                        gk = container != null ? container.getName() : "wine";
+                    }
                     translatorOverlay = ScreenTranslatorOverlay.create(this, xServerView, gk);
                 }
                 translatorOverlay.toggle();

@@ -79,11 +79,31 @@ public final class TranslatorConfig {
     private static final Pattern TRAILING_GAME_CODE =
         Pattern.compile("(?:^|[\\s_\\-\\[\\(])([A-Za-z]{1,4}\\d{3,})[\\]\\)]?$");
 
+    private static boolean isGenericEngineSubdir(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.equals("www") || lower.equals("game") || lower.equals("data")
+            || lower.equals("bin") || lower.equals("x64") || lower.equals("x86");
+    }
+
+    private static boolean looksLikeExecutableOrFile(String name) {
+        if (name == null) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".exe") || lower.endsWith(".bat") || lower.endsWith(".lnk")
+            || lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".xp3");
+    }
+
+    private static String extractTrailingCode(String segment) {
+        if (segment == null || segment.isEmpty()) return null;
+        Matcher m = TRAILING_GAME_CODE.matcher(segment.trim());
+        return m.find() ? m.group(1).toUpperCase(Locale.ROOT) : null;
+    }
+
     /**
-     * Normalizes a game path/name into a stable per-game key.
-     * If the game name ends with a unique code (e.g. "maria v333" -> "V333", "jhonny jon r4598" -> "R4598",
-     * "adventure ST0001" -> "ST0001", "Title RJ301024" -> "RJ301024"), uses that uppercase code so
-     * the prompt follows the game even if renamed or moved; otherwise falls back to the folder/game name.
+     * Normalizes a game path/name into a stable per-game key:
+     * - Single game with trailing code (".../maria v333" or ".../adventure ST0001/www") -> "V333" / "ST0001".
+     * - Multi-game collection folder with code on parent (".../pack RJ123456/Part2") -> "RJ123456/Part2".
+     * - Otherwise falls back to the game folder/display name.
      */
     public static String normalizeGameKey(String rawKey) {
         if (rawKey == null) return "";
@@ -91,14 +111,40 @@ public final class TranslatorConfig {
         while (clean.endsWith("/") && clean.length() > 1) {
             clean = clean.substring(0, clean.length() - 1);
         }
-        int slash = clean.lastIndexOf('/');
-        String base = (slash >= 0 && slash + 1 < clean.length()) ? clean.substring(slash + 1).trim() : clean;
-        if (base.isEmpty()) return "";
-        Matcher m = TRAILING_GAME_CODE.matcher(base);
-        if (m.find()) {
-            return m.group(1).toUpperCase(Locale.ROOT);
+        if (clean.isEmpty()) return "";
+
+        String[] rawParts = clean.split("/");
+        java.util.ArrayList<String> segs = new java.util.ArrayList<>(rawParts.length);
+        for (String p : rawParts) {
+            String t = p.trim();
+            if (!t.isEmpty() && !t.endsWith(":")) segs.add(t);
         }
-        return base;
+        if (segs.isEmpty()) return clean;
+
+        // Drop trailing executable/entry filename (e.g. Game.exe) and generic engine subdirs (www, game, data)
+        int leafIdx = segs.size() - 1;
+        if (leafIdx > 0 && looksLikeExecutableOrFile(segs.get(leafIdx))) {
+            leafIdx--;
+        }
+        while (leafIdx > 0 && isGenericEngineSubdir(segs.get(leafIdx))) {
+            leafIdx--;
+        }
+
+        String leaf = segs.get(leafIdx);
+        String leafCode = extractTrailingCode(leaf);
+        if (leafCode != null) {
+            return leafCode;
+        }
+
+        // Check up to 3 parent folders for a collection code (e.g. ".../pack RJ123456/SubGame")
+        int minParent = Math.max(0, leafIdx - 3);
+        for (int i = leafIdx - 1; i >= minParent; i--) {
+            String parentCode = extractTrailingCode(segs.get(i));
+            if (parentCode != null) {
+                return parentCode + "/" + leaf;
+            }
+        }
+        return leaf;
     }
 
     public static String loadGamePrompt(String gameKey) {
