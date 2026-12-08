@@ -303,7 +303,7 @@ public final class XServerSidePanel extends FrameLayout {
 
         // Toggle cards
         contentContainer.addView(makeSwitchCard(
-            "Show Touchscreen Controls",
+            "Touchscreen Controls",
             host.isShowTouchscreenControls(),
             host::onShowTouchscreenControlsChanged));
         contentContainer.addView(makeSwitchCard(
