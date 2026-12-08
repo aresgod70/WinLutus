@@ -479,8 +479,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         } else if (itemId == R.id.menu_item_input_controls) {
             showInputControlsDialog();
             drawerLayout.closeDrawers();
-        } else if (itemId == R.id.menu_item_toggle_fullscreen) {
-            renderer.toggleFullscreen();
+        } else if (itemId == R.id.menu_item_screen) {
+            showScreenDialog(renderer);
             drawerLayout.closeDrawers();
         } else if (itemId == R.id.menu_item_resolution) {
             showResolutionDialog();
@@ -490,22 +490,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             drawerLayout.closeDrawers();
         } else if (itemId == R.id.menu_item_active_windows) {
             (new ActiveWindowsDialog(this)).show();
-            drawerLayout.closeDrawers();
-        } else if (itemId == R.id.menu_item_magnifier) {
-            if (magnifierView == null) {
-                final FrameLayout container = findViewById(R.id.FLXServerDisplay);
-                magnifierView = new MagnifierView(this);
-                magnifierView.setZoomButtonCallback((value) -> {
-                    renderer.setMagnifierZoom(Mathf.clamp(renderer.getMagnifierZoom() + value, 1.0f, 3.0f));
-                    magnifierView.setZoomValue(renderer.getMagnifierZoom());
-                });
-                magnifierView.setZoomValue(renderer.getMagnifierZoom());
-                magnifierView.setHideButtonCallback(() -> {
-                    container.removeView(magnifierView);
-                    magnifierView = null;
-                });
-                container.addView(magnifierView);
-            }
             drawerLayout.closeDrawers();
         } else if (itemId == R.id.menu_item_screen_translator) {
             if (!TranslatorConfig.isEnabledFast()) {
@@ -528,12 +512,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         } else if (itemId == R.id.menu_item_screen_effect) {
             (new ScreenEffectDialog(this)).show();
             drawerLayout.closeDrawers();
-        } else if (itemId == R.id.menu_item_pip_mode) {
-            PictureInPictureParams pipParams = (new PictureInPictureParams.Builder())
-                .setAspectRatio(screenInfo.aspectRatio())
-                .build();
-            enterPictureInPictureMode(pipParams);
-            drawerLayout.closeDrawers();
         } else if (itemId == R.id.menu_item_logs) {
             debugDialog.show();
             drawerLayout.closeDrawers();
@@ -544,6 +522,45 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             exit();
         }
         return true;
+    }
+
+    private void showScreenDialog(final GLRenderer renderer) {
+        String[] items = {
+            getString(R.string.toggle_fullscreen),
+            getString(R.string.magnifier),
+            getString(R.string.pip_mode)
+        };
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(R.string.screen)
+            .setItems(items, (dialog, which) -> {
+                if (which == 0) {
+                    renderer.toggleFullscreen();
+                } else if (which == 1) {
+                    final FrameLayout container = findViewById(R.id.FLXServerDisplay);
+                    if (magnifierView == null) {
+                        magnifierView = new MagnifierView(this);
+                        magnifierView.setZoomButtonCallback((value) -> {
+                            renderer.setMagnifierZoom(Mathf.clamp(renderer.getMagnifierZoom() + value, 1.0f, 3.0f));
+                            magnifierView.setZoomValue(renderer.getMagnifierZoom());
+                        });
+                        magnifierView.setZoomValue(renderer.getMagnifierZoom());
+                        magnifierView.setHideButtonCallback(() -> {
+                            container.removeView(magnifierView);
+                            magnifierView = null;
+                        });
+                        container.addView(magnifierView);
+                    } else {
+                        container.removeView(magnifierView);
+                        magnifierView = null;
+                    }
+                } else if (which == 2) {
+                    PictureInPictureParams pipParams = (new PictureInPictureParams.Builder())
+                        .setAspectRatio(screenInfo.aspectRatio())
+                        .build();
+                    enterPictureInPictureMode(pipParams);
+                }
+            })
+            .show();
     }
 
     private static final String[] RESOLUTION_PRESETS = {
