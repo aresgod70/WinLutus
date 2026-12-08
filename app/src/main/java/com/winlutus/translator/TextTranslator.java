@@ -92,11 +92,40 @@ public final class TextTranslator implements Closeable {
         }
 
         if (translated != null && !translated.isEmpty()) {
+            translated = normalizeTranslatedText(translated);
             translated = applyReplacements(translated);
             cache.put(cacheKey, translated);
             return translated;
         }
         return trimmed;
+    }
+
+    private static final Pattern APOSTROPHE_SPACE_AFTER =
+        Pattern.compile("([A-Za-z])'[ \\t]+(s|t|m|re|ve|ll|d)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern APOSTROPHE_SPACE_BEFORE =
+        Pattern.compile("([A-Za-z])[ \\t]+'(s|t|m|re|ve|ll|d)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern MULTI_SPACE = Pattern.compile("[ \\t]{2,}");
+
+    /**
+     * Normalizes curly/fullwidth apostrophes and quotes (which render with wide CJK gaps on Android
+     * and make "uncle's" look like "uncle' s") and removes stray spaces inside English contractions.
+     */
+    private static String normalizeTranslatedText(String s) {
+        if (s == null || s.isEmpty()) return s;
+        String out = s
+            .replace('\u2019', '\'') // ’
+            .replace('\u2018', '\'') // ‘
+            .replace('\uFF07', '\'') // ＇
+            .replace('\u2032', '\'') // ′
+            .replace('\u201C', '"')  // “
+            .replace('\u201D', '"')  // ”
+            .replace('\uFF02', '"')  // ＂
+            .replace('\u3000', ' ')  // ideographic space
+            .replace('\u00A0', ' '); // nbsp
+        out = APOSTROPHE_SPACE_AFTER.matcher(out).replaceAll("$1'$2");
+        out = APOSTROPHE_SPACE_BEFORE.matcher(out).replaceAll("$1'$2");
+        out = MULTI_SPACE.matcher(out).replaceAll(" ");
+        return out.trim();
     }
 
     private synchronized void reloadReplacementsIfNeeded() {
