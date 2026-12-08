@@ -118,6 +118,7 @@ public final class ScreenTranslatorOverlay {
         }
     }
     private final List<TranslationRecord> translationRecords = new ArrayList<>();
+    private final java.util.HashSet<String> recordedSources = new java.util.HashSet<>();
     private int nextRecordNumber = 1;
     private volatile boolean recordingEnabled = false;
     private java.io.File recordFile = null;
@@ -334,8 +335,9 @@ public final class ScreenTranslatorOverlay {
                 java.io.File dir = recordFile.getParentFile();
                 if (dir != null && !dir.isDirectory()) dir.mkdirs();
                 synchronized (translationRecords) {
-                    int existing = TranslatorConfig.countTranslationRecords(recordFile);
-                    if (existing >= nextRecordNumber) nextRecordNumber = existing + 1;
+                    recordedSources.clear();
+                    int existing = TranslatorConfig.loadRecordedSources(recordFile, recordedSources);
+                    nextRecordNumber = existing + 1;
                 }
                 Toast.makeText(activity, "Recording: Winlutus/translation/" + recordFile.getName(), Toast.LENGTH_SHORT).show();
             }
@@ -463,14 +465,12 @@ public final class ScreenTranslatorOverlay {
     private void recordTranslation(String source, String translated) {
         if (!recordingEnabled) return;
         if (translated == null || translated.trim().isEmpty()) return;
-        String src = source != null ? source.trim() : "";
-        String tr = translated.trim();
+        String src = source != null ? source.replace('\r', ' ').replace('\n', ' ').trim() : "";
+        String tr = translated.replace('\r', ' ').replace('\n', ' ').trim();
+        String uniqueKey = !src.isEmpty() ? src : tr;
         int num;
         synchronized (translationRecords) {
-            if (!translationRecords.isEmpty()) {
-                TranslationRecord last = translationRecords.get(translationRecords.size() - 1);
-                if (last.source.equals(src) && last.translated.equals(tr)) return;
-            }
+            if (!recordedSources.add(uniqueKey)) return; // Already recorded in this game's file
             if (translationRecords.size() >= MAX_RECORDS) {
                 translationRecords.remove(0);
             }
@@ -482,7 +482,7 @@ public final class ScreenTranslatorOverlay {
             f = TranslatorConfig.getTranslationRecordFile(gameDisplayName, gameKey);
             recordFile = f;
         }
-        TranslatorConfig.appendTranslationRecord(f, num, tr);
+        TranslatorConfig.appendTranslationRecord(f, num, src, tr);
     }
 
     private void showRecordsDialog() {

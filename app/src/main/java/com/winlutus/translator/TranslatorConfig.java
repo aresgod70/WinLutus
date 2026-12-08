@@ -90,27 +90,50 @@ public final class TranslatorConfig {
         return new File(getTranslationRecordsDir(), safe + ".txt");
     }
 
-    public static int countTranslationRecords(File file) {
+    /**
+     * Loads all previously recorded source lines from a game's translation log into [outSources]
+     * so every recorded line stays unique across sessions, and returns the existing record count.
+     */
+    public static int loadRecordedSources(File file, java.util.Set<String> outSources) {
         if (file == null || !file.isFile()) return 0;
         int count = 0;
         try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
             String line;
             while ((line = br.readLine()) != null) {
-                if (!line.trim().isEmpty()) count++;
+                String s = line.trim();
+                if (s.isEmpty()) continue;
+                count++;
+                // Strip leading "123. " prefix
+                int dot = s.indexOf(". ");
+                if (dot > 0 && dot <= 6) {
+                    boolean allDigits = true;
+                    for (int i = 0; i < dot; i++) {
+                        if (!Character.isDigit(s.charAt(i))) { allDigits = false; break; }
+                    }
+                    if (allDigits) s = s.substring(dot + 2).trim();
+                }
+                int arrow = s.indexOf(" -> ");
+                String src = (arrow > 0 ? s.substring(0, arrow) : s).trim();
+                if (!src.isEmpty() && outSources != null) {
+                    outSources.add(src);
+                }
             }
         }
         catch (Exception ignored) {}
         return count;
     }
 
-    public static void appendTranslationRecord(File file, int number, String translated) {
+    public static void appendTranslationRecord(File file, int number, String source, String translated) {
         if (file == null || translated == null) return;
-        String clean = translated.replace('\r', ' ').replace('\n', ' ').trim();
-        if (clean.isEmpty()) return;
+        String cleanSrc = source != null ? source.replace('\r', ' ').replace('\n', ' ').trim() : "";
+        String cleanTr = translated.replace('\r', ' ').replace('\n', ' ').trim();
+        if (cleanTr.isEmpty()) return;
         try {
             File dir = file.getParentFile();
             if (dir != null && !dir.isDirectory()) dir.mkdirs();
-            String entry = number + ". " + clean + "\n";
+            String entry = cleanSrc.isEmpty()
+                ? (number + ". " + cleanTr + "\n")
+                : (number + ". " + cleanSrc + " -> " + cleanTr + "\n");
             try (FileOutputStream fos = new FileOutputStream(file, true)) {
                 fos.write(entry.getBytes(StandardCharsets.UTF_8));
             }
