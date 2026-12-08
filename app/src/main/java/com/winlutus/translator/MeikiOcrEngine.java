@@ -356,9 +356,16 @@ public final class MeikiOcrEngine implements Closeable {
                 int maxH = Math.max(singleLineH, h2);
                 int vGap = tb.bounds.top - prev.bounds.bottom;
                 boolean similarSize = maxH <= minH * 1.55f;
-                // Keep stacked menu/choice items separate (short standalone labels without dialogue punctuation)
-                boolean looksLikeMenuPair = isShortMenuLabel(prev.text, minH, prev.bounds.width())
-                    && isShortMenuLabel(tb.text, minH, tb.bounds.width());
+                // Keep stacked menu/choice items separate:
+                // 1) Two short lines (<= 10 chars each, e.g. "はい"/"いいえ", even with punctuation/brackets)
+                //    are choices/menu rows, never a wrapped paragraph (wrapped line 1 is longer).
+                // 2) Short standalone labels (<= 12 chars without sentence punctuation).
+                boolean bothVeryShort = (lineCount == 1)
+                    && prev.text.trim().length() <= 10
+                    && tb.text.trim().length() <= 10;
+                boolean looksLikeMenuPair = bothVeryShort
+                    || (isShortMenuLabel(prev.text, minH, prev.bounds.width())
+                        && isShortMenuLabel(tb.text, minH, tb.bounds.width()));
                 boolean sameLeftCol = Math.abs(prev.bounds.left - tb.bounds.left) <= minH * 2.0f;
                 boolean hOverlap = tb.bounds.left < prev.bounds.right + minH * 0.4f
                     && prev.bounds.left < tb.bounds.right + minH * 0.4f;
