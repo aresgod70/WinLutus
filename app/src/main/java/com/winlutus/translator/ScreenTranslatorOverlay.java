@@ -5,7 +5,9 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -135,14 +137,26 @@ public final class ScreenTranslatorOverlay {
         overlayRoot.addView(canvasView, new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        regionView = new RegionSelectView(activity, rect -> {
-            cropRegion = rect;
-            updateButtons();
-            lastLuma = null;
-            lastPeekLuma = null;
-            peekPendingSettle = false;
-            if (liveMode) runPass(false);
-            else Toast.makeText(activity, rect != null ? "Region set" : "Region reset to full screen", Toast.LENGTH_SHORT).show();
+        regionView = new RegionSelectView(activity, new RegionCallback() {
+            @Override
+            public void onConfirm(Rect rect) {
+                toolbar.setVisibility(View.VISIBLE);
+                cropRegion = rect;
+                updateButtons();
+                lastLuma = null;
+                lastPeekLuma = null;
+                peekPendingSettle = false;
+                peekQuietCount = 0;
+                lastRenderedBoxes = Collections.emptyList();
+                canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
+                if (liveMode) runPass(false);
+                else Toast.makeText(activity, rect != null ? "Region set" : "Region reset to full screen", Toast.LENGTH_SHORT).show();
+            }
+
+            @Override
+            public void onCancel() {
+                toolbar.setVisibility(View.VISIBLE);
+            }
         });
         regionView.setVisibility(View.GONE);
         overlayRoot.addView(regionView, new FrameLayout.LayoutParams(
@@ -195,18 +209,8 @@ public final class ScreenTranslatorOverlay {
 
         btnRegion = makePillButton("Area");
         btnRegion.setOnClickListener(v -> {
-            if (cropRegion != null) {
-                cropRegion = null;
-                lastLuma = null;
-                lastPeekLuma = null;
-                peekPendingSettle = false;
-                updateButtons();
-                Toast.makeText(activity, "Region reset to full screen", Toast.LENGTH_SHORT).show();
-            }
-            else {
-                regionView.setVisibility(View.VISIBLE);
-                Toast.makeText(activity, "Drag a box over the dialogue area", Toast.LENGTH_SHORT).show();
-            }
+            toolbar.setVisibility(View.GONE);
+            regionView.open(cropRegion);
         });
 
         TextView btnClose = makePillButton("×");
@@ -280,6 +284,7 @@ public final class ScreenTranslatorOverlay {
         ui.removeCallbacks(liveTick);
         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
         regionView.setVisibility(View.GONE);
+        toolbar.setVisibility(View.VISIBLE);
         overlayRoot.setVisibility(View.GONE);
         lastLuma = null;
         pendingSettle = false;
@@ -1086,59 +1091,341 @@ public final class ScreenTranslatorOverlay {
         }
     }
 
-    private interface RegionCallback { void onSelected(Rect rect); }
+    private interface RegionCallback {
+        void onConfirm(Rect rect);
+        void onCancel();
+    }
 
-    /** Full-screen drag-to-select dialogue region view. */
+    /**
+     * PlayTranslate-style interactive region selector: dimmed outside mask, dashed cyan border,
+     * 8 corner/edge drag handles, drag-inside to move, top hint pill, and floating Cancel/Clear/Confirm bar.
+     */
     private final class RegionSelectView extends View {
+        private static final int MODE_NONE = 0;
+        private static final int MODE_MOVE = 1;
+        private static final int MODE_L = 2;
+        private static final int MODE_R = 3;
+        private static final int MODE_T = 4;
+        private static final int MODE_B = 5;
+        private static final int MODE_TL = 6;
+        private static final int MODE_TR = 7;
+        private static final int MODE_BL = 8;
+        private static final int MODE_BR = 9;
+
         private final RegionCallback callback;
         private final Paint dimPaint = new Paint();
-        private final Paint rectPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private float startX, startY, curX, curY;
-        private boolean dragging = false;
+        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint handleFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint handleStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pillBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pillStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint hintTextPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint btnBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint confirmBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        private final RectF box = new RectF();
+        private final RectF barRect = new RectF();
+        private final RectF btnCancelRect = new RectF();
+        private final RectF btnClearRect = new RectF();
+        private final RectF btnConfirmRect = new RectF();
+        private Rect pendingInitial = null;
+        private boolean initialized = false;
+        private int dragMode = MODE_NONE;
+        private float lastTouchX, lastTouchY;
 
         RegionSelectView(Context context, RegionCallback callback) {
             super(context);
             this.callback = callback;
-            dimPaint.setColor(0x66000000);
-            rectPaint.setColor(0xFF4FC3F7);
-            rectPaint.setStyle(Paint.Style.STROKE);
-            rectPaint.setStrokeWidth(dp(2));
+            dimPaint.setColor(0xA6000000);
+
+            borderPaint.setColor(0xFF00D4E8);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeWidth(dp(2.5f));
+            borderPaint.setPathEffect(new DashPathEffect(new float[]{dp(10), dp(6)}, 0f));
+
+            handleFillPaint.setColor(Color.WHITE);
+            handleFillPaint.setStyle(Paint.Style.FILL);
+            handleStrokePaint.setColor(0xFF00D4E8);
+            handleStrokePaint.setStyle(Paint.Style.STROKE);
+            handleStrokePaint.setStrokeWidth(dp(2.2f));
+
+            pillBgPaint.setColor(0xDD1A1E24);
+            pillBgPaint.setStyle(Paint.Style.FILL);
+            pillStrokePaint.setColor(0x38FFFFFF);
+            pillStrokePaint.setStyle(Paint.Style.STROKE);
+            pillStrokePaint.setStrokeWidth(dp(1));
+
+            hintTextPaint.setColor(0xFFEAECEF);
+            hintTextPaint.setTextSize(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP, 13, getResources().getDisplayMetrics()));
+            hintTextPaint.setTextAlign(Paint.Align.CENTER);
+
+            btnBgPaint.setColor(0xFF262B33);
+            btnBgPaint.setStyle(Paint.Style.FILL);
+            confirmBgPaint.setColor(0xFF00C8E0);
+            confirmBgPaint.setStyle(Paint.Style.FILL);
+
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(dp(2.2f));
+            iconPaint.setStrokeCap(Paint.Cap.ROUND);
+            iconPaint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        void open(Rect existing) {
+            pendingInitial = existing != null ? new Rect(existing) : null;
+            initialized = false;
+            dragMode = MODE_NONE;
+            setVisibility(View.VISIBLE);
+            bringToFront();
+            if (getWidth() > 0 && getHeight() > 0) {
+                initBox(getWidth(), getHeight());
+            }
+            invalidate();
+        }
+
+        private void initBox(int w, int h) {
+            if (pendingInitial != null && pendingInitial.width() >= dp(40) && pendingInitial.height() >= dp(40)) {
+                box.set(
+                    Math.max(0, Math.min(w - dp(40), pendingInitial.left)),
+                    Math.max(0, Math.min(h - dp(40), pendingInitial.top)),
+                    Math.max(dp(40), Math.min(w, pendingInitial.right)),
+                    Math.max(dp(40), Math.min(h, pendingInitial.bottom))
+                );
+            }
+            else {
+                // Default centered lower-half dialogue region
+                box.set(w * 0.22f, h * 0.44f, w * 0.78f, h * 0.94f);
+            }
+            initialized = true;
+            updateActionBarRects(w, h);
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            if (getVisibility() == View.VISIBLE && !initialized && w > 0 && h > 0) {
+                initBox(w, h);
+            }
+        }
+
+        private void updateActionBarRects(int w, int h) {
+            float btnW = dp(44);
+            float confirmW = dp(48);
+            float btnH = dp(40);
+            float gap = dp(10);
+            float padX = dp(10);
+            float padY = dp(8);
+            float barW = padX * 2 + btnW + gap + btnW + gap + confirmW;
+            float barH = padY * 2 + btnH;
+
+            float cx = box.centerX();
+            float barLeft = Math.max(dp(12), Math.min(w - dp(12) - barW, cx - barW / 2f));
+            float hintBottom = dp(58);
+            float barTop = box.top - dp(14) - barH;
+            if (barTop < hintBottom) {
+                barTop = box.bottom + dp(14);
+                if (barTop + barH > h - dp(12)) {
+                    barTop = Math.max(hintBottom, box.top + dp(14));
+                }
+            }
+            barRect.set(barLeft, barTop, barLeft + barW, barTop + barH);
+
+            float bx = barLeft + padX;
+            float by = barTop + padY;
+            btnCancelRect.set(bx, by, bx + btnW, by + btnH);
+            bx += btnW + gap;
+            btnClearRect.set(bx, by, bx + btnW, by + btnH);
+            bx += btnW + gap;
+            btnConfirmRect.set(bx, by, bx + confirmW, by + btnH);
+        }
+
+        private int hitTest(float x, float y) {
+            float r = dp(26);
+            if (dist(x, y, box.left, box.top) <= r) return MODE_TL;
+            if (dist(x, y, box.right, box.top) <= r) return MODE_TR;
+            if (dist(x, y, box.left, box.bottom) <= r) return MODE_BL;
+            if (dist(x, y, box.right, box.bottom) <= r) return MODE_BR;
+
+            float edgeR = dp(22);
+            boolean inY = y >= box.top - edgeR && y <= box.bottom + edgeR;
+            boolean inX = x >= box.left - edgeR && x <= box.right + edgeR;
+            if (inY && Math.abs(x - box.left) <= edgeR) return MODE_L;
+            if (inY && Math.abs(x - box.right) <= edgeR) return MODE_R;
+            if (inX && Math.abs(y - box.top) <= edgeR) return MODE_T;
+            if (inX && Math.abs(y - box.bottom) <= edgeR) return MODE_B;
+
+            if (box.contains(x, y)) return MODE_MOVE;
+            return MODE_NONE;
+        }
+
+        private float dist(float x1, float y1, float x2, float y2) {
+            return (float) Math.hypot(x1 - x2, y1 - y2);
         }
 
         @Override
         public boolean onTouchEvent(MotionEvent e) {
+            float x = e.getX();
+            float y = e.getY();
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    startX = curX = e.getX();
-                    startY = curY = e.getY();
-                    dragging = true;
-                    invalidate();
+                    if (btnCancelRect.contains(x, y)) {
+                        setVisibility(View.GONE);
+                        callback.onCancel();
+                        return true;
+                    }
+                    if (btnClearRect.contains(x, y)) {
+                        setVisibility(View.GONE);
+                        callback.onConfirm(null);
+                        return true;
+                    }
+                    if (btnConfirmRect.contains(x, y)) {
+                        setVisibility(View.GONE);
+                        callback.onConfirm(new Rect(
+                            Math.round(box.left), Math.round(box.top),
+                            Math.round(box.right), Math.round(box.bottom)));
+                        return true;
+                    }
+                    dragMode = hitTest(x, y);
+                    lastTouchX = x;
+                    lastTouchY = y;
                     return true;
+
                 case MotionEvent.ACTION_MOVE:
-                    curX = e.getX();
-                    curY = e.getY();
+                    if (dragMode == MODE_NONE) return true;
+                    float dx = x - lastTouchX;
+                    float dy = y - lastTouchY;
+                    lastTouchX = x;
+                    lastTouchY = y;
+                    float minW = dp(64);
+                    float minH = dp(48);
+                    float maxW = getWidth();
+                    float maxH = getHeight();
+                    if (dragMode == MODE_MOVE) {
+                        float bw = box.width();
+                        float bh = box.height();
+                        float nl = Math.max(0f, Math.min(maxW - bw, box.left + dx));
+                        float nt = Math.max(0f, Math.min(maxH - bh, box.top + dy));
+                        box.set(nl, nt, nl + bw, nt + bh);
+                    }
+                    else {
+                        if (dragMode == MODE_L || dragMode == MODE_TL || dragMode == MODE_BL) {
+                            box.left = Math.max(0f, Math.min(box.right - minW, box.left + dx));
+                        }
+                        if (dragMode == MODE_R || dragMode == MODE_TR || dragMode == MODE_BR) {
+                            box.right = Math.min(maxW, Math.max(box.left + minW, box.right + dx));
+                        }
+                        if (dragMode == MODE_T || dragMode == MODE_TL || dragMode == MODE_TR) {
+                            box.top = Math.max(0f, Math.min(box.bottom - minH, box.top + dy));
+                        }
+                        if (dragMode == MODE_B || dragMode == MODE_BL || dragMode == MODE_BR) {
+                            box.bottom = Math.min(maxH, Math.max(box.top + minH, box.bottom + dy));
+                        }
+                    }
+                    updateActionBarRects(getWidth(), getHeight());
                     invalidate();
                     return true;
+
                 case MotionEvent.ACTION_UP:
-                    dragging = false;
-                    int l = Math.round(Math.min(startX, curX));
-                    int t = Math.round(Math.min(startY, curY));
-                    int r = Math.round(Math.max(startX, curX));
-                    int b = Math.round(Math.max(startY, curY));
-                    setVisibility(View.GONE);
-                    callback.onSelected((r - l > dp(24) && b - t > dp(24)) ? new Rect(l, t, r, b) : null);
+                case MotionEvent.ACTION_CANCEL:
+                    dragMode = MODE_NONE;
                     return true;
             }
-            return super.onTouchEvent(e);
+            return true;
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
-            canvas.drawRect(0, 0, getWidth(), getHeight(), dimPaint);
-            if (dragging) {
-                canvas.drawRect(Math.min(startX, curX), Math.min(startY, curY),
-                    Math.max(startX, curX), Math.max(startY, curY), rectPaint);
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            if (!initialized) initBox(w, h);
+            updateActionBarRects(w, h);
+
+            // 1. Dim everything outside the selected region (4 outer strips)
+            canvas.drawRect(0, 0, w, box.top, dimPaint);
+            canvas.drawRect(0, box.bottom, w, h, dimPaint);
+            canvas.drawRect(0, box.top, box.left, box.bottom, dimPaint);
+            canvas.drawRect(box.right, box.top, w, box.bottom, dimPaint);
+
+            // 2. Dashed cyan border
+            canvas.drawRect(box, borderPaint);
+
+            // 3. 8 circular handles (corners + edge midpoints)
+            float hr = dp(5.5f);
+            float midX = box.centerX();
+            float midY = box.centerY();
+            float[][] pts = {
+                {box.left, box.top}, {midX, box.top}, {box.right, box.top},
+                {box.left, midY},                     {box.right, midY},
+                {box.left, box.bottom}, {midX, box.bottom}, {box.right, box.bottom}
+            };
+            for (float[] p : pts) {
+                canvas.drawCircle(p[0], p[1], hr, handleFillPaint);
+                canvas.drawCircle(p[0], p[1], hr, handleStrokePaint);
             }
+
+            // 4. Top hint pill
+            String hint = "Drag edges to restrict screen captures to this region";
+            float textW = hintTextPaint.measureText(hint);
+            float pillW = Math.min(w - dp(24), textW + dp(32));
+            float pillH = dp(36);
+            float pillLeft = (w - pillW) / 2f;
+            float pillTop = dp(14);
+            RectF hintRect = new RectF(pillLeft, pillTop, pillLeft + pillW, pillTop + pillH);
+            canvas.drawRoundRect(hintRect, pillH / 2f, pillH / 2f, pillBgPaint);
+            canvas.drawRoundRect(hintRect, pillH / 2f, pillH / 2f, pillStrokePaint);
+            Paint.FontMetrics fm = hintTextPaint.getFontMetrics();
+            float textY = hintRect.centerY() - (fm.ascent + fm.descent) / 2f;
+            canvas.drawText(hint, hintRect.centerX(), textY, hintTextPaint);
+
+            // 5. Floating action bar (Cancel × | Clear Trash | Confirm ✓)
+            float barRadius = dp(16);
+            canvas.drawRoundRect(barRect, barRadius, barRadius, pillBgPaint);
+            canvas.drawRoundRect(barRect, barRadius, barRadius, pillStrokePaint);
+
+            float btnRadius = dp(12);
+            canvas.drawRoundRect(btnCancelRect, btnRadius, btnRadius, btnBgPaint);
+            canvas.drawRoundRect(btnClearRect, btnRadius, btnRadius, btnBgPaint);
+            canvas.drawRoundRect(btnConfirmRect, btnRadius, btnRadius, confirmBgPaint);
+
+            // Cancel × icon
+            iconPaint.setColor(Color.WHITE);
+            float s = dp(7);
+            float cx = btnCancelRect.centerX();
+            float cy = btnCancelRect.centerY();
+            canvas.drawLine(cx - s, cy - s, cx + s, cy + s, iconPaint);
+            canvas.drawLine(cx + s, cy - s, cx - s, cy + s, iconPaint);
+
+            // Clear Trash icon
+            cx = btnClearRect.centerX();
+            cy = btnClearRect.centerY();
+            float tw = dp(6.5f);
+            float th = dp(7.5f);
+            // Lid
+            canvas.drawLine(cx - tw - dp(1.5f), cy - th + dp(2), cx + tw + dp(1.5f), cy - th + dp(2), iconPaint);
+            canvas.drawLine(cx - dp(2.5f), cy - th - dp(1), cx + dp(2.5f), cy - th - dp(1), iconPaint);
+            // Bin body
+            Path bin = new Path();
+            bin.moveTo(cx - tw, cy - th + dp(2.5f));
+            bin.lineTo(cx - tw + dp(1.2f), cy + th);
+            bin.lineTo(cx + tw - dp(1.2f), cy + th);
+            bin.lineTo(cx + tw, cy - th + dp(2.5f));
+            canvas.drawPath(bin, iconPaint);
+
+            // Confirm ✓ icon
+            iconPaint.setColor(0xFF0D1117);
+            cx = btnConfirmRect.centerX();
+            cy = btnConfirmRect.centerY();
+            Path check = new Path();
+            check.moveTo(cx - dp(7), cy + dp(0.5f));
+            check.lineTo(cx - dp(2), cy + dp(5.5f));
+            check.lineTo(cx + dp(7.5f), cy - dp(5.5f));
+            canvas.drawPath(check, iconPaint);
+        }
+
+        private float dp(float v) {
+            return v * getResources().getDisplayMetrics().density;
         }
     }
 }
