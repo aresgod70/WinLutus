@@ -47,6 +47,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class ScreenTranslatorOverlay {
     private static final String TAG = "WinLutusTranslator";
     private static final long LIVE_POLL_MS = 500L;
+    private static final long LIVE_SETTLE_POLL_MS = 150L;
     private static final int DIFF_W = 96;
     private static final int DIFF_H = 54;
     private static final float BLOCK_DIFF_THRESHOLD = 6.0f;
@@ -100,7 +101,8 @@ public final class ScreenTranslatorOverlay {
         public void run() {
             if (!liveMode || !visible || released) return;
             runPass(true);
-            ui.postDelayed(this, LIVE_POLL_MS);
+            long delay = (pendingSettle || peekPendingSettle) ? LIVE_SETTLE_POLL_MS : LIVE_POLL_MS;
+            ui.postDelayed(this, delay);
         }
     };
 
