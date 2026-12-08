@@ -356,22 +356,25 @@ public final class MeikiOcrEngine implements Closeable {
                 int maxH = Math.max(singleLineH, h2);
                 int vGap = tb.bounds.top - prev.bounds.bottom;
                 boolean similarSize = maxH <= minH * 1.55f;
-                // Keep stacked menu/choice items separate:
+                // Keep stacked menu/choice items and speaker headers separate:
                 // 1) Two short lines (<= 10 chars each, e.g. "はい"/"いいえ", even with punctuation/brackets)
                 //    are choices/menu rows, never a wrapped paragraph (wrapped line 1 is longer).
                 // 2) Short standalone labels (<= 12 chars without sentence punctuation).
-                // 3) Speaker name header (e.g. "エリル") directly above quoted dialogue ("「...」"/"『...』").
+                // 3) Speaker name header above dialogue: either followed by an opening quote ("「"/"『"/"（"),
+                //    OR much narrower than the line below it (< 62% width, e.g. "エリル", "【エリル】", "？？？")
+                //    since a wrapped paragraph's first line always fills most of the box width.
                 String prevTrim = prev.text.trim();
                 String curTrim = tb.text.trim();
                 boolean bothVeryShort = (lineCount == 1)
                     && prevTrim.length() <= 10
                     && curTrim.length() <= 10;
-                boolean speakerBeforeQuote = (lineCount == 1)
+                boolean speakerHeader = (lineCount == 1)
                     && prevTrim.length() <= 12
-                    && prevTrim.indexOf('「') < 0 && prevTrim.indexOf('『') < 0
-                    && prevTrim.indexOf('。') < 0 && prevTrim.indexOf('！') < 0 && prevTrim.indexOf('？') < 0
-                    && (curTrim.startsWith("「") || curTrim.startsWith("『") || curTrim.startsWith("（"));
-                boolean looksLikeMenuPair = bothVeryShort || speakerBeforeQuote
+                    && (prev.bounds.width() < tb.bounds.width() * 0.62f
+                        || ((prevTrim.indexOf('「') < 0 && prevTrim.indexOf('『') < 0
+                            && prevTrim.indexOf('。') < 0 && prevTrim.indexOf('！') < 0 && prevTrim.indexOf('？') < 0)
+                            && (curTrim.startsWith("「") || curTrim.startsWith("『") || curTrim.startsWith("（"))));
+                boolean looksLikeMenuPair = bothVeryShort || speakerHeader
                     || (isShortMenuLabel(prev.text, minH, prev.bounds.width())
                         && isShortMenuLabel(tb.text, minH, tb.bounds.width()));
                 boolean sameLeftCol = Math.abs(prev.bounds.left - tb.bounds.left) <= minH * 2.0f;
