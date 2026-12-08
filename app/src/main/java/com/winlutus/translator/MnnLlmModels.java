@@ -376,16 +376,57 @@ public final class MnnLlmModels {
     }
 
     public static String buildUserPrompt(ModelSpec spec, String sourceLang, String targetLang, String text) {
+        return buildUserPrompt(spec, sourceLang, targetLang, text, null);
+    }
+
+    /**
+     * Builds the user prompt with optional recent [source, translation] dialogue turns so offline
+     * LLMs maintain speaker gender (he/she), names, and tone across consecutive lines.
+     */
+    public static String buildUserPrompt(
+            ModelSpec spec, String sourceLang, String targetLang, String text, java.util.List<String[]> history) {
+        String srcName = langName(sourceLang);
+        String tgtName = langName(targetLang);
         if (spec == HY_MT2_1_8B) {
-            return text + "<｜hy_Assistant｜>";
+            if (history == null || history.isEmpty()) {
+                return text + "<｜hy_Assistant｜>";
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < history.size(); i++) {
+                String[] pair = history.get(i);
+                if (i > 0) {
+                    sb.append("<｜hy_User｜>Translate the following text into ").append(tgtName).append(":\n\n");
+                }
+                sb.append(pair[0]).append("<｜hy_Assistant｜>").append(pair[1]).append("<｜hy_place▁holder▁no▁2｜>");
+            }
+            sb.append("<｜hy_User｜>Translate the following text into ").append(tgtName).append(":\n\n")
+              .append(text).append("<｜hy_Assistant｜>");
+            return sb.toString();
         }
-        String userBody = "Please translate the following " + langName(sourceLang)
-            + " text into " + langName(targetLang) + ":\n\n" + text;
+
+        StringBuilder sb = new StringBuilder();
+        if (history != null && !history.isEmpty()) {
+            for (String[] pair : history) {
+                String histBody = "Please translate the following " + srcName + " text into " + tgtName + ":\n\n" + pair[0];
+                if (spec == GEMMA_4_E2B) {
+                    sb.append("<|turn>user\n").append(histBody).append("<turn|>\n")
+                      .append("<|turn>model\n").append(pair[1]).append("<turn|>\n");
+                }
+                else {
+                    sb.append("<|im_start|>user\n").append(histBody).append("<|im_end|>\n")
+                      .append("<|im_start|>assistant\n<think>\n\n</think>\n\n").append(pair[1]).append("<|im_end|>\n");
+                }
+            }
+        }
+        String userBody = "Please translate the following " + srcName + " text into " + tgtName + ":\n\n" + text;
         if (spec == GEMMA_4_E2B) {
-            return "<|turn>user\n" + userBody + "<turn|>\n<|turn>model\n";
+            sb.append("<|turn>user\n").append(userBody).append("<turn|>\n<|turn>model\n");
         }
-        // Qwen 3.5 2B (non-thinking marker skips reasoning monologue)
-        return "<|im_start|>user\n" + userBody + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+        else {
+            // Qwen 3.5 2B (non-thinking marker skips reasoning monologue)
+            sb.append("<|im_start|>user\n").append(userBody).append("<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n");
+        }
+        return sb.toString();
     }
 
     public static String cleanOutput(String raw) {

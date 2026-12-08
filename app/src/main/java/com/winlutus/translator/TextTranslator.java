@@ -23,6 +23,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -42,12 +43,47 @@ public final class TextTranslator implements Closeable {
     private boolean mlKitReady = false;
     private String loadedLlmBackend = null;
     private String loadedLlmPromptKey = null;
+    private static final int MAX_CONTEXT_LINES = 3;
     private long replacementsStamp = -1L;
     private final List<ReplacementRule> replacementRules = new ArrayList<>();
+    private final ArrayDeque<String[]> recentDialogue = new ArrayDeque<>(MAX_CONTEXT_LINES + 1);
     private volatile String gamePrompt = "";
 
     public void setGamePrompt(String prompt) {
         this.gamePrompt = prompt != null ? prompt.trim() : "";
+    }
+
+    public synchronized void clearContext() {
+        recentDialogue.clear();
+    }
+
+    private static boolean isDialogueForContext(String s) {
+        if (s == null) return false;
+        if (s.length() >= 6) return true;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '。' || c == '、' || c == '！' || c == '？' || c == '「' || c == '」' || c == '…' || c == '!' || c == '?') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private synchronized List<String[]> snapshotContextFor(String source) {
+        if (recentDialogue.isEmpty() || !isDialogueForContext(source)) return null;
+        return new ArrayList<>(recentDialogue);
+    }
+
+    private synchronized void recordDialogueContext(String source, String translated) {
+        if (!isDialogueForContext(source) || translated == null || translated.isEmpty()) return;
+        String src = source.length() > 140 ? source.substring(0, 140) : source;
+        String tr = translated.length() > 180 ? translated.substring(0, 180) : translated;
+        String[] last = recentDialogue.peekLast();
+        if (last != null && last[0].equals(src)) return;
+        while (recentDialogue.size() >= MAX_CONTEXT_LINES) {
+            recentDialogue.pollFirst();
+        }
+        recentDialogue.addLast(new String[]{src, tr});
     }
 
     private static final class ReplacementRule {
@@ -99,6 +135,7 @@ public final class TextTranslator implements Closeable {
         if (translated != null && !translated.isEmpty()) {
             translated = normalizeTranslatedText(translated);
             translated = applyReplacements(translated);
+            recordDialogueContext(trimmed, translated);
             cache.put(cacheKey, translated);
             return translated;
         }
@@ -233,7 +270,8 @@ public final class TextTranslator implements Closeable {
             }
             loadedLlmPromptKey = promptKey;
         }
-        String userPrompt = MnnLlmModels.buildUserPrompt(spec, config.sourceLang, config.targetLang, text);
+        List<String[]> history = snapshotContextFor(text);
+        String userPrompt = MnnLlmModels.buildUserPrompt(spec, config.sourceLang, config.targetLang, text, history);
         String raw = MnnLlm.generate(userPrompt, 256);
         return MnnLlmModels.cleanOutput(raw);
     }
@@ -318,6 +356,14 @@ public final class TextTranslator implements Closeable {
         messages.put(new JSONObject()
             .put("role", "system")
             .put("content", sysContent));
+        List<String[]> history = snapshotContextFor(text);
+        if (history != null) {
+            for (String[] pair : history) {
+                messages.put(new JSONObject().put("role", "user")
+                    .put("content", "Please translate the following " + srcName + " text into " + tgtName + ":\n\n" + pair[0]));
+                messages.put(new JSONObject().put("role", "assistant").put("content", pair[1]));
+            }
+        }
         messages.put(new JSONObject().put("role", "user").put("content", userContent));
 
         JSONObject payload = new JSONObject();

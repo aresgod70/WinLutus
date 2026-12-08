@@ -376,7 +376,10 @@ public final class ScreenTranslatorOverlay {
     private void applyGamePrompt(String key, String text) {
         gamePrompt = text;
         TranslatorConfig.saveGamePrompt(key, text);
-        if (translator != null) translator.setGamePrompt(text);
+        if (translator != null) {
+            translator.setGamePrompt(text);
+            translator.clearContext();
+        }
         updateButtons();
         lastLuma = null;
         lastPeekLuma = null;
@@ -447,6 +450,7 @@ public final class ScreenTranslatorOverlay {
         peekQuietCount = 0;
         lastRenderedBoxes = Collections.emptyList();
         emptyLiveStreak = 0;
+        if (translator != null) translator.clearContext();
         updateButtons();
 
         ui.removeCallbacks(liveTick);
@@ -495,6 +499,7 @@ public final class ScreenTranslatorOverlay {
         peekQuietCount = 0;
         lastRenderedBoxes = Collections.emptyList();
         emptyLiveStreak = 0;
+        if (translator != null) translator.clearContext();
         updateButtons();
     }
 
