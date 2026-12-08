@@ -153,7 +153,14 @@ public final class ScreenTranslatorOverlay {
         toolbar.setPadding(dp(6), dp(4), dp(6), dp(4));
 
         btnTranslate = makePillButton("Translate");
-        btnTranslate.setOnClickListener(v -> runPass(false));
+        btnTranslate.setOnClickListener(v -> {
+            lastLuma = null;
+            lastPeekLuma = null;
+            pendingSettle = false;
+            peekPendingSettle = false;
+            lastRenderedBoxes = Collections.emptyList();
+            runPass(false);
+        });
 
         btnLive = makePillButton("Live");
         btnLive.setOnClickListener(v -> {
@@ -406,12 +413,16 @@ public final class ScreenTranslatorOverlay {
                     return;
                 }
                 float diff = maxBlockMeanAbsDiff(lastPeekLuma, cur);
-                // Because canvasView is 83% opaque over boxes, a real text change underneath still shifts
-                // luma by >= 4.0, while subtle cursor pulses or outside-area animations stay below.
-                if (diff >= 4.5f) {
+                // Because canvasView is 83% opaque over boxes, only ~17% of the underlying game pixels
+                // shine through, so a real text change shifts luma by ~2.0-4.0 while static frames are ~0.0.
+                if (diff >= 1.8f) {
                     lastPeekLuma = cur;
                     peekPendingSettle = true;
                     busy.set(false);
+                    if (liveMode) {
+                        ui.removeCallbacks(liveTick);
+                        ui.postDelayed(liveTick, LIVE_SETTLE_POLL_MS);
+                    }
                     return;
                 }
                 if (!peekPendingSettle) {
@@ -443,10 +454,14 @@ public final class ScreenTranslatorOverlay {
         final float capScale = winW > 1280 ? (1280f / winW) : 1f;
         final int outW = Math.max(1, Math.round(winW * capScale));
         final int outH = Math.max(1, Math.round(winH * capScale));
-        // Hide only canvasView (not the toolbar pill) during the single clean capture
+        // Hide only canvasView (not the toolbar pill) during the single clean capture.
+        // Wait ~45ms (2-3 frames) so SurfaceFlinger finishes compositing without canvasView before PixelCopy.
         final boolean hadBoxes = canvasView.hasBoxes() && canvasView.getVisibility() == View.VISIBLE;
-        if (hadBoxes) canvasView.setVisibility(View.INVISIBLE);
-        overlayRoot.post(() -> {
+        if (hadBoxes) {
+            canvasView.setVisibility(View.INVISIBLE);
+            canvasView.invalidate();
+        }
+        Runnable doCopy = () -> {
             final Bitmap frame = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
             try {
                 PixelCopy.request(window, frame, result -> {
@@ -465,7 +480,9 @@ public final class ScreenTranslatorOverlay {
                 frame.recycle();
                 busy.set(false);
             }
-        });
+        };
+        if (hadBoxes) ui.postDelayed(doCopy, 45L);
+        else overlayRoot.post(doCopy);
     }
 
     private static boolean isBlankBitmap(Bitmap bmp) {
