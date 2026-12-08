@@ -348,9 +348,10 @@ public final class ScreenTranslatorOverlay {
         box.addView(input, new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        String normKey = TranslatorConfig.normalizeGameKey(key);
         AlertDialog dlg = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Game Prompt: " + gameDisplayName)
-            .setMessage("Extra LLM instructions applied only to this game (character genders, names, tone).")
+            .setMessage("Saved under ID: " + normKey + "\nExtra LLM instructions for this game (character genders, names, tone).")
             .setView(box)
             .setPositiveButton("Save", (d, w) -> {
                 String text = input.getText() != null ? input.getText().toString().trim() : "";

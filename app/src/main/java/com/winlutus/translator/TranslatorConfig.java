@@ -10,6 +10,9 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Shared Screen Translator configuration persisted at /storage/emulated/0/Winlutus/translator/config.json
@@ -73,8 +76,34 @@ public final class TranslatorConfig {
         return new File(getBaseDir(), "game_prompts.json");
     }
 
+    private static final Pattern TRAILING_GAME_CODE =
+        Pattern.compile("(?:^|[\\s_\\-\\[\\(])([A-Za-z]{1,4}\\d{3,})[\\]\\)]?$");
+
+    /**
+     * Normalizes a game path/name into a stable per-game key.
+     * If the game name ends with a unique code (e.g. "maria v333" -> "V333", "jhonny jon r4598" -> "R4598",
+     * "adventure ST0001" -> "ST0001", "Title RJ301024" -> "RJ301024"), uses that uppercase code so
+     * the prompt follows the game even if renamed or moved; otherwise falls back to the folder/game name.
+     */
+    public static String normalizeGameKey(String rawKey) {
+        if (rawKey == null) return "";
+        String clean = rawKey.trim().replace('\\', '/');
+        while (clean.endsWith("/") && clean.length() > 1) {
+            clean = clean.substring(0, clean.length() - 1);
+        }
+        int slash = clean.lastIndexOf('/');
+        String base = (slash >= 0 && slash + 1 < clean.length()) ? clean.substring(slash + 1).trim() : clean;
+        if (base.isEmpty()) return "";
+        Matcher m = TRAILING_GAME_CODE.matcher(base);
+        if (m.find()) {
+            return m.group(1).toUpperCase(Locale.ROOT);
+        }
+        return base;
+    }
+
     public static String loadGamePrompt(String gameKey) {
-        if (gameKey == null || gameKey.trim().isEmpty()) return "";
+        String key = normalizeGameKey(gameKey);
+        if (key.isEmpty()) return "";
         File file = getGamePromptsFile();
         if (!file.isFile()) return "";
         try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
@@ -82,7 +111,11 @@ public final class TranslatorConfig {
             String line;
             while ((line = br.readLine()) != null) sb.append(line);
             JSONObject j = new JSONObject(sb.toString());
-            return j.optString(gameKey.trim(), "");
+            String val = j.optString(key, "");
+            if (val.isEmpty() && gameKey != null && !key.equals(gameKey.trim())) {
+                val = j.optString(gameKey.trim(), "");
+            }
+            return val;
         }
         catch (Exception ignored) {
             return "";
@@ -90,8 +123,8 @@ public final class TranslatorConfig {
     }
 
     public static void saveGamePrompt(String gameKey, String prompt) {
-        if (gameKey == null || gameKey.trim().isEmpty()) return;
-        String key = gameKey.trim();
+        String key = normalizeGameKey(gameKey);
+        if (key.isEmpty()) return;
         try {
             File dir = getBaseDir();
             if (!dir.isDirectory()) dir.mkdirs();
