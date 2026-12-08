@@ -139,6 +139,8 @@ public final class ScreenTranslatorOverlay {
     private boolean pendingSettle = false;
     private int settleQuietCount = 0;
     private long settleStartMs = 0L;
+    private volatile long noisySurfaceMask = 0L;
+    private volatile long pendingSurfaceChangeMask = 0L;
     private byte[] lastPeekLuma = null;
     private boolean peekPendingSettle = false;
     private int peekQuietCount = 0;
@@ -196,6 +198,8 @@ public final class ScreenTranslatorOverlay {
                 peekQuietCount = 0;
                 noisyPeekMask = 0L;
                 pendingPeekChangeMask = 0L;
+                noisySurfaceMask = 0L;
+                pendingSurfaceChangeMask = 0L;
                 lastRenderedBoxes = Collections.emptyList();
                 canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
                 if (liveMode) runPass(false);
@@ -283,6 +287,8 @@ public final class ScreenTranslatorOverlay {
             peekQuietCount = 0;
             noisyPeekMask = 0L;
             pendingPeekChangeMask = 0L;
+            noisySurfaceMask = 0L;
+            pendingSurfaceChangeMask = 0L;
             lastRenderedBoxes = Collections.emptyList();
             canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
             runPass(false);
@@ -300,6 +306,8 @@ public final class ScreenTranslatorOverlay {
             peekQuietCount = 0;
             noisyPeekMask = 0L;
             pendingPeekChangeMask = 0L;
+            noisySurfaceMask = 0L;
+            pendingSurfaceChangeMask = 0L;
             lastRenderedBoxes = Collections.emptyList();
             emptyLiveStreak = 0;
             updateButtons();
@@ -1021,9 +1029,10 @@ public final class ScreenTranslatorOverlay {
                 byte[] curLuma = sampleLuma(targetBmp);
                 if (checkFrameDiff) {
                     if (lastLuma != null) {
-                        float maxBlockDiff = maxBlockMeanAbsDiff(lastLuma, curLuma);
                         long now = System.currentTimeMillis();
                         float diffThresh = pendingSettle ? BLOCK_SETTLE_THRESHOLD : BLOCK_DIFF_THRESHOLD;
+                        long[] changedOut = new long[1];
+                        float maxBlockDiff = maxBlockMeanAbsDiffMasked(lastLuma, curLuma, noisySurfaceMask, diffThresh, changedOut);
                         if (maxBlockDiff < diffThresh) {
                             if (!pendingSettle) return; // unchanged screen, skip OCR
                             settleQuietCount++;
@@ -1034,6 +1043,7 @@ public final class ScreenTranslatorOverlay {
                         }
                         else {
                             lastLuma = curLuma;
+                            pendingSurfaceChangeMask |= changedOut[0];
                             if (pendingSettle && (now - settleStartMs) >= MAX_SETTLE_WAIT_MS) {
                                 // Cap settle wait so pulsing cursors / animated menus still translate
                                 pendingSettle = false;
@@ -1044,10 +1054,6 @@ public final class ScreenTranslatorOverlay {
                                 if (!pendingSettle) settleStartMs = now;
                                 pendingSettle = true;
                                 settleQuietCount = 0;
-                                // Do NOT clear canvasView here on SurfaceView: PixelCopy reads the raw
-                                // game surface underneath our overlay, so keeping boxes visible prevents
-                                // idle animations / blinking sprites from flashing unchanged translations.
-                                // Old boxes are cleared right before translating once OCR confirms text changed.
                                 return;
                             }
                         }
@@ -1072,6 +1078,8 @@ public final class ScreenTranslatorOverlay {
                     emptyLiveStreak = 0;
                     noisyPeekMask = 0L;
                     pendingPeekChangeMask = 0L;
+                    noisySurfaceMask = 0L;
+                    pendingSurfaceChangeMask = 0L;
                     lastRenderedBoxes = Collections.emptyList();
                     ui.post(() -> {
                         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
@@ -1118,18 +1126,21 @@ public final class ScreenTranslatorOverlay {
                 }
 
                 // If every box matched an already-rendered box in Live mode, keep overlay completely static
-                // and mask ONLY the specific 8x6 block(s) that triggered this no-op check (e.g. RPG Maker's
-                // bouncing continue arrow or pulsing menu cursor) while keeping all text blocks at 1.8f.
+                // and mask ONLY the specific 8x6 block(s) that triggered this no-op check (e.g. bouncing
+                // continue arrow, pulsing menu cursor, or idle background animation).
                 if (liveMode && reusedCount == blockCount && blockCount == lastRenderedBoxes.size() && canvasView.hasBoxes()) {
-                    long candidate = noisyPeekMask | pendingPeekChangeMask;
-                    if (Long.bitCount(candidate) <= 16) {
-                        noisyPeekMask = candidate;
-                    }
+                    long candPeek = noisyPeekMask | pendingPeekChangeMask;
+                    if (Long.bitCount(candPeek) <= 16) noisyPeekMask = candPeek;
                     pendingPeekChangeMask = 0L;
+                    long candSurf = noisySurfaceMask | pendingSurfaceChangeMask;
+                    if (Long.bitCount(candSurf) <= 16) noisySurfaceMask = candSurf;
+                    pendingSurfaceChangeMask = 0L;
                     return;
                 }
                 noisyPeekMask = 0L;
                 pendingPeekChangeMask = 0L;
+                noisySurfaceMask = 0L;
+                pendingSurfaceChangeMask = 0L;
 
                 // Clear previous translated text before starting translation of the new frame
                 if (canvasView.hasBoxes()) {
