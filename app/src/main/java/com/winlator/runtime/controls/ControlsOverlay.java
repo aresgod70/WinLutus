@@ -416,13 +416,13 @@ public final class ControlsOverlay {
             menu.add(2, MENU_TRANSLATOR, 2, trVisible ? "Hide translator" : "Screen Translator");
         }
         menu.add(2, MENU_PROFILE, 3, "Profile: " + (current != null ? current.getName() : "none") + "...");
-        menu.add(2, MENU_NEW, 4, "New profile");
-        Menu profiles = menu.addSubMenu(1, 0, 5, "Manage profile");
-        profiles.add(1, MENU_DUPLICATE, 0, "Duplicate");
-        profiles.add(1, MENU_RENAME, 1, "Rename");
-        profiles.add(1, MENU_DELETE, 2, "Delete");
-        profiles.add(1, MENU_IMPORT, 3, "Import...");
-        profiles.add(1, MENU_EXPORT, 4, "Export");
+        Menu profiles = menu.addSubMenu(1, 0, 4, "Manage profile");
+        profiles.add(1, MENU_NEW, 0, "New profile");
+        profiles.add(1, MENU_DUPLICATE, 1, "Duplicate");
+        profiles.add(1, MENU_RENAME, 2, "Rename");
+        profiles.add(1, MENU_DELETE, 3, "Delete");
+        profiles.add(1, MENU_IMPORT, 4, "Import...");
+        profiles.add(1, MENU_EXPORT, 5, "Export");
         menu.add(2, MENU_OPACITY, 6, "Controls opacity...");
         if (!options.menuActions.isEmpty()) {
             Menu keys = menu.addSubMenu(3, 0, 7, "Game keys");
