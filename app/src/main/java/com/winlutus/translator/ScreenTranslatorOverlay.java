@@ -77,9 +77,14 @@ public final class ScreenTranslatorOverlay {
     private final BoxCanvasView canvasView;
     private final RegionSelectView regionView;
     private final LinearLayout toolbar;
+    private final TextView btnHandle;
+    private final LinearLayout menuGroup;
     private final TextView btnTranslate;
     private final TextView btnLive;
     private final TextView btnRegion;
+    private boolean menuExpanded = false;
+    private boolean toolbarPositioned = false;
+    private float savedCollapsedX = -1f;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final AtomicBoolean busy = new AtomicBoolean(false);
@@ -165,15 +170,66 @@ public final class ScreenTranslatorOverlay {
         toolbar = new LinearLayout(activity);
         toolbar.setOrientation(LinearLayout.HORIZONTAL);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        GradientDrawable barBg = new GradientDrawable();
-        barBg.setColor(0xCC181B20);
-        barBg.setCornerRadius(dp(18));
-        barBg.setStroke(dp(1), 0x55FFFFFF);
-        toolbar.setBackground(barBg);
-        toolbar.setPadding(dp(6), dp(4), dp(6), dp(4));
+        toolbar.setPadding(dp(4), dp(4), dp(4), dp(4));
+
+        btnHandle = new TextView(activity);
+        btnHandle.setText("文A");
+        btnHandle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        btnHandle.setTypeface(Typeface.DEFAULT_BOLD);
+        btnHandle.setTextColor(Color.WHITE);
+        btnHandle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        btnHandle.setLayoutParams(handleLp);
+
+        // Make the floating button draggable anywhere on screen; tapping toggles expand/retract
+        final float[] dragState = new float[5]; // downRawX, downRawY, startX, startY, moved(0/1)
+        final int touchSlop = dp(6);
+        btnHandle.setOnTouchListener((v, ev) -> {
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    dragState[0] = ev.getRawX();
+                    dragState[1] = ev.getRawY();
+                    dragState[2] = toolbar.getX();
+                    dragState[3] = toolbar.getY();
+                    dragState[4] = 0f;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = ev.getRawX() - dragState[0];
+                    float dy = ev.getRawY() - dragState[1];
+                    if (dragState[4] == 0f && Math.hypot(dx, dy) > touchSlop) {
+                        dragState[4] = 1f;
+                        savedCollapsedX = -1f;
+                    }
+                    if (dragState[4] != 0f) {
+                        int pw = overlayRoot.getWidth();
+                        int ph = overlayRoot.getHeight();
+                        int m = dp(6);
+                        float nx = Math.max(m, Math.min(Math.max(m, pw - toolbar.getWidth() - m), dragState[2] + dx));
+                        float ny = Math.max(m, Math.min(Math.max(m, ph - toolbar.getHeight() - m), dragState[3] + dy));
+                        toolbar.setX(nx);
+                        toolbar.setY(ny);
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (dragState[4] == 0f) {
+                        setMenuExpanded(!menuExpanded);
+                    }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    return true;
+            }
+            return false;
+        });
+
+        menuGroup = new LinearLayout(activity);
+        menuGroup.setOrientation(LinearLayout.HORIZONTAL);
+        menuGroup.setGravity(Gravity.CENTER_VERTICAL);
+        menuGroup.setPadding(dp(4), 0, dp(2), 0);
+        menuGroup.setVisibility(View.GONE);
 
         btnTranslate = makePillButton("Translate");
         btnTranslate.setOnClickListener(v -> {
+            setMenuExpanded(false);
             lastLuma = null;
             lastPeekLuma = null;
             pendingSettle = false;
@@ -187,6 +243,7 @@ public final class ScreenTranslatorOverlay {
 
         btnLive = makePillButton("Live");
         btnLive.setOnClickListener(v -> {
+            setMenuExpanded(false);
             liveMode = !liveMode;
             lastLuma = null;
             pendingSettle = false;
@@ -209,6 +266,7 @@ public final class ScreenTranslatorOverlay {
 
         btnRegion = makePillButton("Area");
         btnRegion.setOnClickListener(v -> {
+            setMenuExpanded(false);
             toolbar.setVisibility(View.GONE);
             regionView.open(cropRegion);
         });
@@ -216,14 +274,16 @@ public final class ScreenTranslatorOverlay {
         TextView btnClose = makePillButton("×");
         btnClose.setOnClickListener(v -> hide());
 
-        toolbar.addView(btnTranslate);
-        toolbar.addView(btnLive);
-        toolbar.addView(btnRegion);
-        toolbar.addView(btnClose);
+        menuGroup.addView(btnTranslate);
+        menuGroup.addView(btnLive);
+        menuGroup.addView(btnRegion);
+        menuGroup.addView(btnClose);
+
+        toolbar.addView(btnHandle);
+        toolbar.addView(menuGroup);
 
         FrameLayout.LayoutParams barLp = new FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        barLp.topMargin = dp(10);
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.START);
         overlayRoot.addView(toolbar, barLp);
 
         ViewGroup content = activity.findViewById(android.R.id.content);
@@ -275,7 +335,19 @@ public final class ScreenTranslatorOverlay {
         visible = true;
         overlayRoot.setVisibility(View.VISIBLE);
         overlayRoot.bringToFront();
+        setMenuExpanded(false);
         updateButtons();
+        if (!toolbarPositioned) {
+            overlayRoot.post(() -> {
+                int pw = overlayRoot.getWidth();
+                int tw = toolbar.getWidth();
+                if (pw > 0 && tw > 0) {
+                    toolbar.setX(Math.max(dp(10), (pw - tw) / 2f));
+                    toolbar.setY(dp(10));
+                    toolbarPositioned = true;
+                }
+            });
+        }
     }
 
     public void hide() {
@@ -284,6 +356,7 @@ public final class ScreenTranslatorOverlay {
         ui.removeCallbacks(liveTick);
         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
         regionView.setVisibility(View.GONE);
+        setMenuExpanded(false);
         toolbar.setVisibility(View.VISIBLE);
         overlayRoot.setVisibility(View.GONE);
         lastLuma = null;
@@ -313,7 +386,49 @@ public final class ScreenTranslatorOverlay {
         worker.shutdown();
     }
 
+    private void setMenuExpanded(boolean expanded) {
+        menuExpanded = expanded;
+        menuGroup.setVisibility(expanded ? View.VISIBLE : View.GONE);
+        updateButtons();
+        if (expanded) {
+            savedCollapsedX = toolbar.getX();
+            toolbar.post(this::clampToolbarToScreen);
+        }
+        else if (savedCollapsedX >= 0f) {
+            final float restoreX = savedCollapsedX;
+            savedCollapsedX = -1f;
+            toolbar.post(() -> {
+                toolbar.setX(restoreX);
+                clampToolbarToScreen();
+            });
+        }
+    }
+
+    private void clampToolbarToScreen() {
+        int pw = overlayRoot.getWidth();
+        int ph = overlayRoot.getHeight();
+        int tw = toolbar.getWidth();
+        int th = toolbar.getHeight();
+        if (pw <= 0 || ph <= 0 || tw <= 0 || th <= 0) return;
+        int m = dp(6);
+        float nx = Math.max(m, Math.min(Math.max(m, pw - tw - m), toolbar.getX()));
+        float ny = Math.max(m, Math.min(Math.max(m, ph - th - m), toolbar.getY()));
+        toolbar.setX(nx);
+        toolbar.setY(ny);
+    }
+
     private void updateButtons() {
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setColor(menuExpanded ? 0xDD181B20 : 0xAA181B20);
+        barBg.setCornerRadius(dp(21));
+        barBg.setStroke(dp(1), liveMode ? 0xCC00C8E0 : 0x55FFFFFF);
+        toolbar.setBackground(barBg);
+
+        GradientDrawable handleBg = new GradientDrawable();
+        handleBg.setShape(GradientDrawable.OVAL);
+        handleBg.setColor(liveMode ? 0xCC1E88E5 : (menuExpanded ? 0x44FFFFFF : 0x22FFFFFF));
+        btnHandle.setBackground(handleBg);
+
         stylePill(btnTranslate, false);
         stylePill(btnLive, liveMode);
         stylePill(btnRegion, cropRegion != null);
@@ -723,16 +838,25 @@ public final class ScreenTranslatorOverlay {
         int ovW = overlayRoot.getWidth();
         int menuExcludeX = ovW > 0 ? (ovW - dp(72)) : Integer.MAX_VALUE;
         int menuExcludeY = dp(72);
+        // Also exclude our own floating translator handle/toolbar so "文A" / pills are never OCR'd
+        boolean hasToolbarBounds = toolbar.getVisibility() == View.VISIBLE && toolbar.getWidth() > 0;
+        float tbL = toolbar.getX() - dp(4);
+        float tbT = toolbar.getY() - dp(4);
+        float tbR = toolbar.getX() + toolbar.getWidth() + dp(4);
+        float tbB = toolbar.getY() + toolbar.getHeight() + dp(4);
         List<MeikiOcrEngine.TextBlock> out = new ArrayList<>(blocks.size());
         for (MeikiOcrEngine.TextBlock b : blocks) {
             if (b.text == null) continue;
             String s = b.text.trim();
             if (s.isEmpty()) continue;
             if (requireCjk && !containsCjkOrKana(s)) continue;
-            // Skip OCR artifacts over our own top-right 3-dots menu button
+            // Skip OCR artifacts over our own top-right 3-dots menu button or floating translator button
             float scrLeft = (b.bounds.left + bmpOffX) * scaleX + viewOffX;
             float scrTop = (b.bounds.top + bmpOffY) * scaleY + viewOffY;
+            float scrCx = ((b.bounds.left + b.bounds.right) * 0.5f + bmpOffX) * scaleX + viewOffX;
+            float scrCy = ((b.bounds.top + b.bounds.bottom) * 0.5f + bmpOffY) * scaleY + viewOffY;
             if (scrLeft >= menuExcludeX && scrTop <= menuExcludeY) continue;
+            if (hasToolbarBounds && scrCx >= tbL && scrCx <= tbR && scrCy >= tbT && scrCy <= tbB) continue;
             out.add(b);
         }
         return out;
