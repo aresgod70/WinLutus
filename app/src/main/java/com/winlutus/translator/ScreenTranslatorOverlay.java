@@ -46,7 +46,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class ScreenTranslatorOverlay {
     private static final String TAG = "WinLutusTranslator";
-    private static final long LIVE_POLL_MS = 650L;
+    private static final long LIVE_POLL_MS = 400L;
     private static final int DIFF_W = 96;
     private static final int DIFF_H = 54;
     private static final float BLOCK_DIFF_THRESHOLD = 6.0f;
@@ -534,16 +534,11 @@ public final class ScreenTranslatorOverlay {
                 List<MeikiOcrEngine.TextBlock> blocks = runOcr(targetBmp, cfg);
                 blocks = filterBlocksForLanguage(blocks, cfg.sourceLang, offsetX, offsetY, scaleX, scaleY, viewOffX, viewOffY);
                 if (blocks.isEmpty()) {
-                    if (checkFrameDiff && canvasView.hasBoxes()) {
-                        // Require 2 consecutive empty frames in Live mode so brief screen flashes don't flicker boxes
-                        emptyLiveStreak++;
-                        if (emptyLiveStreak < 2) return;
-                    }
                     emptyLiveStreak = 0;
                     lastRenderedBoxes = Collections.emptyList();
                     ui.post(() -> {
                         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
-                        if (!checkFrameDiff) {
+                        if (!liveMode) {
                             Toast.makeText(activity, "No text detected", Toast.LENGTH_SHORT).show();
                         }
                     });
