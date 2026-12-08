@@ -47,10 +47,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class ScreenTranslatorOverlay {
     private static final String TAG = "WinLutusTranslator";
     private static final long LIVE_POLL_MS = 500L;
-    private static final long LIVE_SETTLE_POLL_MS = 150L;
+    private static final long LIVE_SETTLE_POLL_MS = 200L;
+    private static final int SETTLE_QUIET_TICKS = 2;
     private static final int DIFF_W = 96;
     private static final int DIFF_H = 54;
-    private static final float BLOCK_DIFF_THRESHOLD = 6.0f;
+    private static final float BLOCK_DIFF_THRESHOLD = 4.0f;
 
     public static final class TranslatedBox {
         final Rect rect;
@@ -91,8 +92,10 @@ public final class ScreenTranslatorOverlay {
     private Rect cropRegion = null; // in captureTarget coordinates, null = full screen
     private byte[] lastLuma = null;
     private boolean pendingSettle = false;
+    private int settleQuietCount = 0;
     private byte[] lastPeekLuma = null;
     private boolean peekPendingSettle = false;
+    private int peekQuietCount = 0;
     private List<TranslatedBox> lastRenderedBoxes = Collections.emptyList();
     private int emptyLiveStreak = 0;
 
@@ -157,7 +160,9 @@ public final class ScreenTranslatorOverlay {
             lastLuma = null;
             lastPeekLuma = null;
             pendingSettle = false;
+            settleQuietCount = 0;
             peekPendingSettle = false;
+            peekQuietCount = 0;
             lastRenderedBoxes = Collections.emptyList();
             runPass(false);
         });
@@ -167,8 +172,10 @@ public final class ScreenTranslatorOverlay {
             liveMode = !liveMode;
             lastLuma = null;
             pendingSettle = false;
+            settleQuietCount = 0;
             lastPeekLuma = null;
             peekPendingSettle = false;
+            peekQuietCount = 0;
             lastRenderedBoxes = Collections.emptyList();
             emptyLiveStreak = 0;
             updateButtons();
@@ -272,8 +279,10 @@ public final class ScreenTranslatorOverlay {
         overlayRoot.setVisibility(View.GONE);
         lastLuma = null;
         pendingSettle = false;
+        settleQuietCount = 0;
         lastPeekLuma = null;
         peekPendingSettle = false;
+        peekQuietCount = 0;
         lastRenderedBoxes = Collections.emptyList();
         emptyLiveStreak = 0;
         updateButtons();
@@ -383,9 +392,10 @@ public final class ScreenTranslatorOverlay {
         final int winW = overlayRoot.getWidth() > 0 ? overlayRoot.getWidth() : viewW;
         final int winH = overlayRoot.getHeight() > 0 ? overlayRoot.getHeight() : viewH;
 
-        // In Live mode when boxes are already shown, peek WITHOUT hiding canvasView first so
-        // static screens never flicker! Only do a clean hide-and-capture once a real change settles.
-        if (checkFrameDiff && canvasView.hasBoxes()) {
+        // In Live mode when boxes are already shown (or while waiting for a detected change to settle),
+        // peek WITHOUT hiding canvasView first. The moment a change is detected, clear the stale boxes
+        // immediately so the user doesn't see old text AND we get an unobstructed view of typewriter text.
+        if (checkFrameDiff && (canvasView.hasBoxes() || peekPendingSettle)) {
             final Bitmap peekBmp = Bitmap.createBitmap(DIFF_W, DIFF_H, Bitmap.Config.ARGB_8888);
             final Rect region = cropRegion;
             Rect srcRect = null;
@@ -408,16 +418,24 @@ public final class ScreenTranslatorOverlay {
                 peekBmp.recycle();
                 if (lastPeekLuma == null) {
                     lastPeekLuma = cur;
-                    peekPendingSettle = false;
+                    peekQuietCount = 0;
                     busy.set(false);
                     return;
                 }
                 float diff = maxBlockMeanAbsDiff(lastPeekLuma, cur);
-                // Because canvasView is 83% opaque over boxes, only ~17% of the underlying game pixels
-                // shine through, so a real text change shifts luma by ~2.0-4.0 while static frames are ~0.0.
-                if (diff >= 1.8f) {
-                    lastPeekLuma = cur;
+                // Through an 83%-opaque box use 1.8f; once boxes are hidden during settle use 2.5f
+                float thresh = canvasView.hasBoxes() ? 1.8f : 2.5f;
+                if (diff >= thresh) {
+                    // Hide stale translation immediately when text starts changing
+                    if (canvasView.hasBoxes()) {
+                        canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
+                        lastPeekLuma = null; // Re-baseline next tick without our boxes in the way
+                    }
+                    else {
+                        lastPeekLuma = cur;
+                    }
                     peekPendingSettle = true;
+                    peekQuietCount = 0;
                     busy.set(false);
                     if (liveMode) {
                         ui.removeCallbacks(liveTick);
@@ -429,8 +447,18 @@ public final class ScreenTranslatorOverlay {
                     busy.set(false);
                     return; // Completely static -> canvasView was NEVER hidden!
                 }
-                // Change settled -> perform ONE clean capture to OCR the new text
+                // Wait for SETTLE_QUIET_TICKS consecutive quiet ticks so typewriter text finishes drawing
+                peekQuietCount++;
+                if (peekQuietCount < SETTLE_QUIET_TICKS) {
+                    busy.set(false);
+                    if (liveMode) {
+                        ui.removeCallbacks(liveTick);
+                        ui.postDelayed(liveTick, LIVE_SETTLE_POLL_MS);
+                    }
+                    return;
+                }
                 peekPendingSettle = false;
+                peekQuietCount = 0;
                 lastPeekLuma = null;
                 captureWindowClean(window, winW, winH, false);
             };
@@ -530,11 +558,19 @@ public final class ScreenTranslatorOverlay {
                         float maxBlockDiff = maxBlockMeanAbsDiff(lastLuma, curLuma);
                         if (maxBlockDiff < BLOCK_DIFF_THRESHOLD) {
                             if (!pendingSettle) return; // unchanged screen, skip OCR
-                            pendingSettle = false;      // typewriter settled -> proceed to OCR!
+                            settleQuietCount++;
+                            if (settleQuietCount < SETTLE_QUIET_TICKS) return; // wait for typewriter to finish
+                            pendingSettle = false;
+                            settleQuietCount = 0;
                         }
                         else {
                             lastLuma = curLuma;
-                            pendingSettle = true;       // still changing -> wait one tick to settle
+                            pendingSettle = true;
+                            settleQuietCount = 0;
+                            // Hide stale translation immediately while new text is drawing
+                            if (canvasView.hasBoxes()) {
+                                ui.post(() -> canvasView.setBoxes(Collections.emptyList(), 1f, 1f));
+                            }
                             return;
                         }
                     }
@@ -545,6 +581,7 @@ public final class ScreenTranslatorOverlay {
                 else {
                     lastLuma = curLuma;
                     pendingSettle = false;
+                    settleQuietCount = 0;
                 }
 
                 TranslatorConfig cfg = TranslatorConfig.load();
