@@ -90,6 +90,8 @@ public final class ScreenTranslatorOverlay {
     private Rect cropRegion = null; // in captureTarget coordinates, null = full screen
     private byte[] lastLuma = null;
     private boolean pendingSettle = false;
+    private byte[] lastPeekLuma = null;
+    private boolean peekPendingSettle = false;
     private List<TranslatedBox> lastRenderedBoxes = Collections.emptyList();
     private int emptyLiveStreak = 0;
 
@@ -129,6 +131,8 @@ public final class ScreenTranslatorOverlay {
             cropRegion = rect;
             updateButtons();
             lastLuma = null;
+            lastPeekLuma = null;
+            peekPendingSettle = false;
             if (liveMode) runPass(false);
             else Toast.makeText(activity, rect != null ? "Region set" : "Region reset to full screen", Toast.LENGTH_SHORT).show();
         });
@@ -154,6 +158,8 @@ public final class ScreenTranslatorOverlay {
             liveMode = !liveMode;
             lastLuma = null;
             pendingSettle = false;
+            lastPeekLuma = null;
+            peekPendingSettle = false;
             lastRenderedBoxes = Collections.emptyList();
             emptyLiveStreak = 0;
             updateButtons();
@@ -172,6 +178,8 @@ public final class ScreenTranslatorOverlay {
             if (cropRegion != null) {
                 cropRegion = null;
                 lastLuma = null;
+                lastPeekLuma = null;
+                peekPendingSettle = false;
                 updateButtons();
                 Toast.makeText(activity, "Region reset to full screen", Toast.LENGTH_SHORT).show();
             }
@@ -255,6 +263,8 @@ public final class ScreenTranslatorOverlay {
         overlayRoot.setVisibility(View.GONE);
         lastLuma = null;
         pendingSettle = false;
+        lastPeekLuma = null;
+        peekPendingSettle = false;
         lastRenderedBoxes = Collections.emptyList();
         emptyLiveStreak = 0;
         updateButtons();
@@ -363,10 +373,75 @@ public final class ScreenTranslatorOverlay {
         }
         final int winW = overlayRoot.getWidth() > 0 ? overlayRoot.getWidth() : viewW;
         final int winH = overlayRoot.getHeight() > 0 ? overlayRoot.getHeight() : viewH;
+
+        // In Live mode when boxes are already shown, peek WITHOUT hiding canvasView first so
+        // static screens never flicker! Only do a clean hide-and-capture once a real change settles.
+        if (checkFrameDiff && canvasView.hasBoxes()) {
+            final Bitmap peekBmp = Bitmap.createBitmap(DIFF_W, DIFF_H, Bitmap.Config.ARGB_8888);
+            final Rect region = cropRegion;
+            Rect srcRect = null;
+            if (region != null && region.width() >= 4 && region.height() >= 4) {
+                int[] ovLoc = new int[2];
+                overlayRoot.getLocationInWindow(ovLoc);
+                int l = Math.max(0, region.left + ovLoc[0]);
+                int t = Math.max(0, region.top + ovLoc[1]);
+                int r = Math.min(winW + ovLoc[0], region.right + ovLoc[0]);
+                int b = Math.min(winH + ovLoc[1], region.bottom + ovLoc[1]);
+                if (r - l >= 4 && b - t >= 4) srcRect = new Rect(l, t, r, b);
+            }
+            PixelCopy.OnPixelCopyFinishedListener onPeek = result -> {
+                if (result != PixelCopy.SUCCESS) {
+                    peekBmp.recycle();
+                    busy.set(false);
+                    return;
+                }
+                byte[] cur = sampleLuma(peekBmp);
+                peekBmp.recycle();
+                if (lastPeekLuma == null) {
+                    lastPeekLuma = cur;
+                    peekPendingSettle = false;
+                    busy.set(false);
+                    return;
+                }
+                float diff = maxBlockMeanAbsDiff(lastPeekLuma, cur);
+                // Because canvasView is 83% opaque over boxes, a real text change underneath still shifts
+                // luma by >= 4.0, while subtle cursor pulses or outside-area animations stay below.
+                if (diff >= 4.5f) {
+                    lastPeekLuma = cur;
+                    peekPendingSettle = true;
+                    busy.set(false);
+                    return;
+                }
+                if (!peekPendingSettle) {
+                    busy.set(false);
+                    return; // Completely static -> canvasView was NEVER hidden!
+                }
+                // Change settled -> perform ONE clean capture to OCR the new text
+                peekPendingSettle = false;
+                lastPeekLuma = null;
+                captureWindowClean(window, winW, winH, false);
+            };
+            try {
+                if (srcRect != null) PixelCopy.request(window, srcRect, peekBmp, onPeek, ui);
+                else PixelCopy.request(window, peekBmp, onPeek, ui);
+            }
+            catch (Throwable t) {
+                peekBmp.recycle();
+                busy.set(false);
+            }
+            return;
+        }
+
+        lastPeekLuma = null;
+        peekPendingSettle = false;
+        captureWindowClean(window, winW, winH, checkFrameDiff);
+    }
+
+    private void captureWindowClean(Window window, int winW, int winH, boolean checkFrameDiff) {
         final float capScale = winW > 1280 ? (1280f / winW) : 1f;
         final int outW = Math.max(1, Math.round(winW * capScale));
         final int outH = Math.max(1, Math.round(winH * capScale));
-        // Hide only canvasView (not the toolbar pill) during window PixelCopy to avoid toolbar flicker
+        // Hide only canvasView (not the toolbar pill) during the single clean capture
         final boolean hadBoxes = canvasView.hasBoxes() && canvasView.getVisibility() == View.VISIBLE;
         if (hadBoxes) canvasView.setVisibility(View.INVISIBLE);
         overlayRoot.post(() -> {
