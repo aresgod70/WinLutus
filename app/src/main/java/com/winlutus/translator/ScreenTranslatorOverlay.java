@@ -2,6 +2,8 @@ package com.winlutus.translator;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -17,8 +19,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.text.Layout;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.StaticLayout;
 import android.text.TextPaint;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -31,6 +37,7 @@ import android.view.Window;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -89,13 +96,29 @@ public final class ScreenTranslatorOverlay {
     private final TextView btnLive;
     private final TextView btnRegion;
     private final TextView btnPrompt;
+    private final TextView btnRecords;
     private final TextView btnClearCtx;
     private final TextView btnClose;
     private boolean menuExpanded = false;
     private boolean toolbarPositioned = false;
     private float savedCollapsedX = -1f;
+    private float savedCollapsedY = -1f;
     private int menuCorner = 0; // 0=TopRight, 1=TopLeft, 2=BottomRight, 3=BottomLeft
     private volatile String gamePrompt = "";
+
+    private static final int MAX_RECORDS = 500;
+    private static final class TranslationRecord {
+        final int number;
+        final String source;
+        final String translated;
+        TranslationRecord(int number, String source, String translated) {
+            this.number = number;
+            this.source = source;
+            this.translated = translated;
+        }
+    }
+    private final List<TranslationRecord> translationRecords = new ArrayList<>();
+    private int nextRecordNumber = 1;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final AtomicBoolean busy = new AtomicBoolean(false);
@@ -186,8 +209,8 @@ public final class ScreenTranslatorOverlay {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         toolbar = new LinearLayout(activity);
-        toolbar.setOrientation(LinearLayout.HORIZONTAL);
-        toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setOrientation(LinearLayout.VERTICAL);
+        toolbar.setGravity(Gravity.CENTER_HORIZONTAL);
         toolbar.setPadding(dp(4), dp(4), dp(4), dp(4));
 
         btnHandle = new TextView(activity);
@@ -217,6 +240,7 @@ public final class ScreenTranslatorOverlay {
                     if (dragState[4] == 0f && Math.hypot(dx, dy) > touchSlop) {
                         dragState[4] = 1f;
                         savedCollapsedX = -1f;
+                        savedCollapsedY = -1f;
                     }
                     if (dragState[4] != 0f) {
                         int pw = overlayRoot.getWidth();
@@ -240,9 +264,9 @@ public final class ScreenTranslatorOverlay {
         });
 
         menuGroup = new LinearLayout(activity);
-        menuGroup.setOrientation(LinearLayout.HORIZONTAL);
-        menuGroup.setGravity(Gravity.CENTER_VERTICAL);
-        menuGroup.setPadding(dp(4), 0, dp(2), 0);
+        menuGroup.setOrientation(LinearLayout.VERTICAL);
+        menuGroup.setGravity(Gravity.CENTER_HORIZONTAL);
+        menuGroup.setPadding(0, dp(4), 0, dp(2));
         menuGroup.setVisibility(View.GONE);
 
         btnTranslate = makePillButton("Translate");
@@ -299,6 +323,12 @@ public final class ScreenTranslatorOverlay {
             showGamePromptDialog();
         });
 
+        btnRecords = makePillButton("Records");
+        btnRecords.setOnClickListener(v -> {
+            setMenuExpanded(false);
+            showRecordsDialog();
+        });
+
         btnClearCtx = makePillButton("Clear");
         btnClearCtx.setOnClickListener(v -> {
             setMenuExpanded(false);
@@ -316,6 +346,7 @@ public final class ScreenTranslatorOverlay {
         menuGroup.addView(btnLive);
         menuGroup.addView(btnRegion);
         menuGroup.addView(btnPrompt);
+        menuGroup.addView(btnRecords);
         menuGroup.addView(btnClearCtx);
         menuGroup.addView(btnClose);
 
@@ -406,6 +437,88 @@ public final class ScreenTranslatorOverlay {
         Toast.makeText(activity,
             text.isEmpty() ? "Game prompt cleared" : "Game prompt saved",
             Toast.LENGTH_SHORT).show();
+    }
+
+    private void recordTranslation(String source, String translated) {
+        if (translated == null || translated.trim().isEmpty()) return;
+        String src = source != null ? source.trim() : "";
+        String tr = translated.trim();
+        synchronized (translationRecords) {
+            if (!translationRecords.isEmpty()) {
+                TranslationRecord last = translationRecords.get(translationRecords.size() - 1);
+                if (last.source.equals(src) && last.translated.equals(tr)) return;
+            }
+            if (translationRecords.size() >= MAX_RECORDS) {
+                translationRecords.remove(0);
+            }
+            translationRecords.add(new TranslationRecord(nextRecordNumber++, src, tr));
+        }
+    }
+
+    private void showRecordsDialog() {
+        List<TranslationRecord> snapshot;
+        synchronized (translationRecords) {
+            snapshot = new ArrayList<>(translationRecords);
+        }
+
+        ScrollView scroll = new ScrollView(activity);
+        TextView tv = new TextView(activity);
+        int pad = dp(14);
+        tv.setPadding(pad, dp(10), pad, dp(10));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextIsSelectable(true);
+
+        final StringBuilder plainCopy = new StringBuilder();
+        if (snapshot.isEmpty()) {
+            tv.setText("No translations recorded yet.");
+            tv.setTextColor(0xAAFFFFFF);
+        }
+        else {
+            SpannableStringBuilder ssb = new SpannableStringBuilder();
+            for (int i = 0; i < snapshot.size(); i++) {
+                TranslationRecord rec = snapshot.get(i);
+                if (i > 0) ssb.append("\n\n");
+                int numStart = ssb.length();
+                ssb.append("#").append(String.valueOf(rec.number)).append("  ");
+                ssb.setSpan(new ForegroundColorSpan(0xFF4FC3F7), numStart, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                ssb.setSpan(new StyleSpan(Typeface.BOLD), numStart, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                ssb.append(rec.translated);
+                if (!rec.source.isEmpty() && !rec.source.equals(rec.translated)) {
+                    int srcStart = ssb.length();
+                    ssb.append("\n").append(rec.source);
+                    ssb.setSpan(new ForegroundColorSpan(0x99CCCCCC), srcStart, ssb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                if (plainCopy.length() > 0) plainCopy.append("\n");
+                plainCopy.append("#").append(rec.number).append(" ").append(rec.translated);
+            }
+            tv.setText(ssb);
+        }
+        scroll.addView(tv, new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+
+        AlertDialog dlg = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Translation Records (" + snapshot.size() + ")")
+            .setView(scroll)
+            .setPositiveButton("Close", null)
+            .setNeutralButton("Copy All", (d, w) -> {
+                if (plainCopy.length() == 0) return;
+                ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("WinLutus Translations", plainCopy.toString()));
+                    Toast.makeText(activity, "Copied " + snapshot.size() + " records", Toast.LENGTH_SHORT).show();
+                }
+            })
+            .setNegativeButton("Clear Log", (d, w) -> {
+                synchronized (translationRecords) {
+                    translationRecords.clear();
+                    nextRecordNumber = 1;
+                }
+                Toast.makeText(activity, "Records cleared", Toast.LENGTH_SHORT).show();
+            })
+            .create();
+        dlg.show();
     }
 
     /**
@@ -538,13 +651,17 @@ public final class ScreenTranslatorOverlay {
         updateButtons();
         if (expanded) {
             savedCollapsedX = toolbar.getX();
+            savedCollapsedY = toolbar.getY();
             toolbar.post(this::clampToolbarToScreen);
         }
-        else if (savedCollapsedX >= 0f) {
+        else if (savedCollapsedX >= 0f || savedCollapsedY >= 0f) {
             final float restoreX = savedCollapsedX;
+            final float restoreY = savedCollapsedY;
             savedCollapsedX = -1f;
+            savedCollapsedY = -1f;
             toolbar.post(() -> {
-                toolbar.setX(restoreX);
+                if (restoreX >= 0f) toolbar.setX(restoreX);
+                if (restoreY >= 0f) toolbar.setY(restoreY);
                 clampToolbarToScreen();
             });
         }
@@ -579,6 +696,7 @@ public final class ScreenTranslatorOverlay {
         stylePill(btnLive, liveMode);
         stylePill(btnRegion, cropRegion != null);
         stylePill(btnPrompt, gamePrompt != null && !gamePrompt.isEmpty());
+        stylePill(btnRecords, false);
         stylePill(btnClearCtx, false);
         stylePill(btnClose, false);
     }
@@ -588,11 +706,12 @@ public final class ScreenTranslatorOverlay {
         tv.setText(label);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tv.setTextColor(Color.WHITE);
-        tv.setPadding(dp(10), dp(4), dp(10), dp(4));
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(10), dp(5), dp(10), dp(5));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(2);
-        lp.rightMargin = dp(2);
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(3);
+        lp.bottomMargin = dp(2);
         tv.setLayoutParams(lp);
         return tv;
     }
@@ -976,6 +1095,9 @@ public final class ScreenTranslatorOverlay {
                     catch (Exception e) {
                         Log.w(TAG, "Translate failed: " + e.getMessage());
                         tr = b.text;
+                    }
+                    if (!tr.equals(b.text)) {
+                        recordTranslation(b.text, tr);
                     }
                     int sampledBg = sampleBoxBgColor(fullFrame, rects[i]);
                     int textCol = isLightColor(sampledBg) ? 0xFF14161A : Color.WHITE;
