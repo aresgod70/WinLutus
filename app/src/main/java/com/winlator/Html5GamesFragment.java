@@ -1075,8 +1075,6 @@ public class Html5GamesFragment extends BaseFileManagerFragment<Html5GamesFragme
         final Context context = getContext();
         PopupMenu listItemMenu = new PopupMenu(context, anchorView);
         Menu menu = listItemMenu.getMenu();
-        menu.add(0, 1, 0, R.string.run);
-        menu.add(0, 8, 0, R.string.native_game_select);
         menu.add(0, 9, 0, R.string.native_game_change_cover);
         if (game.hasCustomCover(context)) {
             menu.add(0, 10, 0, R.string.native_game_reset_cover);

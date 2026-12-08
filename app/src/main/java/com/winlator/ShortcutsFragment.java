@@ -1032,23 +1032,25 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
             Menu menu = listItemMenu.getMenu();
             if(shortcut.file.isDirectory()) {
                 menu.findItem(R.id.menu_item_settings).setVisible(false);
+                menu.findItem(R.id.menu_item_change_cover).setVisible(false);
+                menu.findItem(R.id.menu_item_reset_cover).setVisible(false);
                 menu.findItem(R.id.menu_item_export).setVisible(false);
                 menu.findItem(R.id.menu_item_import).setVisible(false);
             }
             else {
-                menu.add(0, MENU_CHANGE_COVER, 1, R.string.native_game_change_cover);
-                if (NativeCoverArt.hasCustomCover(NativeCoverArt.getShortcutCoversDir(context), NativeCoverArt.getShortcutCoverId(shortcut))) {
-                    menu.add(0, MENU_RESET_COVER, 2, R.string.native_game_reset_cover);
-                }
+                boolean hasCover = NativeCoverArt.hasCustomCover(
+                    NativeCoverArt.getShortcutCoversDir(context),
+                    NativeCoverArt.getShortcutCoverId(shortcut));
+                menu.findItem(R.id.menu_item_reset_cover).setVisible(hasCover);
             }
             listItemMenu.setOnMenuItemClickListener((menuItem) -> {
                 int itemId = menuItem.getItemId();
                 if (itemId == R.id.menu_item_settings) {
                     clearClipboard();
                     (new ShortcutSettingsDialog(ShortcutsFragment.this, shortcut)).show();
-                } else if (itemId == MENU_CHANGE_COVER) {
+                } else if (itemId == R.id.menu_item_change_cover) {
                     pickCustomCover(shortcut);
-                } else if (itemId == MENU_RESET_COVER) {
+                } else if (itemId == R.id.menu_item_reset_cover) {
                     resetCustomCover(shortcut);
                 } else if (itemId == R.id.menu_item_copy || itemId == R.id.menu_item_cut) {
                     instantiateClipboard(shortcut, itemId == R.id.menu_item_cut);
