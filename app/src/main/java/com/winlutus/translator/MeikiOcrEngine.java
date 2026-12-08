@@ -360,10 +360,18 @@ public final class MeikiOcrEngine implements Closeable {
                 // 1) Two short lines (<= 10 chars each, e.g. "はい"/"いいえ", even with punctuation/brackets)
                 //    are choices/menu rows, never a wrapped paragraph (wrapped line 1 is longer).
                 // 2) Short standalone labels (<= 12 chars without sentence punctuation).
+                // 3) Speaker name header (e.g. "エリル") directly above quoted dialogue ("「...」"/"『...』").
+                String prevTrim = prev.text.trim();
+                String curTrim = tb.text.trim();
                 boolean bothVeryShort = (lineCount == 1)
-                    && prev.text.trim().length() <= 10
-                    && tb.text.trim().length() <= 10;
-                boolean looksLikeMenuPair = bothVeryShort
+                    && prevTrim.length() <= 10
+                    && curTrim.length() <= 10;
+                boolean speakerBeforeQuote = (lineCount == 1)
+                    && prevTrim.length() <= 12
+                    && prevTrim.indexOf('「') < 0 && prevTrim.indexOf('『') < 0
+                    && prevTrim.indexOf('。') < 0 && prevTrim.indexOf('！') < 0 && prevTrim.indexOf('？') < 0
+                    && (curTrim.startsWith("「") || curTrim.startsWith("『") || curTrim.startsWith("（"));
+                boolean looksLikeMenuPair = bothVeryShort || speakerBeforeQuote
                     || (isShortMenuLabel(prev.text, minH, prev.bounds.width())
                         && isShortMenuLabel(tb.text, minH, tb.bounds.width()));
                 boolean sameLeftCol = Math.abs(prev.bounds.left - tb.bounds.left) <= minH * 2.0f;
