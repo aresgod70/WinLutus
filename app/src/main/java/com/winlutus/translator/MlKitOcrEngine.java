@@ -51,16 +51,29 @@ public final class MlKitOcrEngine implements Closeable {
         try {
             InputImage image = InputImage.fromBitmap(bitmap, 0);
             Text result = Tasks.await(recognizer.process(image), 10, TimeUnit.SECONDS);
-            List<MeikiOcrEngine.TextBlock> blocks = new ArrayList<>();
+            List<MeikiOcrEngine.TextBlock> lines = new ArrayList<>();
             for (Text.TextBlock b : result.getTextBlocks()) {
-                String txt = b.getText().replace('\n', ' ').trim();
-                Rect box = b.getBoundingBox();
-                if (!txt.isEmpty() && box != null && box.width() > 2 && box.height() > 2) {
-                    boolean vertical = box.height() > box.width() * 1.4f;
-                    blocks.add(new MeikiOcrEngine.TextBlock(new Rect(box), txt, vertical));
+                List<Text.Line> blockLines = b.getLines();
+                if (blockLines != null && !blockLines.isEmpty()) {
+                    for (Text.Line line : blockLines) {
+                        String txt = line.getText().replace('\n', ' ').trim();
+                        Rect box = line.getBoundingBox();
+                        if (!txt.isEmpty() && box != null && box.width() > 2 && box.height() > 2) {
+                            boolean vertical = box.height() > box.width() * 1.4f;
+                            lines.add(new MeikiOcrEngine.TextBlock(new Rect(box), txt, vertical));
+                        }
+                    }
+                }
+                else {
+                    String txt = b.getText().replace('\n', ' ').trim();
+                    Rect box = b.getBoundingBox();
+                    if (!txt.isEmpty() && box != null && box.width() > 2 && box.height() > 2) {
+                        boolean vertical = box.height() > box.width() * 1.4f;
+                        lines.add(new MeikiOcrEngine.TextBlock(new Rect(box), txt, vertical));
+                    }
                 }
             }
-            return blocks;
+            return MeikiOcrEngine.groupNearbyLines(lines);
         }
         catch (Exception e) {
             return Collections.emptyList();

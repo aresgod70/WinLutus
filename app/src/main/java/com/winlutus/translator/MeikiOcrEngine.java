@@ -332,7 +332,7 @@ public final class MeikiOcrEngine implements Closeable {
     }
 
     /** Groups adjacent horizontal dialogue lines into coherent paragraphs so translation has full sentence context. */
-    private static List<TextBlock> groupNearbyLines(List<TextBlock> lines) {
+    static List<TextBlock> groupNearbyLines(List<TextBlock> lines) {
         if (lines.size() <= 1) return lines;
         List<TextBlock> horiz = new ArrayList<>();
         List<TextBlock> vert = new ArrayList<>();
