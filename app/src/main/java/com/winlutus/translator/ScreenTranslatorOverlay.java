@@ -821,10 +821,10 @@ public final class ScreenTranslatorOverlay {
                                 if (!pendingSettle) settleStartMs = now;
                                 pendingSettle = true;
                                 settleQuietCount = 0;
-                                // Hide stale translation immediately while new text is drawing
-                                if (canvasView.hasBoxes()) {
-                                    ui.post(() -> canvasView.setBoxes(Collections.emptyList(), 1f, 1f));
-                                }
+                                // Do NOT clear canvasView here on SurfaceView: PixelCopy reads the raw
+                                // game surface underneath our overlay, so keeping boxes visible prevents
+                                // idle animations / blinking sprites from flashing unchanged translations.
+                                // Old boxes are cleared right before translating once OCR confirms text changed.
                                 return;
                             }
                         }
