@@ -46,7 +46,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class ScreenTranslatorOverlay {
     private static final String TAG = "WinLutusTranslator";
-    private static final long LIVE_POLL_MS = 400L;
+    private static final long LIVE_POLL_MS = 500L;
     private static final int DIFF_W = 96;
     private static final int DIFF_H = 54;
     private static final float BLOCK_DIFF_THRESHOLD = 6.0f;
