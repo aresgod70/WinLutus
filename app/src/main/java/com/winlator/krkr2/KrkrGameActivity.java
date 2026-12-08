@@ -330,8 +330,8 @@ public class KrkrGameActivity extends SDLActivity {
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
                 new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setMessage(R.string.html5_exit_game)
-                    .setPositiveButton(android.R.string.ok, (d, w) -> exitGame())
-                    .setNegativeButton(android.R.string.cancel, (d, w) -> hideSystemUI())
+                    .setPositiveButton("OK", (d, w) -> exitGame())
+                    .setNegativeButton("Cancel", (d, w) -> hideSystemUI())
                     .setOnCancelListener((d) -> hideSystemUI())
                     .show();
             }
@@ -434,7 +434,7 @@ public class KrkrGameActivity extends SDLActivity {
 
         if (mode == DIALOG_MENU && buttons != null && buttons.length > 0) {
             builder.setItems(buttons, (d, which) -> completeDialog(session, which, ""));
-            builder.setNegativeButton(android.R.string.cancel, (d, w) -> completeDialog(session, -1, ""));
+            builder.setNegativeButton("Cancel", (d, w) -> completeDialog(session, -1, ""));
             showTrackedDialog(session, builder);
             return;
         }
@@ -463,7 +463,7 @@ public class KrkrGameActivity extends SDLActivity {
             if (text != null && !text.isEmpty()) builder.setMessage(text);
         }
 
-        String[] labels = (buttons != null && buttons.length > 0) ? buttons : new String[]{getString(android.R.string.ok)};
+        String[] labels = (buttons != null && buttons.length > 0) ? buttons : new String[]{getString(R.string.ok)};
         if (labels.length >= 1) {
             builder.setPositiveButton(labels[0], (d, w) -> completeDialog(session, 0, inputField != null ? inputField.getText().toString() : ""));
         }
@@ -495,7 +495,7 @@ public class KrkrGameActivity extends SDLActivity {
 
         AlertDialog.Builder builder = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(title != null && !title.isEmpty() ? title : folder.getName())
-            .setNegativeButton(android.R.string.cancel, (d, w) -> completeDialog(session, -1, ""));
+            .setNegativeButton("Cancel", (d, w) -> completeDialog(session, -1, ""));
 
         final EditText nameInput;
         if (save) {
@@ -504,7 +504,7 @@ public class KrkrGameActivity extends SDLActivity {
             nameInput.setText(initialName != null ? initialName : "");
             nameInput.setTextColor(0xFFFAFAFA);
             builder.setView(nameInput);
-            builder.setPositiveButton(android.R.string.ok, (d, w) -> {
+            builder.setPositiveButton("OK", (d, w) -> {
                 String val = nameInput.getText().toString().trim();
                 if (!val.isEmpty() && !val.contains("/") && !val.equals(".") && !val.equals("..")) {
                     completeDialog(session, 0, new File(folder, val).getAbsolutePath());

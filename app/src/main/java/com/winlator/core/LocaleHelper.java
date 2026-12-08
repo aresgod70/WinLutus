@@ -24,15 +24,13 @@ public class LocaleHelper {
     }
 
     public static Context setSystemLocale(Context context) {
-        SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
-        int index = preferences.getInt("lc_index", -1);
-
-        if (index < 0 || index >= supportedLocales.length) return context;
-        Locale locale = new Locale(supportedLocales[index].substring(0, 2));
+        // Force English (en_US) across the app so Chinese ROM tablets never leak Chinese framework strings
+        Locale locale = Locale.US;
         Locale.setDefault(locale);
 
-        Configuration configuration = context.getResources().getConfiguration();
+        Configuration configuration = new Configuration(context.getResources().getConfiguration());
         configuration.setLocale(locale);
+        configuration.setLocales(new LocaleList(locale));
         configuration.setLayoutDirection(locale);
         return context.createConfigurationContext(configuration);
     }

@@ -233,8 +233,8 @@ public class MkxpGameActivity extends SDLActivity {
             if (event.getAction() == KeyEvent.ACTION_UP) {
                 new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setMessage(R.string.html5_exit_game)
-                    .setPositiveButton(android.R.string.ok, (d, w) -> exitGame())
-                    .setNegativeButton(android.R.string.cancel, (d, w) -> hideSystemUI())
+                    .setPositiveButton("OK", (d, w) -> exitGame())
+                    .setNegativeButton("Cancel", (d, w) -> hideSystemUI())
                     .setOnDismissListener((d) -> hideSystemUI())
                     .show();
             }
@@ -327,7 +327,7 @@ public class MkxpGameActivity extends SDLActivity {
                 }
             }
             else {
-                builder.setPositiveButton(android.R.string.ok, (d, w) -> {
+                builder.setPositiveButton("OK", (d, w) -> {
                     synchronized (lock) {
                         result[0] = 0;
                         done[0] = true;

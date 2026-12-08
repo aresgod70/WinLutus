@@ -749,7 +749,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
                 dialog.dismiss();
                 setDesktopResolution(sizes.get(which));
             })
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton(R.string.cancel, null)
             .create();
         dlg.show();
         if (dlg.getListView() != null) {

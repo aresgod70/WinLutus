@@ -234,7 +234,7 @@ final class ElementSettingsDialog {
 
         dialog[0] = new AlertDialog.Builder(context, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setView(scroll)
-            .setPositiveButton(android.R.string.ok, null)
+            .setPositiveButton("OK", null)
             .create();
         dialog[0].show();
     }

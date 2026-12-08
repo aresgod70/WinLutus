@@ -544,14 +544,14 @@ public final class ControlsOverlay {
         if (current == null) return;
         new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setMessage("Delete profile \"" + current.getName() + "\"?")
-            .setPositiveButton(android.R.string.ok, (d, w) -> {
+            .setPositiveButton("OK", (d, w) -> {
                 manager.removeProfile(current);
                 ArrayList<ControlsProfile> profiles = manager.getProfiles();
                 controlsView.setProfile(profiles.isEmpty() ? null : profiles.get(0));
                 if (controlsView.getProfile() != null) prefs.edit().putInt(key("profile"), controlsView.getProfile().id).apply();
                 controlsView.invalidate();
             })
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton("Cancel", null)
             .show();
     }
 
@@ -592,7 +592,7 @@ public final class ControlsOverlay {
                 prefs.edit().putFloat("opacity", controlsView.getOverlayOpacity()).apply();
             }
         });
-        new AlertDialog.Builder(themed, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Controls opacity").setView(bar).setPositiveButton(android.R.string.ok, null).show();
+        new AlertDialog.Builder(themed, android.R.style.Theme_DeviceDefault_Dialog_Alert).setTitle("Controls opacity").setView(bar).setPositiveButton("OK", null).show();
     }
 
     private interface NameCallback {
@@ -608,11 +608,11 @@ public final class ControlsOverlay {
         new AlertDialog.Builder(themed, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(title)
             .setView(input)
-            .setPositiveButton(android.R.string.ok, (d, w) -> {
+            .setPositiveButton("OK", (d, w) -> {
                 String name = input.getText().toString().trim();
                 if (!name.isEmpty()) callback.onName(name);
             })
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton("Cancel", null)
             .show();
     }
 
