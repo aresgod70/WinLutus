@@ -54,10 +54,11 @@ public final class ScreenTranslatorOverlay {
     private static final long LIVE_POLL_MS = 500L;
     private static final long LIVE_SETTLE_POLL_MS = 200L;
     private static final int SETTLE_QUIET_TICKS = 2;
-    private static final long MAX_SETTLE_WAIT_MS = 900L;
+    private static final long MAX_SETTLE_WAIT_MS = 2200L;
     private static final int DIFF_W = 96;
     private static final int DIFF_H = 54;
     private static final float BLOCK_DIFF_THRESHOLD = 4.0f;
+    private static final float BLOCK_SETTLE_THRESHOLD = 1.8f;
 
     public static final class TranslatedBox {
         final Rect rect;
@@ -674,8 +675,12 @@ public final class ScreenTranslatorOverlay {
                     busy.set(false);
                     return;
                 }
-                // Through an 83%-opaque box use 1.8f; once boxes are hidden during settle use 2.5f
-                float thresh = canvasView.hasBoxes() ? 1.8f : 2.5f;
+                // Idle: 1.8f through 83%-opaque box (2.5f if hidden).
+                // Once settling (typewriter in progress): use 0.7f through box / 1.8f if hidden so
+                // every new character chunk resets the quiet counter until text finishes drawing.
+                float thresh = peekPendingSettle
+                    ? (canvasView.hasBoxes() ? 0.7f : 1.8f)
+                    : (canvasView.hasBoxes() ? 1.8f : 2.5f);
                 long[] changedOut = new long[1];
                 float diff = maxBlockMeanAbsDiffMasked(lastPeekLuma, cur, noisyPeekMask, thresh, changedOut);
                 long now = System.currentTimeMillis();
@@ -824,7 +829,8 @@ public final class ScreenTranslatorOverlay {
                     if (lastLuma != null) {
                         float maxBlockDiff = maxBlockMeanAbsDiff(lastLuma, curLuma);
                         long now = System.currentTimeMillis();
-                        if (maxBlockDiff < BLOCK_DIFF_THRESHOLD) {
+                        float diffThresh = pendingSettle ? BLOCK_SETTLE_THRESHOLD : BLOCK_DIFF_THRESHOLD;
+                        if (maxBlockDiff < diffThresh) {
                             if (!pendingSettle) return; // unchanged screen, skip OCR
                             settleQuietCount++;
                             if (settleQuietCount < SETTLE_QUIET_TICKS && (now - settleStartMs) < MAX_SETTLE_WAIT_MS) return;
