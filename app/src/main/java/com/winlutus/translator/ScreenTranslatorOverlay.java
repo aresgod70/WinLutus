@@ -49,6 +49,7 @@ public final class ScreenTranslatorOverlay {
     private static final long LIVE_POLL_MS = 500L;
     private static final long LIVE_SETTLE_POLL_MS = 200L;
     private static final int SETTLE_QUIET_TICKS = 2;
+    private static final long MAX_SETTLE_WAIT_MS = 900L;
     private static final int DIFF_W = 96;
     private static final int DIFF_H = 54;
     private static final float BLOCK_DIFF_THRESHOLD = 4.0f;
@@ -93,9 +94,11 @@ public final class ScreenTranslatorOverlay {
     private byte[] lastLuma = null;
     private boolean pendingSettle = false;
     private int settleQuietCount = 0;
+    private long settleStartMs = 0L;
     private byte[] lastPeekLuma = null;
     private boolean peekPendingSettle = false;
     private int peekQuietCount = 0;
+    private long peekSettleStartMs = 0L;
     private List<TranslatedBox> lastRenderedBoxes = Collections.emptyList();
     private int emptyLiveStreak = 0;
 
@@ -425,7 +428,17 @@ public final class ScreenTranslatorOverlay {
                 float diff = maxBlockMeanAbsDiff(lastPeekLuma, cur);
                 // Through an 83%-opaque box use 1.8f; once boxes are hidden during settle use 2.5f
                 float thresh = canvasView.hasBoxes() ? 1.8f : 2.5f;
+                long now = System.currentTimeMillis();
                 if (diff >= thresh) {
+                    // Cap settle wait so continuously pulsing menu cursors / animations still translate!
+                    if (peekPendingSettle && (now - peekSettleStartMs) >= MAX_SETTLE_WAIT_MS) {
+                        peekPendingSettle = false;
+                        peekQuietCount = 0;
+                        peekSettleStartMs = 0L;
+                        lastPeekLuma = null;
+                        captureWindowClean(window, winW, winH, false);
+                        return;
+                    }
                     // Hide stale translation immediately when text starts changing
                     if (canvasView.hasBoxes()) {
                         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
@@ -434,6 +447,7 @@ public final class ScreenTranslatorOverlay {
                     else {
                         lastPeekLuma = cur;
                     }
+                    if (!peekPendingSettle) peekSettleStartMs = now;
                     peekPendingSettle = true;
                     peekQuietCount = 0;
                     busy.set(false);
@@ -449,7 +463,7 @@ public final class ScreenTranslatorOverlay {
                 }
                 // Wait for SETTLE_QUIET_TICKS consecutive quiet ticks so typewriter text finishes drawing
                 peekQuietCount++;
-                if (peekQuietCount < SETTLE_QUIET_TICKS) {
+                if (peekQuietCount < SETTLE_QUIET_TICKS && (now - peekSettleStartMs) < MAX_SETTLE_WAIT_MS) {
                     busy.set(false);
                     if (liveMode) {
                         ui.removeCallbacks(liveTick);
@@ -459,6 +473,7 @@ public final class ScreenTranslatorOverlay {
                 }
                 peekPendingSettle = false;
                 peekQuietCount = 0;
+                peekSettleStartMs = 0L;
                 lastPeekLuma = null;
                 captureWindowClean(window, winW, winH, false);
             };
@@ -556,22 +571,33 @@ public final class ScreenTranslatorOverlay {
                 if (checkFrameDiff) {
                     if (lastLuma != null) {
                         float maxBlockDiff = maxBlockMeanAbsDiff(lastLuma, curLuma);
+                        long now = System.currentTimeMillis();
                         if (maxBlockDiff < BLOCK_DIFF_THRESHOLD) {
                             if (!pendingSettle) return; // unchanged screen, skip OCR
                             settleQuietCount++;
-                            if (settleQuietCount < SETTLE_QUIET_TICKS) return; // wait for typewriter to finish
+                            if (settleQuietCount < SETTLE_QUIET_TICKS && (now - settleStartMs) < MAX_SETTLE_WAIT_MS) return;
                             pendingSettle = false;
                             settleQuietCount = 0;
+                            settleStartMs = 0L;
                         }
                         else {
                             lastLuma = curLuma;
-                            pendingSettle = true;
-                            settleQuietCount = 0;
-                            // Hide stale translation immediately while new text is drawing
-                            if (canvasView.hasBoxes()) {
-                                ui.post(() -> canvasView.setBoxes(Collections.emptyList(), 1f, 1f));
+                            if (pendingSettle && (now - settleStartMs) >= MAX_SETTLE_WAIT_MS) {
+                                // Cap settle wait so pulsing cursors / animated menus still translate
+                                pendingSettle = false;
+                                settleQuietCount = 0;
+                                settleStartMs = 0L;
                             }
-                            return;
+                            else {
+                                if (!pendingSettle) settleStartMs = now;
+                                pendingSettle = true;
+                                settleQuietCount = 0;
+                                // Hide stale translation immediately while new text is drawing
+                                if (canvasView.hasBoxes()) {
+                                    ui.post(() -> canvasView.setBoxes(Collections.emptyList(), 1f, 1f));
+                                }
+                                return;
+                            }
                         }
                     }
                     else {
@@ -582,6 +608,7 @@ public final class ScreenTranslatorOverlay {
                     lastLuma = curLuma;
                     pendingSettle = false;
                     settleQuietCount = 0;
+                    settleStartMs = 0L;
                 }
 
                 TranslatorConfig cfg = TranslatorConfig.load();
