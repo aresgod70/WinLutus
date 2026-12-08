@@ -76,6 +76,48 @@ public final class TranslatorConfig {
         return new File(getBaseDir(), "game_prompts.json");
     }
 
+    public static File getTranslationRecordsDir() {
+        return new File(Environment.getExternalStorageDirectory(), "Winlutus/translation");
+    }
+
+    public static File getTranslationRecordFile(String gameDisplayName, String gameKey) {
+        String name = (gameDisplayName != null && !gameDisplayName.trim().isEmpty())
+            ? gameDisplayName.trim()
+            : normalizeGameKey(gameKey);
+        if (name == null || name.isEmpty() || "This Game".equals(name)) name = "game";
+        String safe = name.replaceAll("[\\\\/:*?\"<>|\\r\\n]+", "_").trim();
+        if (safe.isEmpty()) safe = "game";
+        return new File(getTranslationRecordsDir(), safe + ".txt");
+    }
+
+    public static int countTranslationRecords(File file) {
+        if (file == null || !file.isFile()) return 0;
+        int count = 0;
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (!line.trim().isEmpty()) count++;
+            }
+        }
+        catch (Exception ignored) {}
+        return count;
+    }
+
+    public static void appendTranslationRecord(File file, int number, String translated) {
+        if (file == null || translated == null) return;
+        String clean = translated.replace('\r', ' ').replace('\n', ' ').trim();
+        if (clean.isEmpty()) return;
+        try {
+            File dir = file.getParentFile();
+            if (dir != null && !dir.isDirectory()) dir.mkdirs();
+            String entry = number + ". " + clean + "\n";
+            try (FileOutputStream fos = new FileOutputStream(file, true)) {
+                fos.write(entry.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        catch (Exception ignored) {}
+    }
+
     private static final Pattern TRAILING_GAME_CODE =
         Pattern.compile("(?:^|[\\s_\\-\\[\\(])([A-Za-z]{1,4}\\d{3,})[\\]\\)]?$");
 

@@ -119,6 +119,8 @@ public final class ScreenTranslatorOverlay {
     }
     private final List<TranslationRecord> translationRecords = new ArrayList<>();
     private int nextRecordNumber = 1;
+    private volatile boolean recordingEnabled = false;
+    private java.io.File recordFile = null;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final AtomicBoolean busy = new AtomicBoolean(false);
@@ -323,10 +325,29 @@ public final class ScreenTranslatorOverlay {
             showGamePromptDialog();
         });
 
-        btnRecords = makePillButton("Records");
+        btnRecords = makePillButton("Record");
         btnRecords.setOnClickListener(v -> {
             setMenuExpanded(false);
+            recordingEnabled = !recordingEnabled;
+            if (recordingEnabled) {
+                recordFile = TranslatorConfig.getTranslationRecordFile(gameDisplayName, gameKey);
+                java.io.File dir = recordFile.getParentFile();
+                if (dir != null && !dir.isDirectory()) dir.mkdirs();
+                synchronized (translationRecords) {
+                    int existing = TranslatorConfig.countTranslationRecords(recordFile);
+                    if (existing >= nextRecordNumber) nextRecordNumber = existing + 1;
+                }
+                Toast.makeText(activity, "Recording: Winlutus/translation/" + recordFile.getName(), Toast.LENGTH_SHORT).show();
+            }
+            else {
+                Toast.makeText(activity, "Recording stopped", Toast.LENGTH_SHORT).show();
+            }
+            updateButtons();
+        });
+        btnRecords.setOnLongClickListener(v -> {
+            setMenuExpanded(false);
             showRecordsDialog();
+            return true;
         });
 
         btnClearCtx = makePillButton("Clear");
@@ -440,9 +461,11 @@ public final class ScreenTranslatorOverlay {
     }
 
     private void recordTranslation(String source, String translated) {
+        if (!recordingEnabled) return;
         if (translated == null || translated.trim().isEmpty()) return;
         String src = source != null ? source.trim() : "";
         String tr = translated.trim();
+        int num;
         synchronized (translationRecords) {
             if (!translationRecords.isEmpty()) {
                 TranslationRecord last = translationRecords.get(translationRecords.size() - 1);
@@ -451,8 +474,15 @@ public final class ScreenTranslatorOverlay {
             if (translationRecords.size() >= MAX_RECORDS) {
                 translationRecords.remove(0);
             }
-            translationRecords.add(new TranslationRecord(nextRecordNumber++, src, tr));
+            num = nextRecordNumber++;
+            translationRecords.add(new TranslationRecord(num, src, tr));
         }
+        java.io.File f = recordFile;
+        if (f == null) {
+            f = TranslatorConfig.getTranslationRecordFile(gameDisplayName, gameKey);
+            recordFile = f;
+        }
+        TranslatorConfig.appendTranslationRecord(f, num, tr);
     }
 
     private void showRecordsDialog() {
@@ -721,7 +751,7 @@ public final class ScreenTranslatorOverlay {
         stylePill(btnLive, liveMode);
         stylePill(btnRegion, cropRegion != null);
         stylePill(btnPrompt, gamePrompt != null && !gamePrompt.isEmpty());
-        stylePill(btnRecords, false);
+        stylePill(btnRecords, recordingEnabled);
         stylePill(btnClearCtx, false);
         stylePill(btnClose, false);
     }
