@@ -46,18 +46,20 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class ScreenTranslatorOverlay {
     private static final String TAG = "WinLutusTranslator";
-    private static final long LIVE_POLL_MS = 500L;
+    private static final long LIVE_POLL_MS = 650L;
     private static final int DIFF_W = 96;
     private static final int DIFF_H = 54;
-    private static final float BLOCK_DIFF_THRESHOLD = 3.0f;
+    private static final float BLOCK_DIFF_THRESHOLD = 6.0f;
 
     public static final class TranslatedBox {
         final Rect rect;
+        final String sourceText;
         final String text;
         final int bgColor;
         final int textColor;
-        TranslatedBox(Rect rect, String text, int bgColor, int textColor) {
+        TranslatedBox(Rect rect, String sourceText, String text, int bgColor, int textColor) {
             this.rect = rect;
+            this.sourceText = sourceText;
             this.text = text;
             this.bgColor = bgColor;
             this.textColor = textColor;
@@ -88,7 +90,7 @@ public final class ScreenTranslatorOverlay {
     private Rect cropRegion = null; // in captureTarget coordinates, null = full screen
     private byte[] lastLuma = null;
     private boolean pendingSettle = false;
-    private String lastOcrSignature = null;
+    private List<TranslatedBox> lastRenderedBoxes = Collections.emptyList();
     private int emptyLiveStreak = 0;
 
     private final Runnable liveTick = new Runnable() {
@@ -152,7 +154,7 @@ public final class ScreenTranslatorOverlay {
             liveMode = !liveMode;
             lastLuma = null;
             pendingSettle = false;
-            lastOcrSignature = null;
+            lastRenderedBoxes = Collections.emptyList();
             emptyLiveStreak = 0;
             updateButtons();
             ui.removeCallbacks(liveTick);
@@ -253,7 +255,7 @@ public final class ScreenTranslatorOverlay {
         overlayRoot.setVisibility(View.GONE);
         lastLuma = null;
         pendingSettle = false;
-        lastOcrSignature = null;
+        lastRenderedBoxes = Collections.emptyList();
         emptyLiveStreak = 0;
         updateButtons();
     }
@@ -463,7 +465,7 @@ public final class ScreenTranslatorOverlay {
                         if (emptyLiveStreak < 2) return;
                     }
                     emptyLiveStreak = 0;
-                    lastOcrSignature = null;
+                    lastRenderedBoxes = Collections.emptyList();
                     ui.post(() -> {
                         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
                         if (!checkFrameDiff) {
@@ -473,16 +475,6 @@ public final class ScreenTranslatorOverlay {
                     return;
                 }
                 emptyLiveStreak = 0;
-
-                StringBuilder sigBuilder = new StringBuilder();
-                for (MeikiOcrEngine.TextBlock b : blocks) {
-                    sigBuilder.append(b.text).append('\n');
-                }
-                String ocrSig = sigBuilder.toString();
-                if (checkFrameDiff && ocrSig.equals(lastOcrSignature) && canvasView.hasBoxes()) {
-                    return; // Text unchanged (e.g. background animation) -> keep current overlay
-                }
-                lastOcrSignature = ocrSig;
 
                 if (TranslatorConfig.isLocalLlmBackend(cfg.backend)) {
                     MnnLlmModels.ModelSpec spec = MnnLlmModels.forBackend(cfg.backend);
@@ -495,7 +487,20 @@ public final class ScreenTranslatorOverlay {
                 }
                 if (translator == null) translator = new TextTranslator(cfg, activity.getCacheDir());
                 List<TranslatedBox> out = new ArrayList<>(blocks.size());
+                int reusedCount = 0;
                 for (MeikiOcrEngine.TextBlock b : blocks) {
+                    Rect r = new Rect(
+                        b.bounds.left + offsetX,
+                        b.bounds.top + offsetY,
+                        b.bounds.right + offsetX,
+                        b.bounds.bottom + offsetY
+                    );
+                    TranslatedBox existing = checkFrameDiff ? findMatchingBox(lastRenderedBoxes, r, b.text) : null;
+                    if (existing != null) {
+                        out.add(existing);
+                        reusedCount++;
+                        continue;
+                    }
                     String tr;
                     try {
                         tr = translator.translate(b.text);
@@ -504,17 +509,16 @@ public final class ScreenTranslatorOverlay {
                         Log.w(TAG, "Translate failed: " + e.getMessage());
                         tr = b.text;
                     }
-                    Rect r = new Rect(
-                        b.bounds.left + offsetX,
-                        b.bounds.top + offsetY,
-                        b.bounds.right + offsetX,
-                        b.bounds.bottom + offsetY
-                    );
                     int sampledBg = sampleBoxBgColor(fullFrame, r);
                     int textCol = isLightColor(sampledBg) ? 0xFF14161A : Color.WHITE;
-                    out.add(new TranslatedBox(r, tr, sampledBg, textCol));
+                    out.add(new TranslatedBox(r, b.text, tr, sampledBg, textCol));
                 }
 
+                // If every box matched an already-rendered box in Live mode, keep overlay completely static
+                if (checkFrameDiff && reusedCount == out.size() && out.size() == lastRenderedBoxes.size() && canvasView.hasBoxes()) {
+                    return;
+                }
+                lastRenderedBoxes = out;
                 ui.post(() -> canvasView.setBoxes(out, scaleX, scaleY, viewOffX, viewOffY));
             }
             catch (Throwable t) {
@@ -626,6 +630,64 @@ public final class ScreenTranslatorOverlay {
         int g = (color >>> 8) & 0xff;
         int b = color & 0xff;
         return (r * 299 + g * 587 + b * 114) / 1000 > 165;
+    }
+
+    /**
+     * Reuses an already-rendered TranslatedBox if a new OCR block sits at roughly the same location
+     * and has >= 85% similar normalized text (ignoring punctuation/whitespace OCR jitter).
+     */
+    private static TranslatedBox findMatchingBox(List<TranslatedBox> prev, Rect r, String ocrText) {
+        if (prev == null || prev.isEmpty() || ocrText == null) return null;
+        String normNew = normalizeForMatch(ocrText);
+        if (normNew.isEmpty()) return null;
+        for (TranslatedBox tb : prev) {
+            if (!rectsNear(tb.rect, r)) continue;
+            String normOld = normalizeForMatch(tb.sourceText);
+            if (normNew.equals(normOld)) return tb;
+            if (textSimilarity(normOld, normNew) >= 0.85f) return tb;
+        }
+        return null;
+    }
+
+    private static boolean rectsNear(Rect a, Rect b) {
+        int tol = Math.max(24, Math.min(a.height(), b.height()));
+        return Math.abs(a.left - b.left) <= tol
+            && Math.abs(a.top - b.top) <= tol
+            && Math.abs(a.right - b.right) <= tol * 2
+            && Math.abs(a.bottom - b.bottom) <= tol;
+    }
+
+    private static String normalizeForMatch(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isLetterOrDigit(c) || (c >= 0x3040 && c <= 0x30FF) || (c >= 0x4E00 && c <= 0x9FFF)) {
+                sb.append(Character.toLowerCase(c));
+            }
+        }
+        return sb.toString();
+    }
+
+    private static float textSimilarity(String a, String b) {
+        int la = a.length();
+        int lb = b.length();
+        if (la == 0 || lb == 0) return 0f;
+        int maxL = Math.max(la, lb);
+        if (Math.abs(la - lb) > maxL * 0.25f) return 0f;
+        int[] prev = new int[lb + 1];
+        int[] curr = new int[lb + 1];
+        for (int j = 0; j <= lb; j++) prev[j] = j;
+        for (int i = 1; i <= la; i++) {
+            curr[0] = i;
+            char ca = a.charAt(i - 1);
+            for (int j = 1; j <= lb; j++) {
+                int cost = (ca == b.charAt(j - 1)) ? 0 : 1;
+                curr[j] = Math.min(Math.min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            int[] tmp = prev; prev = curr; curr = tmp;
+        }
+        return 1f - ((float) prev[lb] / maxL);
     }
 
     private static byte[] sampleLuma(Bitmap bmp) {

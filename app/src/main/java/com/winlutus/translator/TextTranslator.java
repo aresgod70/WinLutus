@@ -199,7 +199,7 @@ public final class TextTranslator implements Closeable {
             }
             loadedLlmPromptKey = promptKey;
         }
-        String userPrompt = MnnLlmModels.buildUserPrompt(spec, text);
+        String userPrompt = MnnLlmModels.buildUserPrompt(spec, config.sourceLang, config.targetLang, text);
         String raw = MnnLlm.generate(userPrompt, 256);
         return MnnLlmModels.cleanOutput(raw);
     }
@@ -268,16 +268,22 @@ public final class TextTranslator implements Closeable {
             : "https://api.openai.com/v1/chat/completions";
         String model = (config.apiModel != null && !config.apiModel.isEmpty()) ? config.apiModel : "gpt-4o-mini";
 
-        String sysContent = "Translate the following game/visual novel text from " + langName(config.sourceLang)
-            + " to " + langName(config.targetLang) + ". Output ONLY the natural translation, nothing else.";
+        String srcName = langName(config.sourceLang);
+        String tgtName = langName(config.targetLang);
+        String sysContent = "You are a professional " + srcName + " (" + config.sourceLang + ") to "
+            + tgtName + " (" + config.targetLang + ") translator. Your goal is to accurately convey "
+            + "the meaning and nuances of the original " + srcName + " text while adhering to "
+            + tgtName + " grammar, vocabulary, and cultural sensitivities.\n\n"
+            + "Produce only the " + tgtName + " translation, without any additional explanations or commentary.";
         if (config.customPrompt != null && !config.customPrompt.trim().isEmpty()) {
-            sysContent += "\nAdditional rules: " + config.customPrompt.trim();
+            sysContent += "\n\nAdditional rules: " + config.customPrompt.trim();
         }
+        String userContent = "Please translate the following " + srcName + " text into " + tgtName + ":\n\n" + text;
         JSONArray messages = new JSONArray();
         messages.put(new JSONObject()
             .put("role", "system")
             .put("content", sysContent));
-        messages.put(new JSONObject().put("role", "user").put("content", text));
+        messages.put(new JSONObject().put("role", "user").put("content", userContent));
 
         JSONObject payload = new JSONObject();
         payload.put("model", model);

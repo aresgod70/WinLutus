@@ -343,8 +343,10 @@ public final class MnnLlmModels {
     // ---- Chat Templates (matching PlayTranslate's validated MNN envelopes) ----
 
     public static String buildSystemPrompt(ModelSpec spec, String sourceLang, String targetLang, String customPrompt) {
-        String srcName = langName(sourceLang);
-        String tgtName = langName(targetLang);
+        String srcCode = sourceLang != null ? sourceLang.toLowerCase(Locale.ENGLISH) : "ja";
+        String tgtCode = targetLang != null ? targetLang.toLowerCase(Locale.ENGLISH) : "en";
+        String srcName = langName(srcCode);
+        String tgtName = langName(tgtCode);
         String extra = customPrompt != null ? customPrompt.trim() : "";
         if (spec == HY_MT2_1_8B) {
             StringBuilder sb = new StringBuilder();
@@ -358,11 +360,13 @@ public final class MnnLlmModels {
             return sb.toString();
         }
         StringBuilder sys = new StringBuilder();
-        sys.append("You are a professional game and visual novel translator. ")
-           .append("Translate the user's ").append(srcName).append(" text into natural ").append(tgtName).append(". ")
-           .append("Output ONLY the translation without notes, quotes, or explanations.");
+        sys.append("You are a professional ").append(srcName).append(" (").append(srcCode)
+           .append(") to ").append(tgtName).append(" (").append(tgtCode).append(") translator. ")
+           .append("Your goal is to accurately convey the meaning and nuances of the original ").append(srcName)
+           .append(" text while adhering to ").append(tgtName).append(" grammar, vocabulary, and cultural sensitivities.\n\n")
+           .append("Produce only the ").append(tgtName).append(" translation, without any additional explanations or commentary.");
         if (!extra.isEmpty()) {
-            sys.append("\nAdditional rules: ").append(extra);
+            sys.append("\n\nAdditional rules: ").append(extra);
         }
         if (spec == GEMMA_4_E2B) {
             return "<bos><|turn>system\n" + sys + "<turn|>\n";
@@ -371,15 +375,17 @@ public final class MnnLlmModels {
         return "<|im_start|>system\n" + sys + "<|im_end|>\n";
     }
 
-    public static String buildUserPrompt(ModelSpec spec, String text) {
+    public static String buildUserPrompt(ModelSpec spec, String sourceLang, String targetLang, String text) {
         if (spec == HY_MT2_1_8B) {
             return text + "<｜hy_Assistant｜>";
         }
+        String userBody = "Please translate the following " + langName(sourceLang)
+            + " text into " + langName(targetLang) + ":\n\n" + text;
         if (spec == GEMMA_4_E2B) {
-            return "<|turn>user\n" + text + "<turn|>\n<|turn>model\n";
+            return "<|turn>user\n" + userBody + "<turn|>\n<|turn>model\n";
         }
         // Qwen 3.5 2B (non-thinking marker skips reasoning monologue)
-        return "<|im_start|>user\n" + text + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+        return "<|im_start|>user\n" + userBody + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
     }
 
     public static String cleanOutput(String raw) {
