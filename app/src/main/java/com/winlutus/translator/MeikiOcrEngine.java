@@ -342,24 +342,28 @@ public final class MeikiOcrEngine implements Closeable {
         }
         Collections.sort(horiz, Comparator.comparingInt(a -> a.bounds.top));
         List<TextBlock> grouped = new ArrayList<>();
+        List<Integer> groupLineCounts = new ArrayList<>();
         for (TextBlock tb : horiz) {
             boolean merged = false;
             for (int i = grouped.size() - 1; i >= 0; i--) {
                 TextBlock prev = grouped.get(i);
-                int h1 = prev.bounds.height();
+                int lineCount = groupLineCounts.get(i);
+                // Dialogue paragraphs are 1-4 lines; 5+ stacked lines are menus/lists
+                if (lineCount >= 4) continue;
+                int singleLineH = Math.max(8, prev.bounds.height() / lineCount);
                 int h2 = tb.bounds.height();
-                int minH = Math.max(8, Math.min(h1, h2));
-                int maxH = Math.max(h1, h2);
+                int minH = Math.max(8, Math.min(singleLineH, h2));
+                int maxH = Math.max(singleLineH, h2);
                 int vGap = tb.bounds.top - prev.bounds.bottom;
-                boolean similarSize = maxH <= minH * 1.65f;
-                // Keep short stacked choice/menu buttons (e.g. はい / いいえ) separate
-                boolean bothShortChoices = prev.text.length() <= 5 && tb.text.length() <= 5
-                    && prev.bounds.width() < minH * 6 && tb.bounds.width() < minH * 6;
-                boolean sameLeftCol = Math.abs(prev.bounds.left - tb.bounds.left) <= minH * 2.2f;
-                boolean hOverlap = tb.bounds.left < prev.bounds.right + minH * 0.5f
-                    && prev.bounds.left < tb.bounds.right + minH * 0.5f;
-                if (!bothShortChoices && similarSize && sameLeftCol
-                        && vGap >= -minH * 0.35f && vGap <= minH * 0.95f && hOverlap) {
+                boolean similarSize = maxH <= minH * 1.55f;
+                // Keep stacked menu/choice items separate (short standalone labels without dialogue punctuation)
+                boolean looksLikeMenuPair = isShortMenuLabel(prev.text, minH, prev.bounds.width())
+                    && isShortMenuLabel(tb.text, minH, tb.bounds.width());
+                boolean sameLeftCol = Math.abs(prev.bounds.left - tb.bounds.left) <= minH * 2.0f;
+                boolean hOverlap = tb.bounds.left < prev.bounds.right + minH * 0.4f
+                    && prev.bounds.left < tb.bounds.right + minH * 0.4f;
+                if (!looksLikeMenuPair && similarSize && sameLeftCol
+                        && vGap >= -minH * 0.30f && vGap <= minH * 0.65f && hOverlap) {
                     Rect mergedRect = new Rect(
                         Math.min(prev.bounds.left, tb.bounds.left),
                         Math.min(prev.bounds.top, tb.bounds.top),
@@ -367,16 +371,33 @@ public final class MeikiOcrEngine implements Closeable {
                         Math.max(prev.bounds.bottom, tb.bounds.bottom)
                     );
                     grouped.set(i, new TextBlock(mergedRect, prev.text + tb.text, false));
+                    groupLineCounts.set(i, lineCount + 1);
                     merged = true;
                     break;
                 }
             }
-            if (!merged) grouped.add(tb);
+            if (!merged) {
+                grouped.add(tb);
+                groupLineCounts.add(1);
+            }
         }
         // Sort vertical lines right-to-left (Japanese tategaki reading order)
         Collections.sort(vert, (a, b) -> Integer.compare(b.bounds.right, a.bounds.right));
         grouped.addAll(vert);
         return grouped;
+    }
+
+    private static boolean isShortMenuLabel(String text, int lineH, int boxW) {
+        if (text == null) return true;
+        String s = text.trim();
+        if (s.length() > 12 || boxW > lineH * 13) return false;
+        // Dialogue lines typically contain sentence/clause punctuation or are longer
+        if (s.indexOf('。') >= 0 || s.indexOf('、') >= 0 || s.indexOf('「') >= 0
+            || s.indexOf('」') >= 0 || s.indexOf('！') >= 0 || s.indexOf('？') >= 0
+            || s.indexOf('!') >= 0 || s.indexOf('?') >= 0) {
+            return false;
+        }
+        return true;
     }
 
     private static List<DetBox> dedupByIou(List<DetBox> boxes) {
