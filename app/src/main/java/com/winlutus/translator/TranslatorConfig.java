@@ -69,6 +69,61 @@ public final class TranslatorConfig {
         return new File(getBaseDir(), "replacements.txt");
     }
 
+    public static File getGamePromptsFile() {
+        return new File(getBaseDir(), "game_prompts.json");
+    }
+
+    public static String loadGamePrompt(String gameKey) {
+        if (gameKey == null || gameKey.trim().isEmpty()) return "";
+        File file = getGamePromptsFile();
+        if (!file.isFile()) return "";
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+            JSONObject j = new JSONObject(sb.toString());
+            return j.optString(gameKey.trim(), "");
+        }
+        catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    public static void saveGamePrompt(String gameKey, String prompt) {
+        if (gameKey == null || gameKey.trim().isEmpty()) return;
+        String key = gameKey.trim();
+        try {
+            File dir = getBaseDir();
+            if (!dir.isDirectory()) dir.mkdirs();
+            File file = getGamePromptsFile();
+            JSONObject j = new JSONObject();
+            if (file.isFile()) {
+                try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                    if (sb.length() > 0) j = new JSONObject(sb.toString());
+                }
+                catch (Exception ignored) {}
+            }
+            String clean = prompt != null ? prompt.replace("\r\n", "\n").trim() : "";
+            if (clean.isEmpty()) j.remove(key);
+            else j.put(key, clean);
+            try (FileOutputStream fos = new FileOutputStream(file)) {
+                fos.write(j.toString(2).getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        catch (Exception ignored) {}
+    }
+
+    public static String combinePrompts(String globalPrompt, String gamePrompt) {
+        String g = globalPrompt != null ? globalPrompt.trim() : "";
+        String p = gamePrompt != null ? gamePrompt.trim() : "";
+        if (g.isEmpty()) return p;
+        if (p.isEmpty()) return g;
+        return g + "\n" + p;
+    }
+
     public static String loadReplacementsText() {
         File file = getReplacementsFile();
         if (!file.isFile()) return "";

@@ -372,7 +372,8 @@ public final class ControlsOverlay {
                     if (translatorOverlay == null) {
                         View captureTarget = ScreenTranslatorOverlay.findCaptureTarget(activity);
                         if (captureTarget != null) {
-                            translatorOverlay = ScreenTranslatorOverlay.create(activity, captureTarget);
+                            String gk = (options != null && options.gameKey != null) ? options.gameKey : "";
+                            translatorOverlay = ScreenTranslatorOverlay.create(activity, captureTarget, gk);
                         }
                     }
                     if (translatorOverlay != null) translatorOverlay.toggle();

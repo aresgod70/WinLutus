@@ -1,6 +1,7 @@
 package com.winlutus.translator;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -14,6 +15,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
@@ -26,6 +28,7 @@ import android.view.SurfaceView;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -73,6 +76,8 @@ public final class ScreenTranslatorOverlay {
 
     private final Activity activity;
     private final View captureTarget;
+    private final String gameKey;
+    private final String gameDisplayName;
     private final FrameLayout overlayRoot;
     private final BoxCanvasView canvasView;
     private final RegionSelectView regionView;
@@ -82,9 +87,11 @@ public final class ScreenTranslatorOverlay {
     private final TextView btnTranslate;
     private final TextView btnLive;
     private final TextView btnRegion;
+    private final TextView btnPrompt;
     private boolean menuExpanded = false;
     private boolean toolbarPositioned = false;
     private float savedCollapsedX = -1f;
+    private volatile String gamePrompt = "";
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final AtomicBoolean busy = new AtomicBoolean(false);
@@ -119,9 +126,12 @@ public final class ScreenTranslatorOverlay {
         }
     };
 
-    private ScreenTranslatorOverlay(Activity activity, View captureTarget) {
+    private ScreenTranslatorOverlay(Activity activity, View captureTarget, String gameKey) {
         this.activity = activity;
         this.captureTarget = captureTarget;
+        this.gameKey = gameKey != null ? gameKey.trim() : "";
+        this.gameDisplayName = deriveGameDisplayName(this.gameKey);
+        this.gamePrompt = TranslatorConfig.loadGamePrompt(this.gameKey);
         this.config = TranslatorConfig.load();
         try {
             MlKitContext.initializeIfNeeded(activity.getApplicationContext());
@@ -271,12 +281,19 @@ public final class ScreenTranslatorOverlay {
             regionView.open(cropRegion);
         });
 
+        btnPrompt = makePillButton("Prompt");
+        btnPrompt.setOnClickListener(v -> {
+            setMenuExpanded(false);
+            showGamePromptDialog();
+        });
+
         TextView btnClose = makePillButton("×");
         btnClose.setOnClickListener(v -> hide());
 
         menuGroup.addView(btnTranslate);
         menuGroup.addView(btnLive);
         menuGroup.addView(btnRegion);
+        menuGroup.addView(btnPrompt);
         menuGroup.addView(btnClose);
 
         toolbar.addView(btnHandle);
@@ -295,7 +312,73 @@ public final class ScreenTranslatorOverlay {
     }
 
     public static ScreenTranslatorOverlay create(Activity activity, View captureTarget) {
-        return new ScreenTranslatorOverlay(activity, captureTarget);
+        return new ScreenTranslatorOverlay(activity, captureTarget, "");
+    }
+
+    public static ScreenTranslatorOverlay create(Activity activity, View captureTarget, String gameKey) {
+        return new ScreenTranslatorOverlay(activity, captureTarget, gameKey);
+    }
+
+    private static String deriveGameDisplayName(String key) {
+        if (key == null || key.isEmpty()) return "This Game";
+        String clean = key.replace('\\', '/');
+        while (clean.endsWith("/") && clean.length() > 1) {
+            clean = clean.substring(0, clean.length() - 1);
+        }
+        int slash = clean.lastIndexOf('/');
+        String base = (slash >= 0 && slash + 1 < clean.length()) ? clean.substring(slash + 1) : clean;
+        return base.isEmpty() ? "This Game" : base;
+    }
+
+    private void showGamePromptDialog() {
+        String key = !gameKey.isEmpty() ? gameKey : "default";
+        final EditText input = new EditText(activity);
+        input.setText(gamePrompt);
+        input.setHint("e.g. Main character is female (she/her). Sakura is female.");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setMinLines(3);
+        input.setMaxLines(6);
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(0x88CCCCCC);
+        int pad = dp(14);
+        LinearLayout box = new LinearLayout(activity);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, dp(8), pad, dp(4));
+        box.addView(input, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        AlertDialog dlg = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Game Prompt: " + gameDisplayName)
+            .setMessage("Extra LLM instructions applied only to this game (character genders, names, tone).")
+            .setView(box)
+            .setPositiveButton("Save", (d, w) -> {
+                String text = input.getText() != null ? input.getText().toString().trim() : "";
+                applyGamePrompt(key, text);
+            })
+            .setNeutralButton("Clear", (d, w) -> applyGamePrompt(key, ""))
+            .setNegativeButton("Cancel", null)
+            .create();
+        dlg.show();
+    }
+
+    private void applyGamePrompt(String key, String text) {
+        gamePrompt = text;
+        TranslatorConfig.saveGamePrompt(key, text);
+        if (translator != null) translator.setGamePrompt(text);
+        updateButtons();
+        lastLuma = null;
+        lastPeekLuma = null;
+        pendingSettle = false;
+        peekPendingSettle = false;
+        lastRenderedBoxes = Collections.emptyList();
+        if (liveMode) {
+            canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
+            runPass(false);
+        }
+        Toast.makeText(activity,
+            text.isEmpty() ? "Game prompt cleared" : "Game prompt saved",
+            Toast.LENGTH_SHORT).show();
     }
 
     /**
@@ -332,6 +415,8 @@ public final class ScreenTranslatorOverlay {
     public void show() {
         if (released) return;
         config = TranslatorConfig.load();
+        gamePrompt = TranslatorConfig.loadGamePrompt(!gameKey.isEmpty() ? gameKey : "default");
+        if (translator != null) translator.setGamePrompt(gamePrompt);
         visible = true;
         overlayRoot.setVisibility(View.VISIBLE);
         overlayRoot.bringToFront();
@@ -453,6 +538,7 @@ public final class ScreenTranslatorOverlay {
         stylePill(btnTranslate, false);
         stylePill(btnLive, liveMode);
         stylePill(btnRegion, cropRegion != null);
+        stylePill(btnPrompt, gamePrompt != null && !gamePrompt.isEmpty());
     }
 
     private TextView makePillButton(String label) {
@@ -780,7 +866,10 @@ public final class ScreenTranslatorOverlay {
                         return;
                     }
                 }
-                if (translator == null) translator = new TextTranslator(cfg, activity.getCacheDir());
+                if (translator == null) {
+                    translator = new TextTranslator(cfg, activity.getCacheDir());
+                    translator.setGamePrompt(gamePrompt);
+                }
                 int blockCount = blocks.size();
                 Rect[] rects = new Rect[blockCount];
                 TranslatedBox[] reused = new TranslatedBox[blockCount];

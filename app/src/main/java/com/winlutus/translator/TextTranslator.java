@@ -44,6 +44,11 @@ public final class TextTranslator implements Closeable {
     private String loadedLlmPromptKey = null;
     private long replacementsStamp = -1L;
     private final List<ReplacementRule> replacementRules = new ArrayList<>();
+    private volatile String gamePrompt = "";
+
+    public void setGamePrompt(String prompt) {
+        this.gamePrompt = prompt != null ? prompt.trim() : "";
+    }
 
     private static final class ReplacementRule {
         final Pattern pattern;
@@ -69,7 +74,7 @@ public final class TextTranslator implements Closeable {
         if (trimmed.isEmpty()) return "";
 
         reloadReplacementsIfNeeded();
-        String promptTag = config.customPrompt != null ? config.customPrompt : "";
+        String promptTag = TranslatorConfig.combinePrompts(config.customPrompt, gamePrompt);
         String cacheKey = config.backend + "|" + config.sourceLang + "|" + config.targetLang + "|" + promptTag.hashCode() + "|" + replacementsStamp + "|" + trimmed;
         String cached = cache.get(cacheKey);
         if (cached != null) return cached;
@@ -218,7 +223,7 @@ public final class TextTranslator implements Closeable {
             loadedLlmBackend = config.backend;
             loadedLlmPromptKey = null;
         }
-        String extra = config.customPrompt != null ? config.customPrompt.trim() : "";
+        String extra = TranslatorConfig.combinePrompts(config.customPrompt, gamePrompt);
         String promptKey = config.backend + "|" + config.sourceLang + "|" + config.targetLang + "|" + extra;
         if (!promptKey.equals(loadedLlmPromptKey)) {
             String sys = MnnLlmModels.buildSystemPrompt(spec, config.sourceLang, config.targetLang, extra);
@@ -304,8 +309,9 @@ public final class TextTranslator implements Closeable {
             + "the meaning and nuances of the original " + srcName + " text while adhering to "
             + tgtName + " grammar, vocabulary, and cultural sensitivities.\n\n"
             + "Produce only the " + tgtName + " translation, without any additional explanations or commentary.";
-        if (config.customPrompt != null && !config.customPrompt.trim().isEmpty()) {
-            sysContent += "\n\nAdditional rules: " + config.customPrompt.trim();
+        String extraPrompt = TranslatorConfig.combinePrompts(config.customPrompt, gamePrompt);
+        if (!extraPrompt.isEmpty()) {
+            sysContent += "\n\nAdditional rules: " + extraPrompt;
         }
         String userContent = "Please translate the following " + srcName + " text into " + tgtName + ":\n\n" + text;
         JSONArray messages = new JSONArray();
