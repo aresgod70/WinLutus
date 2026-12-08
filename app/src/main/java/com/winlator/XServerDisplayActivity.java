@@ -74,6 +74,7 @@ import com.winlator.widget.FrameRating;
 import com.winlator.widget.InputControlsView;
 import com.winlator.widget.MagnifierView;
 import com.winlator.widget.TouchpadView;
+import com.winlator.widget.XServerSidePanel;
 import com.winlator.widget.XServerView;
 import com.winlator.winhandler.GamepadHandler;
 import com.winlator.winhandler.TaskManagerDialog;
@@ -107,12 +108,14 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.concurrent.Executors;
 
-public class XServerDisplayActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
+public class XServerDisplayActivity extends AppCompatActivity {
     private XServerView xServerView;
     private InputControlsView inputControlsView;
     private TouchpadView touchpadView;
     private XEnvironment environment;
     private DrawerLayout drawerLayout;
+    private XServerSidePanel sidePanel;
+    private boolean logsEnabled = false;
     private Container container;
     private XServer xServer;
     private InputControlsManager inputControlsManager;
@@ -167,24 +170,25 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
 
         ProcessHelper.removeAllDebugCallbacks();
-        boolean enableLogs = preferences.getBoolean("enable_wine_debug", false) || preferences.getInt("box64_logs", 0) >= 1;
-        if (enableLogs) ProcessHelper.addDebugCallback(debugDialog = new DebugDialog(this));
+        logsEnabled = preferences.getBoolean("enable_wine_debug", false) || preferences.getInt("box64_logs", 0) >= 1;
+        if (logsEnabled) ProcessHelper.addDebugCallback(debugDialog = new DebugDialog(this));
 
-        NavigationView navigationView = findViewById(R.id.NavigationView);
-        navigationView.setNavigationItemSelectedListener(this);
-        navigationView.setOnFocusChangeListener((v, hasFocus) -> navigationFocused  = hasFocus);
-
-        Menu menu = navigationView.getMenu();
-        menu.findItem(R.id.menu_item_logs).setVisible(enableLogs);
+        FrameLayout sidePanelContainer = findViewById(R.id.SidePanelContainer);
+        sidePanel = new XServerSidePanel(this, createSidePanelHost());
+        sidePanel.setOnFocusChangeListener((v, hasFocus) -> navigationFocused = hasFocus);
+        sidePanelContainer.addView(sidePanel, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         drawerLayout = findViewById(R.id.DrawerLayout);
+        drawerLayout.setScrimColor(0x66000000);
         drawerLayout.setOnApplyWindowInsetsListener((view, windowInsets) -> windowInsets.replaceSystemWindowInsets(0, 0, 0, 0));
         drawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
         drawerLayout.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
             @Override
             public void onDrawerOpened(View drawerView) {
                 super.onDrawerOpened(drawerView);
-                navigationView.requestFocus();
+                sidePanel.refreshState();
+                sidePanel.requestFocus();
             }
 
             @Override
@@ -469,98 +473,224 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
     }
 
-    @Override
-    public boolean onNavigationItemSelected(@NonNull MenuItem item) {
-        final GLRenderer renderer = xServerView.getRenderer();
-        int itemId = item.getItemId();
-        if (itemId == R.id.menu_item_keyboard) {
-            AppUtils.showKeyboard(this);
-            drawerLayout.closeDrawers();
-        } else if (itemId == R.id.menu_item_input_controls) {
-            showInputControlsDialog();
-            drawerLayout.closeDrawers();
-        } else if (itemId == R.id.menu_item_screen) {
-            showScreenDialog(renderer);
-            drawerLayout.closeDrawers();
-        } else if (itemId == R.id.menu_item_resolution) {
-            showResolutionDialog();
-            drawerLayout.closeDrawers();
-        } else if (itemId == R.id.menu_item_task_manager) {
-            (new TaskManagerDialog(this)).show();
-            drawerLayout.closeDrawers();
-        } else if (itemId == R.id.menu_item_active_windows) {
-            (new ActiveWindowsDialog(this)).show();
-            drawerLayout.closeDrawers();
-        } else if (itemId == R.id.menu_item_screen_translator) {
-            if (!TranslatorConfig.isEnabledFast()) {
-                AppUtils.showToast(this, R.string.translator_enable_in_settings);
-            } else {
-                if (translatorOverlay == null) {
-                    String gk;
-                    if (shortcut != null && shortcut.path != null && !shortcut.path.trim().isEmpty()) {
-                        gk = shortcut.path;
-                    } else if (shortcut != null && shortcut.name != null && !shortcut.name.trim().isEmpty()) {
-                        gk = shortcut.name;
-                    } else {
-                        gk = container != null ? container.getName() : "wine";
-                    }
-                    translatorOverlay = ScreenTranslatorOverlay.create(this, xServerView, gk);
-                }
-                translatorOverlay.toggle();
+    private XServerSidePanel.Host createSidePanelHost() {
+        return new XServerSidePanel.Host() {
+            @Override
+            public void onToggleFullscreen() {
+                if (xServerView != null) xServerView.getRenderer().toggleFullscreen();
+                drawerLayout.closeDrawers();
             }
-            drawerLayout.closeDrawers();
-        } else if (itemId == R.id.menu_item_screen_effect) {
-            (new ScreenEffectDialog(this)).show();
-            drawerLayout.closeDrawers();
-        } else if (itemId == R.id.menu_item_logs) {
-            debugDialog.show();
-            drawerLayout.closeDrawers();
-        } else if (itemId == R.id.menu_item_touchpad_help) {
-            showTouchpadHelpDialog();
-            drawerLayout.closeDrawers();
-        } else if (itemId == R.id.menu_item_exit) {
-            exit();
-        }
-        return true;
-    }
 
-    private void showScreenDialog(final GLRenderer renderer) {
-        String[] items = {
-            getString(R.string.toggle_fullscreen),
-            getString(R.string.magnifier),
-            getString(R.string.pip_mode)
-        };
-        new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(R.string.screen)
-            .setItems(items, (dialog, which) -> {
-                if (which == 0) {
-                    renderer.toggleFullscreen();
-                } else if (which == 1) {
-                    final FrameLayout container = findViewById(R.id.FLXServerDisplay);
-                    if (magnifierView == null) {
-                        magnifierView = new MagnifierView(this);
-                        magnifierView.setZoomButtonCallback((value) -> {
-                            renderer.setMagnifierZoom(Mathf.clamp(renderer.getMagnifierZoom() + value, 1.0f, 3.0f));
-                            magnifierView.setZoomValue(renderer.getMagnifierZoom());
-                        });
+            @Override
+            public void onOpenResolution() {
+                showResolutionDialog();
+                drawerLayout.closeDrawers();
+            }
+
+            @Override
+            public void onOpenScreenEffects() {
+                (new ScreenEffectDialog(XServerDisplayActivity.this)).show();
+                drawerLayout.closeDrawers();
+            }
+
+            @Override
+            public void onEnterPip() {
+                PictureInPictureParams pipParams = (new PictureInPictureParams.Builder())
+                    .setAspectRatio(screenInfo.aspectRatio())
+                    .build();
+                enterPictureInPictureMode(pipParams);
+                drawerLayout.closeDrawers();
+            }
+
+            @Override
+            public void onToggleMagnifier() {
+                if (xServerView == null) return;
+                final GLRenderer renderer = xServerView.getRenderer();
+                final FrameLayout rootContainer = findViewById(R.id.FLXServerDisplay);
+                if (magnifierView == null) {
+                    magnifierView = new MagnifierView(XServerDisplayActivity.this);
+                    magnifierView.setZoomButtonCallback((value) -> {
+                        renderer.setMagnifierZoom(Mathf.clamp(renderer.getMagnifierZoom() + value, 1.0f, 3.0f));
                         magnifierView.setZoomValue(renderer.getMagnifierZoom());
-                        magnifierView.setHideButtonCallback(() -> {
-                            container.removeView(magnifierView);
-                            magnifierView = null;
-                        });
-                        container.addView(magnifierView);
-                    } else {
-                        container.removeView(magnifierView);
+                    });
+                    magnifierView.setZoomValue(renderer.getMagnifierZoom());
+                    magnifierView.setHideButtonCallback(() -> {
+                        rootContainer.removeView(magnifierView);
                         magnifierView = null;
-                    }
-                } else if (which == 2) {
-                    PictureInPictureParams pipParams = (new PictureInPictureParams.Builder())
-                        .setAspectRatio(screenInfo.aspectRatio())
-                        .build();
-                    enterPictureInPictureMode(pipParams);
+                    });
+                    rootContainer.addView(magnifierView);
+                } else {
+                    rootContainer.removeView(magnifierView);
+                    magnifierView = null;
                 }
-            })
-            .show();
+                drawerLayout.closeDrawers();
+            }
+
+            @Override
+            public java.util.List<String> getProfileNames() {
+                ArrayList<String> items = new ArrayList<>();
+                items.add("-- " + getString(R.string.disabled) + " --");
+                if (inputControlsManager != null) {
+                    for (ControlsProfile p : inputControlsManager.getProfiles(true)) {
+                        items.add(p.getName());
+                    }
+                }
+                return items;
+            }
+
+            @Override
+            public int getSelectedProfileIndex() {
+                if (inputControlsManager == null || inputControlsView == null) return 0;
+                ControlsProfile active = inputControlsView.getProfile();
+                if (active == null || inputControlsView.getVisibility() != View.VISIBLE) return 0;
+                ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles();
+                for (int i = 0; i < profiles.size(); i++) {
+                    if (profiles.get(i) == active) return i + 1;
+                }
+                return 0;
+            }
+
+            @Override
+            public void onSelectProfile(int index) {
+                if (inputControlsManager == null) return;
+                if (index > 0 && index - 1 < inputControlsManager.getProfiles().size()) {
+                    showInputControls(inputControlsManager.getProfiles().get(index - 1));
+                } else {
+                    hideInputControls();
+                }
+            }
+
+            @Override
+            public void onAddProfile() {
+                ContentDialog.prompt(XServerDisplayActivity.this, R.string.new_profile, "", (name) -> {
+                    if (name != null && !name.trim().isEmpty()) {
+                        ControlsProfile newProfile = inputControlsManager.createProfile(name.trim());
+                        inputControlsManager.loadProfiles(true);
+                        showInputControls(newProfile);
+                        sidePanel.refreshState();
+                    }
+                });
+            }
+
+            @Override
+            public void onEditSelectedProfile(int selectedIndex) {
+                Intent intent = new Intent(XServerDisplayActivity.this, MainActivity.class);
+                intent.putExtra("edit_input_controls", true);
+                int profileId = 0;
+                if (selectedIndex > 0 && inputControlsManager != null && selectedIndex - 1 < inputControlsManager.getProfiles().size()) {
+                    profileId = inputControlsManager.getProfiles().get(selectedIndex - 1).id;
+                }
+                intent.putExtra("selected_profile_id", profileId);
+                editInputControlsCallback = () -> {
+                    hideInputControls();
+                    inputControlsManager.loadProfiles(true);
+                    sidePanel.refreshState();
+                };
+                startActivityForResult(intent, MainActivity.EDIT_INPUT_CONTROLS_REQUEST_CODE);
+            }
+
+            @Override
+            public float getTouchControlsOpacity() {
+                return preferences.getFloat("overlay_opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY);
+            }
+
+            @Override
+            public void onTouchControlsOpacityChanged(float opacity) {
+                preferences.edit().putFloat("overlay_opacity", opacity).apply();
+                if (inputControlsView != null) {
+                    inputControlsView.setOverlayOpacity(opacity);
+                    inputControlsView.invalidate();
+                }
+            }
+
+            @Override
+            public boolean isShowTouchscreenControls() {
+                return inputControlsView != null && inputControlsView.isShowTouchscreenControls();
+            }
+
+            @Override
+            public void onShowTouchscreenControlsChanged(boolean show) {
+                if (inputControlsView != null) {
+                    inputControlsView.setShowTouchscreenControls(show);
+                }
+            }
+
+            @Override
+            public boolean isRelativeMouseMovement() {
+                return xServer != null && xServer.isRelativeMouseMovement();
+            }
+
+            @Override
+            public void onRelativeMouseMovementChanged(boolean relative) {
+                if (xServer != null) xServer.setRelativeMouseMovement(relative);
+            }
+
+            @Override
+            public void onShowKeyboard() {
+                AppUtils.showKeyboard(XServerDisplayActivity.this);
+                drawerLayout.closeDrawers();
+            }
+
+            @Override
+            public void onShowTouchpadHelp() {
+                showTouchpadHelpDialog();
+                drawerLayout.closeDrawers();
+            }
+
+            @Override
+            public boolean isTranslatorActive() {
+                return translatorOverlay != null && translatorOverlay.isVisible();
+            }
+
+            @Override
+            public void onToggleTranslator() {
+                if (!TranslatorConfig.isEnabledFast()) {
+                    AppUtils.showToast(XServerDisplayActivity.this, R.string.translator_enable_in_settings);
+                } else {
+                    if (translatorOverlay == null) {
+                        String gk;
+                        if (shortcut != null && shortcut.path != null && !shortcut.path.trim().isEmpty()) {
+                            gk = shortcut.path;
+                        } else if (shortcut != null && shortcut.name != null && !shortcut.name.trim().isEmpty()) {
+                            gk = shortcut.name;
+                        } else {
+                            gk = container != null ? container.getName() : "wine";
+                        }
+                        translatorOverlay = ScreenTranslatorOverlay.create(XServerDisplayActivity.this, xServerView, gk);
+                    }
+                    translatorOverlay.toggle();
+                }
+                drawerLayout.closeDrawers();
+            }
+
+            @Override
+            public void onOpenTaskManager() {
+                (new TaskManagerDialog(XServerDisplayActivity.this)).show();
+                drawerLayout.closeDrawers();
+            }
+
+            @Override
+            public void onOpenActiveWindows() {
+                (new ActiveWindowsDialog(XServerDisplayActivity.this)).show();
+                drawerLayout.closeDrawers();
+            }
+
+            @Override
+            public boolean isLogsEnabled() {
+                return logsEnabled && debugDialog != null;
+            }
+
+            @Override
+            public void onOpenLogs() {
+                if (debugDialog != null) debugDialog.show();
+                drawerLayout.closeDrawers();
+            }
+
+            @Override
+            public void onExit() {
+                exit();
+            }
+        };
     }
 
     private static final String[] RESOLUTION_PRESETS = {

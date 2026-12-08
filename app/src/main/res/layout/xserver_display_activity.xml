@@ -11,14 +11,10 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <com.google.android.material.navigation.NavigationView
-        android:layout_width="wrap_content"
+    <FrameLayout
+        android:id="@+id/SidePanelContainer"
+        android:layout_width="320dp"
         android:layout_height="match_parent"
         android:layout_gravity="start"
-        android:id="@+id/NavigationView"
-        app:headerLayout="@layout/main_menu_header"
-        app:itemIconTint="?attr/colorAccent"
-        app:itemTextColor="?attr/colorPrimaryText"
-        android:background="?attr/colorSecondarySurface"
-        app:menu="@menu/xserver_menu"/>
+        android:background="@android:color/transparent" />
 </androidx.drawerlayout.widget.DrawerLayout>
