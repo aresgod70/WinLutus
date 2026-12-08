@@ -209,8 +209,8 @@ public final class ScreenTranslatorOverlay {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         toolbar = new LinearLayout(activity);
-        toolbar.setOrientation(LinearLayout.VERTICAL);
-        toolbar.setGravity(Gravity.CENTER_HORIZONTAL);
+        toolbar.setOrientation(LinearLayout.HORIZONTAL);
+        toolbar.setGravity(Gravity.CENTER_VERTICAL);
         toolbar.setPadding(dp(4), dp(4), dp(4), dp(4));
 
         btnHandle = new TextView(activity);
@@ -264,9 +264,9 @@ public final class ScreenTranslatorOverlay {
         });
 
         menuGroup = new LinearLayout(activity);
-        menuGroup.setOrientation(LinearLayout.VERTICAL);
-        menuGroup.setGravity(Gravity.CENTER_HORIZONTAL);
-        menuGroup.setPadding(0, dp(4), 0, dp(2));
+        menuGroup.setOrientation(LinearLayout.HORIZONTAL);
+        menuGroup.setGravity(Gravity.CENTER_VERTICAL);
+        menuGroup.setPadding(dp(4), 0, dp(2), 0);
         menuGroup.setVisibility(View.GONE);
 
         btnTranslate = makePillButton("Translate");
@@ -707,11 +707,11 @@ public final class ScreenTranslatorOverlay {
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tv.setTextColor(Color.WHITE);
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding(dp(10), dp(5), dp(10), dp(5));
+        tv.setPadding(dp(10), dp(4), dp(10), dp(4));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(3);
-        lp.bottomMargin = dp(2);
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(2);
+        lp.rightMargin = dp(2);
         tv.setLayoutParams(lp);
         return tv;
     }
