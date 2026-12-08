@@ -99,7 +99,6 @@ public final class ScreenTranslatorOverlay {
     private boolean peekPendingSettle = false;
     private int peekQuietCount = 0;
     private long peekSettleStartMs = 0L;
-    private volatile int consecutiveUnchangedClean = 0;
     private List<TranslatedBox> lastRenderedBoxes = Collections.emptyList();
     private int emptyLiveStreak = 0;
 
@@ -167,7 +166,6 @@ public final class ScreenTranslatorOverlay {
             settleQuietCount = 0;
             peekPendingSettle = false;
             peekQuietCount = 0;
-            consecutiveUnchangedClean = 0;
             lastRenderedBoxes = Collections.emptyList();
             canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
             runPass(false);
@@ -182,7 +180,6 @@ public final class ScreenTranslatorOverlay {
             lastPeekLuma = null;
             peekPendingSettle = false;
             peekQuietCount = 0;
-            consecutiveUnchangedClean = 0;
             lastRenderedBoxes = Collections.emptyList();
             emptyLiveStreak = 0;
             updateButtons();
@@ -290,7 +287,6 @@ public final class ScreenTranslatorOverlay {
         lastPeekLuma = null;
         peekPendingSettle = false;
         peekQuietCount = 0;
-        consecutiveUnchangedClean = 0;
         lastRenderedBoxes = Collections.emptyList();
         emptyLiveStreak = 0;
         updateButtons();
@@ -431,11 +427,8 @@ public final class ScreenTranslatorOverlay {
                     return;
                 }
                 float diff = maxBlockMeanAbsDiff(lastPeekLuma, cur);
-                // Ignore subtle pulsing cursor highlights; adaptively raise threshold after no-op clean captures
-                // so a continuously pulsing menu cursor never causes repeated overlay flashes.
-                float thresh = canvasView.hasBoxes()
-                    ? Math.min(18.0f, 3.2f + consecutiveUnchangedClean * 6.0f)
-                    : 3.5f;
+                // Through an 83%-opaque box use 1.8f; once boxes are hidden during settle use 2.5f
+                float thresh = canvasView.hasBoxes() ? 1.8f : 2.5f;
                 long now = System.currentTimeMillis();
                 if (diff >= thresh) {
                     // Cap settle wait so continuously pulsing menu cursors / animations still translate!
@@ -447,11 +440,10 @@ public final class ScreenTranslatorOverlay {
                         captureWindowClean(window, winW, winH, false);
                         return;
                     }
-                    // Only hide stale boxes early on a major visual change (e.g. dialogue box closed / new screen),
-                    // NOT on small cursor pulses so menus never flash when text hasn't changed.
-                    if (canvasView.hasBoxes() && diff >= 14.0f) {
+                    // Hide stale translation immediately when text starts changing
+                    if (canvasView.hasBoxes()) {
                         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
-                        lastPeekLuma = null;
+                        lastPeekLuma = null; // Re-baseline next tick without our boxes in the way
                     }
                     else {
                         lastPeekLuma = cur;
@@ -601,8 +593,8 @@ public final class ScreenTranslatorOverlay {
                                 if (!pendingSettle) settleStartMs = now;
                                 pendingSettle = true;
                                 settleQuietCount = 0;
-                                // Only hide stale boxes early on a major visual change, not subtle cursor pulses
-                                if (canvasView.hasBoxes() && maxBlockDiff >= 14.0f) {
+                                // Hide stale translation immediately while new text is drawing
+                                if (canvasView.hasBoxes()) {
                                     ui.post(() -> canvasView.setBoxes(Collections.emptyList(), 1f, 1f));
                                 }
                                 return;
@@ -627,7 +619,6 @@ public final class ScreenTranslatorOverlay {
                 blocks = filterBlocksForLanguage(blocks, cfg.sourceLang, offsetX, offsetY, scaleX, scaleY, viewOffX, viewOffY);
                 if (blocks.isEmpty()) {
                     emptyLiveStreak = 0;
-                    consecutiveUnchangedClean = 0;
                     lastRenderedBoxes = Collections.emptyList();
                     ui.post(() -> {
                         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
@@ -671,9 +662,7 @@ public final class ScreenTranslatorOverlay {
                 }
 
                 // If every box matched an already-rendered box in Live mode, keep overlay completely static
-                // and back off peek sensitivity so pulsing menu cursors don't keep triggering clean captures.
                 if (liveMode && reusedCount == blockCount && blockCount == lastRenderedBoxes.size() && canvasView.hasBoxes()) {
-                    consecutiveUnchangedClean = Math.min(3, consecutiveUnchangedClean + 1);
                     return;
                 }
 
@@ -702,7 +691,6 @@ public final class ScreenTranslatorOverlay {
                     out.add(new TranslatedBox(rects[i], b.text, tr, sampledBg, textCol));
                 }
 
-                consecutiveUnchangedClean = 0;
                 lastRenderedBoxes = out;
                 ui.post(() -> canvasView.setBoxes(out, scaleX, scaleY, viewOffX, viewOffY));
             }
