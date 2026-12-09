@@ -551,7 +551,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
                 if (active == null || inputControlsView.getVisibility() != View.VISIBLE) return 0;
                 ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles();
                 for (int i = 0; i < profiles.size(); i++) {
-                    if (profiles.get(i) == active) return i + 1;
+                    if (profiles.get(i).id == active.id) return i + 1;
                 }
                 return 0;
             }
@@ -1304,7 +1304,10 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
         if (controlsProfileId > 0) {
             ControlsProfile profile = inputControlsManager.getProfile(controlsProfileId);
-            if (profile != null) showInputControls(profile);
+            if (profile != null) {
+                showInputControls(profile);
+                if (sidePanel != null) sidePanel.refreshState();
+            }
         }
 
         Log.d("XServerDisplayActivity", "setupUI: capturePointerOnExternalMouse = " + controlsProfileId);
@@ -1326,7 +1329,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
             profileItems.add("-- "+getString(R.string.disabled)+" --");
             for (int i = 0; i < profiles.size(); i++) {
                 ControlsProfile profile = profiles.get(i);
-                if (profile == inputControlsView.getProfile()) selectedPosition = i + 1;
+                if (inputControlsView.getProfile() != null && profile.id == inputControlsView.getProfile().id) selectedPosition = i + 1;
                 profileItems.add(profile.getName());
             }
 
