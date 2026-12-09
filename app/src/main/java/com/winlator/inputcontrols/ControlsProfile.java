@@ -240,6 +240,26 @@ public class ControlsProfile implements Comparable<ControlsProfile>, GamepadSlot
         try {
             JSONObject profileJSONObject = new JSONObject(FileUtils.readString(file));
             JSONArray elementsJSONArray = profileJSONObject.getJSONArray("elements");
+            loadElements(inputControlsView, elementsJSONArray);
+        }
+        catch (JSONException e) {
+            e.printStackTrace();
+        }
+    }
+
+    public JSONArray elementsToJSON() {
+        JSONArray arr = new JSONArray();
+        for (ControlElement element : elements) {
+            arr.put(element.toJSONObject());
+        }
+        return arr;
+    }
+
+    public void loadElements(InputControlsView inputControlsView, JSONArray elementsJSONArray) {
+        elements.clear();
+        elementsLoaded = false;
+        virtualGamepad = false;
+        try {
             for (int i = 0; i < elementsJSONArray.length(); i++) {
                 JSONObject elementJSONObject = elementsJSONArray.getJSONObject(i);
 

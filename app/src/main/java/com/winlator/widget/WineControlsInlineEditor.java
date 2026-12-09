@@ -1,57 +1,67 @@
 package com.winlator.widget;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.res.ColorStateList;
-import android.graphics.BitmapFactory;
-import android.graphics.Color;
 import android.graphics.PointF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.util.TypedValue;
+import android.view.ContextThemeWrapper;
 import android.view.Gravity;
-import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.PopupWindow;
-import android.widget.RadioGroup;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.winlator.R;
-import com.winlator.core.AppUtils;
-import com.winlator.core.FileUtils;
-import com.winlator.core.UnitUtils;
 import com.winlator.inputcontrols.Binding;
 import com.winlator.inputcontrols.ControlElement;
 import com.winlator.inputcontrols.ControlsProfile;
 import com.winlator.math.Mathf;
-import com.winlator.winhandler.MIDIHandler;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.util.Arrays;
+import org.json.JSONArray;
+import org.json.JSONException;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
- * Live in-game overlay editor for Wine virtual controls (replaces exiting to ControlsEditorActivity).
+ * Live in-game virtual controls editor for Wine matching the Native Games editor:
+ * long-press empty screen to add, tap a button to edit in a clean dialog, drag to move,
+ * with Undo / Cancel / Save toolbar.
  */
 public final class WineControlsInlineEditor {
+    private static final ControlElement.Type[] TYPES = {
+        ControlElement.Type.BUTTON, ControlElement.Type.D_PAD, ControlElement.Type.STICK, ControlElement.Type.TRACKPAD
+    };
+    private static final String[] DIRECTIONS = {"Up", "Right", "Down", "Left"};
+
     private final Context context;
     private final FrameLayout rootContainer;
     private final InputControlsView inputControlsView;
     private final Runnable onFinishCallback;
 
+    private final List<String> undoStack = new ArrayList<>();
     private ControlsProfile profile;
+    private String editStartSnapshot;
     private LinearLayout toolbar;
-    private TextView tvProfileName;
+    private TextView btnUndo;
     private boolean editing = false;
 
     public WineControlsInlineEditor(Context context, FrameLayout rootContainer, InputControlsView inputControlsView, Runnable onFinishCallback) {
@@ -74,6 +84,28 @@ public final class WineControlsInlineEditor {
         inputControlsView.setVisibility(View.VISIBLE);
         inputControlsView.setShowTouchscreenControls(true);
         inputControlsView.setProfile(profile);
+
+        editStartSnapshot = profile.elementsToJSON().toString();
+        undoStack.clear();
+
+        inputControlsView.setEditListener(new InputControlsView.EditListener() {
+            @Override
+            public void onBeforeChange() {
+                pushUndo();
+            }
+
+            @Override
+            public void onElementTapped(ControlElement element) {
+                openSettings(element, true);
+            }
+
+            @Override
+            public void onLongPressEmpty(float x, float y) {
+                pushUndo();
+                ControlElement added = inputControlsView.addElementAt(x, y);
+                if (added != null) openSettings(added, false);
+            }
+        });
         inputControlsView.setEditMode(true);
         inputControlsView.requestFocus();
 
@@ -81,28 +113,71 @@ public final class WineControlsInlineEditor {
             toolbar = buildToolbar();
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            lp.topMargin = dp(12);
+            lp.gravity = Gravity.TOP | Gravity.END;
+            lp.topMargin = dp(14);
+            lp.rightMargin = dp(14);
             rootContainer.addView(toolbar, lp);
         } else {
             toolbar.setVisibility(View.VISIBLE);
             toolbar.bringToFront();
         }
-        tvProfileName.setText(profile.getName());
-        AppUtils.showToast(context, "Drag controls to move, tap Settings to edit, tap Done to save");
+        updateToolbar();
+        Toast.makeText(context, "Long press to add a button, tap a button to change it, drag to move", Toast.LENGTH_LONG).show();
     }
 
     public void stop() {
+        stop(true);
+    }
+
+    public void stop(boolean save) {
         if (!editing) return;
         editing = false;
-        if (profile != null) profile.save();
+        if (profile != null) {
+            if (save) profile.save();
+            else if (editStartSnapshot != null) restore(editStartSnapshot);
+        }
         if (inputControlsView != null) {
+            inputControlsView.selectNone();
+            inputControlsView.setEditListener(null);
             inputControlsView.setEditMode(false);
         }
+        undoStack.clear();
+        editStartSnapshot = null;
         if (toolbar != null) {
             toolbar.setVisibility(View.GONE);
         }
         if (onFinishCallback != null) onFinishCallback.run();
+    }
+
+    private void pushUndo() {
+        if (profile == null) return;
+        undoStack.add(profile.elementsToJSON().toString());
+        if (undoStack.size() > 50) undoStack.remove(0);
+        updateToolbar();
+    }
+
+    private void undo() {
+        if (undoStack.isEmpty()) return;
+        restore(undoStack.remove(undoStack.size() - 1));
+        inputControlsView.selectNone();
+        updateToolbar();
+    }
+
+    private void restore(String snapshot) {
+        if (profile == null) return;
+        try {
+            profile.loadElements(inputControlsView, new JSONArray(snapshot));
+        }
+        catch (JSONException e) {}
+        inputControlsView.invalidate();
+    }
+
+    private void updateToolbar() {
+        if (btnUndo != null) {
+            boolean canUndo = !undoStack.isEmpty();
+            btnUndo.setEnabled(canUndo);
+            btnUndo.setAlpha(canUndo ? 1f : 0.4f);
+        }
     }
 
     private LinearLayout buildToolbar() {
@@ -119,7 +194,14 @@ public final class WineControlsInlineEditor {
         bar.setElevation(dp(8));
 
         // Drag handle
-        ImageView handle = makeBarIcon(R.drawable.icon_move, 0xFF9AA3B2, null);
+        ImageView handle = new ImageView(context);
+        handle.setImageResource(R.drawable.icon_move);
+        handle.setImageTintList(ColorStateList.valueOf(0xFF9AA3B2));
+        handle.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        handle.setPadding(dp(6), dp(6), dp(6), dp(6));
+        LinearLayout.LayoutParams handleLp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        handleLp.rightMargin = dp(4);
+        handle.setLayoutParams(handleLp);
         final PointF startPoint = new PointF();
         final boolean[] dragging = {false};
         handle.setOnTouchListener((v, event) -> {
@@ -147,448 +229,316 @@ public final class WineControlsInlineEditor {
         });
         bar.addView(handle);
 
-        tvProfileName = new TextView(context);
-        tvProfileName.setTextColor(0xFFE6E9EF);
-        tvProfileName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        tvProfileName.setTypeface(Typeface.DEFAULT_BOLD);
-        tvProfileName.setMaxWidth(dp(120));
-        tvProfileName.setSingleLine(true);
-        tvProfileName.setPadding(dp(4), 0, dp(8), 0);
-        bar.addView(tvProfileName);
+        btnUndo = makePillButton("Undo", 0xFF1A1E26, 0xFFE6E9EF, this::undo);
+        bar.addView(btnUndo);
 
-        bar.addView(makeDivider());
+        TextView btnCancel = makePillButton("Cancel", 0xFF1A1E26, 0xFFF28B82, () -> stop(false));
+        bar.addView(btnCancel);
 
-        // Add element
-        bar.addView(makeBarIcon(R.drawable.icon_add, 0xFFE6E9EF, () -> {
-            if (!inputControlsView.addElement()) {
-                AppUtils.showToast(context, R.string.no_profile_selected);
-            } else if (profile != null) {
-                profile.save();
-            }
-        }));
-
-        // Settings for selected element
-        ImageView btnSettings = makeBarIcon(R.drawable.icon_settings, 0xFFE6E9EF, null);
-        btnSettings.setOnClickListener(v -> {
-            ControlElement selected = inputControlsView.getSelectedElement();
-            if (selected != null) {
-                showControlElementSettings(v, selected);
-            } else {
-                AppUtils.showToast(context, R.string.no_control_element_selected);
-            }
-        });
-        bar.addView(btnSettings);
-
-        // Remove selected element
-        bar.addView(makeBarIcon(R.drawable.icon_remove, 0xFFF28B82, () -> {
-            if (!inputControlsView.removeElement()) {
-                AppUtils.showToast(context, R.string.no_control_element_selected);
-            } else if (profile != null) {
-                profile.save();
-            }
-        }));
-
-        bar.addView(makeDivider());
-
-        // Done / Save button
-        TextView btnDone = new TextView(context);
-        btnDone.setText("Done");
-        btnDone.setTextColor(0xFF111418);
-        btnDone.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        btnDone.setTypeface(Typeface.DEFAULT_BOLD);
-        btnDone.setGravity(Gravity.CENTER);
-        btnDone.setPadding(dp(12), dp(6), dp(12), dp(6));
-        GradientDrawable doneBg = new GradientDrawable();
-        doneBg.setColor(0xFFF0F2F5);
-        doneBg.setCornerRadius(dp(12));
-        btnDone.setBackground(doneBg);
-        LinearLayout.LayoutParams doneLp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
-        doneLp.leftMargin = dp(4);
-        btnDone.setLayoutParams(doneLp);
-        btnDone.setOnClickListener(v -> stop());
-        bar.addView(btnDone);
+        TextView btnSave = makePillButton("Save", 0xFFF0F2F5, 0xFF111418, () -> stop(true));
+        bar.addView(btnSave);
 
         return bar;
     }
 
-    private ImageView makeBarIcon(int iconRes, int tint, Runnable onClick) {
-        ImageView iv = new ImageView(context);
-        iv.setImageResource(iconRes);
-        iv.setImageTintList(ColorStateList.valueOf(tint));
-        iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        iv.setPadding(dp(8), dp(8), dp(8), dp(8));
+    private TextView makePillButton(String label, int bgColor, int textColor, Runnable onClick) {
+        TextView tv = new TextView(context);
+        tv.setText(label);
+        tv.setTextColor(textColor);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(12), dp(6), dp(12), dp(6));
+
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFF1A1E26);
-        bg.setCornerRadius(dp(10));
-        iv.setBackground(bg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(36), dp(36));
-        lp.leftMargin = dp(3);
-        lp.rightMargin = dp(3);
-        iv.setLayoutParams(lp);
-        if (onClick != null) iv.setOnClickListener(v -> onClick.run());
-        return iv;
-    }
+        bg.setColor(bgColor);
+        bg.setCornerRadius(dp(12));
+        if (bgColor == 0xFF1A1E26) bg.setStroke(dp(1), 0xFF353C47);
+        tv.setBackground(bg);
 
-    private View makeDivider() {
-        View v = new View(context);
-        v.setBackgroundColor(0xFF2B313C);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(1), dp(22));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
         lp.leftMargin = dp(4);
-        lp.rightMargin = dp(4);
-        v.setLayoutParams(lp);
-        return v;
+        tv.setLayoutParams(lp);
+        tv.setOnClickListener(v -> onClick.run());
+        return tv;
     }
 
-    private void showControlElementSettings(View anchorView, final ControlElement element) {
-        final View view = LayoutInflater.from(context).inflate(R.layout.control_element_settings, null);
+    // ---- Native Games style Element Settings Dialog ----
 
-        final Runnable updateLayout = () -> {
+    private void openSettings(final ControlElement element, boolean snapshotOnChange) {
+        final String before = profile.elementsToJSON().toString();
+        final boolean[] pushed = {!snapshotOnChange};
+        final Context dlgCtx = new ContextThemeWrapper(context, R.style.AppAlertDialogDark);
+
+        List<Binding> bValues = new ArrayList<>();
+        List<String> bLabels = new ArrayList<>();
+        for (Binding b : Binding.values()) {
+            bValues.add(b);
+            bLabels.add(labelOf(b));
+        }
+        final Binding[] bindingValues = bValues.toArray(new Binding[0]);
+        final String[] bindingLabels = bLabels.toArray(new String[0]);
+
+        Runnable onChanged = () -> {
+            if (!pushed[0]) {
+                pushed[0] = true;
+                undoStack.add(before);
+                updateToolbar();
+            }
+            inputControlsView.invalidate();
+        };
+
+        int pad = dp(20);
+        LinearLayout root = new LinearLayout(dlgCtx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(pad, dp(12), pad, dp(12));
+
+        // Type
+        root.addView(label(dlgCtx, "Type:"));
+        Spinner typeSpinner = spinner(dlgCtx, new String[]{"Button", "D-Pad", "Stick", "Trackpad"});
+        int typeIndex = 0;
+        for (int i = 0; i < TYPES.length; i++) if (TYPES[i] == element.getType()) typeIndex = i;
+        typeSpinner.setSelection(typeIndex);
+        root.addView(typeSpinner);
+
+        // Bindings
+        LinearLayout bindingsBox = new LinearLayout(dlgCtx);
+        bindingsBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(bindingsBox);
+
+        // Type options (D-Pad dead zone & spacing)
+        LinearLayout typeOptionsBox = new LinearLayout(dlgCtx);
+        typeOptionsBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(typeOptionsBox);
+
+        Runnable fillBindings = () -> {
+            bindingsBox.removeAllViews();
             ControlElement.Type type = element.getType();
-            view.findViewById(R.id.LLShape).setVisibility(View.GONE);
-            view.findViewById(R.id.CBToggleSwitch).setVisibility(View.GONE);
-            view.findViewById(R.id.CBMouseMoveMode).setVisibility(View.GONE);
-            view.findViewById(R.id.LLCustomTextIcon).setVisibility(View.GONE);
-            view.findViewById(R.id.LLDPadOptions).setVisibility(View.GONE);
-            view.findViewById(R.id.LLRangeOptions).setVisibility(View.GONE);
-            view.findViewById(R.id.LLMIDIKeyOptions).setVisibility(View.GONE);
-            view.findViewById(R.id.LLRadialMenuOptions).setVisibility(View.GONE);
-
-            switch (type) {
-                case BUTTON:
-                    view.findViewById(R.id.LLShape).setVisibility(View.VISIBLE);
-                    view.findViewById(R.id.CBToggleSwitch).setVisibility(View.VISIBLE);
-                    view.findViewById(R.id.CBMouseMoveMode).setVisibility(View.VISIBLE);
-                    view.findViewById(R.id.LLCustomTextIcon).setVisibility(View.VISIBLE);
-                    break;
-                case D_PAD:
-                    ((SeekBar)view.findViewById(R.id.SBDPadSeparation)).setValue(element.getDpadSeparation() * 100);
-                    ((SeekBar)view.findViewById(R.id.SBDPadDeadZone)).setValue(element.getDpadDeadZone() * 100);
-                    ((CheckBox)view.findViewById(R.id.CBDPadFourWay)).setChecked(element.isDpadFourWay());
-                    view.findViewById(R.id.LLDPadOptions).setVisibility(View.VISIBLE);
-                    break;
-                case RANGE_BUTTON:
-                    view.findViewById(R.id.LLRangeOptions).setVisibility(View.VISIBLE);
-                    break;
-                case MIDI_KEY:
-                    view.findViewById(R.id.LLMIDIKeyOptions).setVisibility(View.VISIBLE);
-                    break;
-                case RADIAL_MENU:
-                    ((NumberPicker)view.findViewById(R.id.NPBindings)).setValue(element.getBindingCount());
-                    view.findViewById(R.id.LLRadialMenuOptions).setVisibility(View.VISIBLE);
-                    break;
+            boolean directional = type == ControlElement.Type.D_PAD || type == ControlElement.Type.STICK || type == ControlElement.Type.TRACKPAD;
+            int count = directional ? 4 : Math.min(element.getBindingCount(), 2);
+            for (int i = 0; i < count; i++) {
+                final int index = i;
+                String title = directional ? DIRECTIONS[i] + ":" : (i == 0 ? "Key:" : "Second key (pressed together):");
+                bindingsBox.addView(label(dlgCtx, title));
+                Spinner sp = spinner(dlgCtx, bindingLabels);
+                Binding current = element.getBindingAt(i);
+                for (int j = 0; j < bindingValues.length; j++) if (bindingValues[j] == current) sp.setSelection(j);
+                sp.setOnItemSelectedListener(new SimpleItemListener(position -> {
+                    if (element.getBindingAt(index) == bindingValues[position]) return;
+                    element.setBindingAt(index, bindingValues[position]);
+                    onChanged.run();
+                }));
+                bindingsBox.addView(sp);
             }
-
-            loadBindingSpinners(element, view);
         };
 
-        loadTypeSpinner(element, view.findViewById(R.id.SType), updateLayout);
-        loadShapeSpinner(element, view.findViewById(R.id.SShape));
-        loadRangeSpinner(element, view.findViewById(R.id.SRange));
-        loadNoteSpinner(element, view.findViewById(R.id.SNote));
-
-        RadioGroup rgOrientation = view.findViewById(R.id.RGOrientation);
-        rgOrientation.check(element.getOrientation() == 1 ? R.id.RBVertical : R.id.RBHorizontal);
-        rgOrientation.setOnCheckedChangeListener((group, checkedId) -> {
-            element.setOrientation((byte)(checkedId == R.id.RBVertical ? 1 : 0));
-            profile.save();
-            inputControlsView.invalidate();
-        });
-
-        NumberPicker npColumns = view.findViewById(R.id.NPColumns);
-        npColumns.setValue(element.getBindingCount());
-        npColumns.setOnValueChangeListener((numberPicker, value) -> {
-            element.setBindingCount(value);
-            profile.save();
-            inputControlsView.invalidate();
-        });
-
-        NumberPicker npBindings = view.findViewById(R.id.NPBindings);
-        npBindings.setValue(element.getBindingCount());
-        npBindings.setOnValueChangeListener((numberPicker, value) -> {
-            element.setBindingCount(value);
-            loadBindingSpinners(element, view);
-            profile.save();
-            inputControlsView.invalidate();
-        });
-
-        SeekBar sbScale = view.findViewById(R.id.SBScale);
-        sbScale.setOnValueChangeListener((seekBar, value) -> {
-            element.setScale(value / 100.0f);
-            profile.save();
-            inputControlsView.invalidate();
-        });
-        sbScale.setValue(element.getScale() * 100);
-
-        SeekBar sbOpacity = view.findViewById(R.id.SBOpacity);
-        sbOpacity.setOnValueChangeListener((seekBar, value) -> {
-            element.setOpacity(value / 100.0f);
-            profile.save();
-            inputControlsView.invalidate();
-        });
-        sbOpacity.setValue(element.getOpacity() * 100);
-
-        SeekBar sbDpadSeparation = view.findViewById(R.id.SBDPadSeparation);
-        sbDpadSeparation.setOnValueChangeListener((seekBar, value) -> {
-            element.setDpadSeparation(value / 100.0f);
-            profile.save();
-            inputControlsView.invalidate();
-        });
-        sbDpadSeparation.setValue(element.getDpadSeparation() * 100);
-
-        SeekBar sbDpadDeadZone = view.findViewById(R.id.SBDPadDeadZone);
-        sbDpadDeadZone.setOnValueChangeListener((seekBar, value) -> {
-            element.setDpadDeadZone(value / 100.0f);
-            profile.save();
-            inputControlsView.invalidate();
-        });
-        sbDpadDeadZone.setValue(element.getDpadDeadZone() * 100);
-
-        CheckBox cbDpadFourWay = view.findViewById(R.id.CBDPadFourWay);
-        cbDpadFourWay.setChecked(element.isDpadFourWay());
-        cbDpadFourWay.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            element.setDpadFourWay(isChecked);
-            profile.save();
-        });
-
-        CheckBox cbToggleSwitch = view.findViewById(R.id.CBToggleSwitch);
-        cbToggleSwitch.setChecked(element.isToggleSwitch());
-        cbToggleSwitch.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            element.setToggleSwitch(isChecked);
-            profile.save();
-        });
-
-        CheckBox cbMouseMoveMode = view.findViewById(R.id.CBMouseMoveMode);
-        cbMouseMoveMode.setChecked(element.isMouseMoveMode());
-        cbMouseMoveMode.setOnCheckedChangeListener((buttonView, isChecked) -> {
-            element.setMouseMoveMode(isChecked);
-            profile.save();
-        });
-
-        final EditText etCustomText = view.findViewById(R.id.ETCustomText);
-        etCustomText.setText(element.getText());
-        final LinearLayout llIconList = view.findViewById(R.id.LLIconList);
-        loadIcons(llIconList, element.getIconId());
-
-        updateLayout.run();
-
-        PopupWindow popupWindow = AppUtils.showPopupWindow(anchorView, view, 340, 0);
-        popupWindow.setOnDismissListener(() -> {
-            byte iconId = 0;
-            if (element.getType() == ControlElement.Type.BUTTON) {
-                for (int i = 0; i < llIconList.getChildCount(); i++) {
-                    View child = llIconList.getChildAt(i);
-                    if (child.isSelected()) {
-                        iconId = (byte)child.getTag();
-                        break;
-                    }
-                }
-                String text = etCustomText.getText().toString().trim();
-                element.setText(text);
+        Runnable fillTypeOptions = () -> {
+            typeOptionsBox.removeAllViews();
+            if (element.getType() == ControlElement.Type.D_PAD) {
+                typeOptionsBox.addView(slider(dlgCtx, "Dead zone", 5, 65, Math.round(element.getDpadDeadZone() * 100), "%", v -> {
+                    element.setDpadDeadZone(v / 100f);
+                    onChanged.run();
+                }));
+                typeOptionsBox.addView(slider(dlgCtx, "Spacing", 0, 100, Math.round(element.getDpadSeparation() * 100), "%", v -> {
+                    element.setDpadSeparation(v / 100f);
+                    onChanged.run();
+                }));
+                CheckBox fourWay = new CheckBox(dlgCtx);
+                fourWay.setText("4-way D-Pad (no diagonals)");
+                fourWay.setChecked(element.isDpadFourWay());
+                fourWay.setOnCheckedChangeListener((b, checked) -> {
+                    element.setDpadFourWay(checked);
+                    onChanged.run();
+                });
+                typeOptionsBox.addView(fourWay);
             }
-            element.setIconId(iconId);
-            profile.save();
-            inputControlsView.invalidate();
-        });
-    }
-
-    private void loadTypeSpinner(final ControlElement element, Spinner spinner, final Runnable callback) {
-        spinner.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, ControlElement.Type.names()));
-        spinner.setSelection(element.getType().ordinal(), false);
-        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                ControlElement.Type newType = ControlElement.Type.values()[position];
-                if (newType == element.getType()) return;
-                element.setType(newType);
-                profile.save();
-                callback.run();
-                inputControlsView.invalidate();
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
-        });
-    }
-
-    private void loadShapeSpinner(final ControlElement element, Spinner spinner) {
-        spinner.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, ControlElement.Shape.names()));
-        spinner.setSelection(element.getShape().ordinal(), false);
-        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                element.setShape(ControlElement.Shape.values()[position]);
-                profile.save();
-                inputControlsView.invalidate();
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
-        });
-    }
-
-    private void loadBindingSpinners(ControlElement element, View view) {
-        LinearLayout container = view.findViewById(R.id.LLBindings);
-        container.removeAllViews();
-
-        ControlElement.Type type = element.getType();
-        if (type == ControlElement.Type.BUTTON) {
-            byte first = element.getFirstBindingIndex();
-            for (byte i = 0, count = 0; i < element.getBindingCount(); i++) {
-                if (i <= first || element.getBindingAt(i) != Binding.NONE) {
-                    loadBindingSpinner(element, container, i, count++ == 0 ? R.string.binding : 0);
-                }
-            }
-        }
-        else if (type == ControlElement.Type.D_PAD || type == ControlElement.Type.STICK || type == ControlElement.Type.TRACKPAD) {
-            loadBindingSpinner(element, container, 0, R.string.binding_up);
-            loadBindingSpinner(element, container, 1, R.string.binding_right);
-            loadBindingSpinner(element, container, 2, R.string.binding_down);
-            loadBindingSpinner(element, container, 3, R.string.binding_left);
-        }
-        else if (type == ControlElement.Type.RADIAL_MENU) {
-            for (byte i = 0; i < element.getBindingCount(); i++) loadBindingSpinner(element, container, i, 0);
-        }
-    }
-
-    private void loadBindingSpinner(final ControlElement element, final LinearLayout container, final int index, int titleResId) {
-        View view = LayoutInflater.from(context).inflate(R.layout.binding_field, container, false);
-
-        LinearLayout titleBar = view.findViewById(R.id.LLTitleBar);
-        if (titleResId > 0) {
-            titleBar.setVisibility(View.VISIBLE);
-            ((TextView)view.findViewById(R.id.TVTitle)).setText(titleResId);
-        }
-        else titleBar.setVisibility(View.GONE);
-
-        final Spinner sBindingType = view.findViewById(R.id.SBindingType);
-        final Spinner sBinding = view.findViewById(R.id.SBinding);
-
-        ControlElement.Type type = element.getType();
-        if (type == ControlElement.Type.BUTTON || type == ControlElement.Type.RADIAL_MENU) {
-            ImageButton addButton = view.findViewById(R.id.BTAdd);
-            addButton.setVisibility(View.VISIBLE);
-            addButton.setOnClickListener((v) -> {
-                int nextIndex = container.getChildCount();
-                if (nextIndex < element.getBindingCount()) loadBindingSpinner(element, container, nextIndex, 0);
-            });
-        }
-
-        Runnable update = () -> {
-            String[] bindingEntries = null;
-            switch (sBindingType.getSelectedItemPosition()) {
-                case 0: bindingEntries = Binding.keyboardBindingLabels(); break;
-                case 1: bindingEntries = Binding.mouseBindingLabels(); break;
-                case 2: bindingEntries = Binding.gamepadBindingLabels(); break;
-            }
-            sBinding.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, bindingEntries));
-            AppUtils.setSpinnerSelectionFromValue(sBinding, element.getBindingAt(index).toString());
         };
 
-        sBindingType.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                update.run();
+        fillBindings.run();
+        fillTypeOptions.run();
+
+        typeSpinner.setOnItemSelectedListener(new SimpleItemListener(position -> {
+            if (TYPES[position] == element.getType()) return;
+            element.setType(TYPES[position]);
+            if (TYPES[position] == ControlElement.Type.D_PAD || TYPES[position] == ControlElement.Type.STICK) {
+                element.setBindingAt(0, Binding.KEY_UP);
+                element.setBindingAt(1, Binding.KEY_RIGHT);
+                element.setBindingAt(2, Binding.KEY_DOWN);
+                element.setBindingAt(3, Binding.KEY_LEFT);
             }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
-        });
+            fillBindings.run();
+            fillTypeOptions.run();
+            onChanged.run();
+        }));
 
-        Binding selectedBinding = element.getBindingAt(index);
-        if (selectedBinding.isKeyboard()) sBindingType.setSelection(0, false);
-        else if (selectedBinding.isMouse()) sBindingType.setSelection(1, false);
-        else if (selectedBinding.isGamepad()) sBindingType.setSelection(2, false);
-
-        sBinding.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                Binding binding = Binding.NONE;
-                switch (sBindingType.getSelectedItemPosition()) {
-                    case 0: binding = Binding.keyboardBindingValues()[position]; break;
-                    case 1: binding = Binding.mouseBindingValues()[position]; break;
-                    case 2: binding = Binding.gamepadBindingValues()[position]; break;
-                }
-                if (binding != element.getBindingAt(index)) {
-                    element.setBindingAt(index, binding);
-                    profile.save();
-                    inputControlsView.invalidate();
-                }
+        // Label
+        root.addView(label(dlgCtx, "Label (empty = key name):"));
+        EditText text = new EditText(dlgCtx);
+        text.setSingleLine(true);
+        text.setText(element.getText());
+        text.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(Editable s) {
+                element.setText(s.toString());
+                onChanged.run();
             }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
         });
+        root.addView(text);
 
-        update.run();
-        container.addView(view);
+        // Shape
+        root.addView(label(dlgCtx, "Shape:"));
+        ControlElement.Shape[] shapes = ControlElement.Shape.values();
+        Spinner shapeSpinner = spinner(dlgCtx, ControlElement.Shape.names());
+        shapeSpinner.setSelection(element.getShape().ordinal());
+        shapeSpinner.setOnItemSelectedListener(new SimpleItemListener(position -> {
+            element.setShape(shapes[position]);
+            onChanged.run();
+        }));
+        root.addView(shapeSpinner);
+
+        // Size & Opacity
+        root.addView(slider(dlgCtx, "Size", 25, 300, Math.round(element.getScale() * 100), "%", v -> {
+            element.setScale(v / 100f);
+            onChanged.run();
+        }));
+        root.addView(slider(dlgCtx, "Opacity", 5, 100, Math.round(element.getOpacity() * 100), "%", v -> {
+            element.setOpacity(v / 100f);
+            onChanged.run();
+        }));
+
+        // Toggle switch
+        CheckBox toggle = new CheckBox(dlgCtx);
+        toggle.setText("Toggle switch (tap to hold, tap again to release)");
+        toggle.setChecked(element.isToggleSwitch());
+        toggle.setOnCheckedChangeListener((b, checked) -> {
+            element.setToggleSwitch(checked);
+            onChanged.run();
+        });
+        root.addView(toggle);
+
+        // Delete & Copy buttons
+        AlertDialog[] dialog = new AlertDialog[1];
+        LinearLayout actionsRow = new LinearLayout(dlgCtx);
+        actionsRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rowLp.topMargin = dp(12);
+        rowLp.bottomMargin = dp(4);
+
+        Button delete = new Button(dlgCtx);
+        delete.setText("Delete button");
+        delete.setOnClickListener(v -> {
+            dialog[0].dismiss();
+            pushUndo();
+            inputControlsView.removeElement(element);
+        });
+        LinearLayout.LayoutParams deleteLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        deleteLp.setMarginEnd(dp(6));
+        actionsRow.addView(delete, deleteLp);
+
+        Button copy = new Button(dlgCtx);
+        copy.setText("Copy button");
+        copy.setOnClickListener(v -> {
+            dialog[0].dismiss();
+            pushUndo();
+            inputControlsView.duplicateElement(element);
+        });
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        copyLp.setMarginStart(dp(6));
+        actionsRow.addView(copy, copyLp);
+
+        root.addView(actionsRow, rowLp);
+
+        ScrollView scroll = new ScrollView(dlgCtx);
+        scroll.addView(root);
+
+        dialog[0] = new AlertDialog.Builder(context, R.style.AppAlertDialogDark)
+            .setView(scroll)
+            .setPositiveButton("OK", null)
+            .create();
+        dialog[0].show();
     }
 
-    private void loadRangeSpinner(final ControlElement element, Spinner spinner) {
-        spinner.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, ControlElement.Range.names()));
-        spinner.setSelection(element.getRange().ordinal(), false);
-        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                element.setRange(ControlElement.Range.values()[position]);
-                profile.save();
-                inputControlsView.invalidate();
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
-        });
-    }
-
-    private void loadNoteSpinner(final ControlElement element, Spinner spinner) {
-        String[] notes = MIDIHandler.getNotes();
-        spinner.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, notes));
-        AppUtils.setSpinnerSelectionFromValue(spinner, element.getText());
-        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                element.setText(notes[position]);
-                profile.save();
-                inputControlsView.invalidate();
-            }
-            @Override public void onNothingSelected(AdapterView<?> parent) {}
-        });
-    }
-
-    private void loadIcons(final LinearLayout parent, byte selectedId) {
-        byte[] iconIds = new byte[0];
-        try {
-            String[] filenames = context.getAssets().list("inputcontrols/icons/");
-            if (filenames != null) {
-                iconIds = new byte[filenames.length];
-                for (int i = 0; i < filenames.length; i++) {
-                    iconIds[i] = Byte.parseByte(FileUtils.getBasename(filenames[i]));
-                }
-            }
+    private static String labelOf(Binding binding) {
+        if (binding == Binding.NONE) return "None";
+        String s = binding.toString();
+        if (s == null || s.isEmpty() || s.equals(binding.name())) {
+            s = binding.name();
+            if (s.startsWith("KEY_")) s = s.substring(4);
+            s = s.replace('_', ' ');
         }
-        catch (IOException e) {}
+        if (binding.isMouse()) s = "Mouse: " + s.replace("MOUSE ", "");
+        else if (binding.isGamepad()) s = "Gamepad: " + s.replace("GAMEPAD ", "");
+        return s;
+    }
 
-        Arrays.sort(iconIds);
+    private interface IntConsumer { void accept(int value); }
 
-        int size = (int)UnitUtils.dpToPx(40);
-        int margin = (int)UnitUtils.dpToPx(2);
-        int padding = (int)UnitUtils.dpToPx(4);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(size, size);
-        params.setMargins(margin, 0, margin, 0);
-
-        for (final byte id : iconIds) {
-            ImageView imageView = new ImageView(context);
-            imageView.setLayoutParams(params);
-            imageView.setPadding(padding, padding, padding, padding);
-            imageView.setBackgroundResource(R.drawable.icon_background);
-            imageView.setTag(id);
-            imageView.setSelected(id == selectedId);
-            imageView.setOnClickListener((v) -> {
-                for (int i = 0; i < parent.getChildCount(); i++) parent.getChildAt(i).setSelected(false);
-                imageView.setSelected(true);
-            });
-
-            try (InputStream is = context.getAssets().open("inputcontrols/icons/" + id + ".png")) {
-                imageView.setImageBitmap(BitmapFactory.decodeStream(is));
+    private View slider(Context ctx, String name, int min, int max, int value, String unit, IntConsumer onChange) {
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        TextView title = label(ctx, name + ": " + value + (unit.isEmpty() ? "" : " " + unit));
+        box.addView(title);
+        SeekBar bar = new SeekBar(ctx);
+        bar.setMax(max - min);
+        bar.setProgress(Math.max(0, Math.min(max - min, value - min)));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                int v = progress + min;
+                title.setText(String.format(Locale.ENGLISH, "%s: %d%s", name, v, unit.isEmpty() ? "" : " " + unit));
+                onChange.accept(v);
             }
-            catch (IOException e) {}
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+            public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        box.addView(bar);
+        return box;
+    }
 
-            parent.addView(imageView);
-        }
+    private TextView label(Context ctx, String text) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextColor(0xFFE6E9EF);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tv.setPadding(0, dp(8), 0, dp(2));
+        return tv;
+    }
+
+    private Spinner spinner(Context ctx, String[] items) {
+        Spinner spinner = new Spinner(ctx);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(ctx, android.R.layout.simple_spinner_item, items);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        return spinner;
     }
 
     private int dp(int v) {
         return Math.round(TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_DIP, v, context.getResources().getDisplayMetrics()));
+    }
+
+    private static final class SimpleItemListener implements AdapterView.OnItemSelectedListener {
+        interface OnItem { void onItem(int position); }
+        private final OnItem onItem;
+        private boolean first = true;
+
+        SimpleItemListener(OnItem onItem) {
+            this.onItem = onItem;
+        }
+
+        @Override
+        public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+            if (first) {
+                first = false;
+                return;
+            }
+            onItem.onItem(position);
+        }
+
+        @Override
+        public void onNothingSelected(AdapterView<?> parent) {}
     }
 }

@@ -88,6 +88,20 @@ public class InputControlsView extends View {
     private final Bitmap[] icons = new Bitmap[18];
     private Timer mouseMoveTimer;
     private final PointF mouseMoveOffset = new PointF();
+    public interface EditListener {
+        void onBeforeChange();
+        void onElementTapped(ControlElement element);
+        void onLongPressEmpty(float x, float y);
+    }
+
+    private static final long LONG_PRESS_MILLISECONDS = 500L;
+    private EditListener editListener;
+    private boolean elementMoved = false;
+    private final Runnable longPressAction = () -> {
+        if (editMode && editListener != null && !elementMoved && selectedElement == null) {
+            editListener.onLongPressEmpty(startX, startY);
+        }
+    };
     private boolean showTouchscreenControls = true;
 
     public InputControlsView(Context context) {
@@ -99,8 +113,67 @@ public class InputControlsView extends View {
         setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
+    public void setEditListener(EditListener editListener) {
+        this.editListener = editListener;
+    }
+
+    public void selectNone() {
+        selectElement(null);
+    }
+
+    public ControlElement addElementAt(float x, float y) {
+        if (profile == null) return null;
+        ControlElement element = new ControlElement(this);
+        element.setX((int)Mathf.roundTo(x, snappingSize));
+        element.setY((int)Mathf.roundTo(y, snappingSize));
+        profile.addElement(element);
+        selectElement(element);
+        invalidate();
+        return element;
+    }
+
+    public ControlElement duplicateElement(ControlElement source) {
+        if (profile == null || source == null) return null;
+        ControlElement copy = new ControlElement(this);
+        copy.setType(source.getType());
+        copy.setShape(source.getShape());
+        copy.setToggleSwitch(source.isToggleSwitch());
+        copy.setScale(source.getScale());
+        copy.setOpacity(source.getOpacity());
+        copy.setText(source.getText());
+        copy.setIconId(source.getIconId());
+        copy.setRange(source.getRange());
+        copy.setOrientation(source.getOrientation());
+        copy.setMouseMoveMode(source.isMouseMoveMode());
+        copy.setDpadSeparation(source.getDpadSeparation());
+        copy.setDpadDeadZone(source.getDpadDeadZone());
+        copy.setDpadFourWay(source.isDpadFourWay());
+        for (int i = 0; i < source.getBindingCount(); i++) {
+            copy.setBindingAt(i, source.getBindingAt(i));
+        }
+        int step = Math.max(snappingSize * 2, 48);
+        copy.setX((int)Mathf.clamp(source.getX() + step, snappingSize, Math.max(snappingSize, getMaxWidth() - snappingSize)));
+        copy.setY((int)Mathf.clamp(source.getY() + step, snappingSize, Math.max(snappingSize, getMaxHeight() - snappingSize)));
+        profile.addElement(copy);
+        selectElement(copy);
+        invalidate();
+        return copy;
+    }
+
+    public boolean removeElement(ControlElement target) {
+        if (profile == null || target == null) return false;
+        if (selectedElement == target) {
+            selectedElement.setSelected(false);
+            selectedElement = null;
+        }
+        profile.removeElement(target);
+        invalidate();
+        return true;
+    }
+
     public void setEditMode(boolean editMode) {
         this.editMode = editMode;
+        removeCallbacks(longPressAction);
         if (!editMode) selectedElement = null;
         invalidate();
     }
@@ -383,6 +456,55 @@ public class InputControlsView extends View {
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (editMode && readyToDraw) {
+            if (editListener != null) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN: {
+                        startX = event.getX();
+                        startY = event.getY();
+                        elementMoved = false;
+                        moveElement = false;
+
+                        ControlElement element = intersectElement(startX, startY);
+                        if (element != null) {
+                            offsetX = startX - element.getX();
+                            offsetY = startY - element.getY();
+                        }
+                        selectElement(element);
+                        if (element == null) postDelayed(longPressAction, LONG_PRESS_MILLISECONDS);
+                        break;
+                    }
+                    case MotionEvent.ACTION_MOVE: {
+                        float dx = Math.abs(event.getX() - startX);
+                        float dy = Math.abs(event.getY() - startY);
+                        if (dx >= TouchpadView.MAX_TAP_TRAVEL_DISTANCE || dy >= TouchpadView.MAX_TAP_TRAVEL_DISTANCE) {
+                            elementMoved = true;
+                            removeCallbacks(longPressAction);
+                        }
+                        if (selectedElement != null && elementMoved) {
+                            if (!moveElement) {
+                                moveElement = true;
+                                editListener.onBeforeChange();
+                            }
+                            selectedElement.setX((int)Mathf.roundTo(event.getX() - offsetX, snappingSize));
+                            selectedElement.setY((int)Mathf.roundTo(event.getY() - offsetY, snappingSize));
+                            invalidate();
+                        }
+                        break;
+                    }
+                    case MotionEvent.ACTION_UP: {
+                        removeCallbacks(longPressAction);
+                        if (selectedElement != null && !elementMoved) {
+                            editListener.onElementTapped(selectedElement);
+                        }
+                        invalidate();
+                        break;
+                    }
+                    case MotionEvent.ACTION_CANCEL:
+                        removeCallbacks(longPressAction);
+                        break;
+                }
+                return true;
+            }
             switch (event.getAction()) {
                 case MotionEvent.ACTION_DOWN: {
                     startX = event.getX();
