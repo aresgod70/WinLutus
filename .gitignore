@@ -21,3 +21,4 @@
 /temp
 keystore.properties
 /gradle/gradle-daemon-jvm.properties
+__pycache__/
