@@ -408,34 +408,45 @@ public final class ControlsOverlay {
         PopupMenu popup = new PopupMenu(activity, menuAnchor, right ? Gravity.END : Gravity.START);
         Menu menu = popup.getMenu();
         ControlsProfile current = controlsView.getProfile();
-        menu.add(2, MENU_TOGGLE_CONTROLS, 0, controlsVisible ? "Hide controls" : "Show controls");
-        menu.add(2, MENU_EDIT, 1, "Edit controls");
-        menu.add(2, MENU_KEYBOARD, 2, keyboardView.getVisibility() == View.VISIBLE ? "Hide keyboard" : "Show keyboard");
-        if (TranslatorConfig.isEnabledFast()) {
-            boolean trVisible = translatorOverlay != null && translatorOverlay.isVisible();
-            menu.add(2, MENU_TRANSLATOR, 2, trVisible ? "Hide translator" : "Screen Translator");
-        }
-        menu.add(2, MENU_PROFILE, 3, "Profile: " + (current != null ? current.getName() : "none") + "...");
-        Menu profiles = menu.addSubMenu(1, 0, 4, "Manage profile");
-        profiles.add(1, MENU_NEW, 0, "New profile");
-        profiles.add(1, MENU_DUPLICATE, 1, "Duplicate");
-        profiles.add(1, MENU_RENAME, 2, "Rename");
-        profiles.add(1, MENU_DELETE, 3, "Delete");
-        profiles.add(1, MENU_IMPORT, 4, "Import...");
-        profiles.add(1, MENU_EXPORT, 5, "Export");
-        menu.add(2, MENU_OPACITY, 6, "Controls opacity...");
-        if (!options.menuActions.isEmpty()) {
-            Menu keys = menu.addSubMenu(3, 0, 7, "Game keys");
-            for (int i = 0; i < options.menuActions.size(); i++) keys.add(0, i, i, options.menuActions.get(i).label);
-        }
+
+        // 1. Engine menu first
         Menu itemsMenu = options.menuItemsTitle != null && !options.menuItems.isEmpty()
-            ? menu.addSubMenu(5, 0, 8, options.menuItemsTitle) : menu;
+            ? menu.addSubMenu(5, 0, 0, options.menuItemsTitle) : menu;
         for (int i = 0; i < options.menuItems.size(); i++) {
             MenuItem item = options.menuItems.get(i);
-            android.view.MenuItem added = itemsMenu.add(4, i, 8, item.label);
+            android.view.MenuItem added = itemsMenu.add(4, i, 0, item.label);
             if (item.checked != null) added.setCheckable(true).setChecked(item.checked.get());
         }
-        menu.add(2, MENU_EXIT, 9, "Exit game");
+
+        // 2. Screen Translator right after engine menu
+        if (TranslatorConfig.isEnabledFast()) {
+            boolean trVisible = translatorOverlay != null && translatorOverlay.isVisible();
+            menu.add(2, MENU_TRANSLATOR, 1, trVisible ? "Hide translator" : "Screen Translator");
+        }
+
+        // 3. Controls group: Show/Hide controls, Edit controls, Controls opacity
+        Menu controlsMenu = menu.addSubMenu(2, 0, 2, "Controls");
+        controlsMenu.add(2, MENU_TOGGLE_CONTROLS, 0, controlsVisible ? "Hide controls" : "Show controls");
+        controlsMenu.add(2, MENU_EDIT, 1, "Edit controls");
+        controlsMenu.add(2, MENU_OPACITY, 2, "Controls opacity...");
+
+        // 4. Profile group: Profile selector first, then profile manager items
+        Menu profiles = menu.addSubMenu(1, 0, 3, "Profile");
+        profiles.add(1, MENU_PROFILE, 0, "Profile: " + (current != null ? current.getName() : "none") + "...");
+        profiles.add(1, MENU_NEW, 1, "New profile");
+        profiles.add(1, MENU_DUPLICATE, 2, "Duplicate");
+        profiles.add(1, MENU_RENAME, 3, "Rename");
+        profiles.add(1, MENU_DELETE, 4, "Delete");
+        profiles.add(1, MENU_IMPORT, 5, "Import...");
+        profiles.add(1, MENU_EXPORT, 6, "Export");
+
+        // 5. Keyboard, Game keys, Exit game
+        menu.add(2, MENU_KEYBOARD, 4, keyboardView.getVisibility() == View.VISIBLE ? "Hide keyboard" : "Show keyboard");
+        if (!options.menuActions.isEmpty()) {
+            Menu keys = menu.addSubMenu(3, 0, 5, "Game keys");
+            for (int i = 0; i < options.menuActions.size(); i++) keys.add(0, i, i, options.menuActions.get(i).label);
+        }
+        menu.add(2, MENU_EXIT, 6, "Exit game");
 
         popup.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
