@@ -4,6 +4,7 @@ import android.content.Context;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
+import android.os.Build;
 
 import com.winlator.contentdialog.AudioDriverConfigDialog;
 import com.winlator.core.KeyValueSet;
@@ -16,6 +17,9 @@ import java.nio.ByteOrder;
 public class ALSAClient {
     public static final boolean USE_SHARED_MEMORY = true;
     public static final byte BUFFER_OFFSET = 4;
+    /* Below this the ALSA buffer can't cover Wine's 10 ms period plus scheduling delays. */
+    public static final byte MIN_LATENCY_MILLIS = 32;
+    private static final int POINTER_UPDATE_INTERVAL_MILLIS = 2;
     public enum DataType {
         U8(1), S16LE(2), S16BE(2), FLOATLE(4), FLOATBE(4);
         public final byte byteCount;
@@ -28,12 +32,11 @@ public class ALSAClient {
     private AudioTrack audioTrack = null;
     private byte channels = 2;
     private int sampleRate = 0;
-    private int position;
+    private volatile long framesWritten;
     private int bufferSize;
     private byte frameBytes;
-    private short previousUnderrunCount = 0;
-    private int bufferCapacity;
-    private ByteBuffer sharedBuffer;
+    private volatile ByteBuffer sharedBuffer;
+    private Thread pointerThread;
     private ByteBuffer auxBuffer;
     protected final Options options;
     private static short framesPerBuffer = 256;
@@ -69,6 +72,8 @@ public class ALSAClient {
     }
 
     public void release() {
+        stopPointerUpdates();
+
         if (sharedBuffer != null) {
             SysVSharedMemory.unmapSHMSegment(sharedBuffer, sharedBuffer.capacity());
             sharedBuffer = null;
@@ -106,8 +111,7 @@ public class ALSAClient {
     }
 
     public void prepare() {
-        position = 0;
-        previousUnderrunCount = 0;
+        framesWritten = 0;
         frameBytes = (byte)(channels * dataType.byteCount);
         release();
 
@@ -125,7 +129,13 @@ public class ALSAClient {
             .setBufferSizeInBytes(getBufferSizeInBytes())
             .build();
 
-        bufferCapacity = audioTrack.getBufferCapacityInFrames();
+        /* The track must start once the ALSA buffer is full, so its start
+         * threshold can't be more than the ALSA buffer. */
+        int trackBufferSize = audioTrack.setBufferSizeInFrames(bufferSize);
+        if (trackBufferSize > bufferSize && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audioTrack.setStartThresholdInFrames(bufferSize);
+        }
+
         if (options.volume != 1.0f) audioTrack.setVolume(options.volume);
         audioTrack.play();
     }
@@ -148,7 +158,8 @@ public class ALSAClient {
     }
 
     public void drain() {
-        if (audioTrack != null) audioTrack.flush();
+        /* stop() plays out what is still queued; flush() would discard it */
+        if (audioTrack != null) audioTrack.stop();
     }
 
     public void writeDataToTrack(ByteBuffer data) {
@@ -167,7 +178,6 @@ public class ALSAClient {
                 try {
                     bytesWritten = audioTrack.write(data, data.remaining(), AudioTrack.WRITE_BLOCKING);
                     if (bytesWritten < 0) break;
-                    increaseBufferSizeIfUnderrunOccurs();
                 }
                 catch (Exception e) {
                     break;
@@ -175,22 +185,49 @@ public class ALSAClient {
             }
             while (data.position() != data.limit());
 
-            position += data.position();
+            framesWritten += data.position() / frameBytes;
             data.rewind();
         }
     }
 
-    private void increaseBufferSizeIfUnderrunOccurs() {
-        int underrunCount = audioTrack.getUnderrunCount();
-        if (underrunCount > previousUnderrunCount && bufferSize < bufferCapacity) {
-            previousUnderrunCount = (short)underrunCount;
-            bufferSize += framesPerBuffer;
-            audioTrack.setBufferSizeInFrames(bufferSize);
-        }
+    /* The ALSA hardware pointer is the number of frames the track has played,
+     * not written: reporting written frames makes the buffer look empty all the
+     * time, so Wine writes everything at once and stalls in the blocking write
+     * while holding its stream lock, which breaks sound in streaming games. */
+    public int pointer() {
+        AudioTrack track = audioTrack;
+        if (track == null) return 0;
+        long played = track.getPlaybackHeadPosition() & 0xffffffffL;
+        return (int)Math.min(played, framesWritten);
     }
 
-    public int pointer() {
-        return audioTrack != null ? position / frameBytes : 0;
+    private void startPointerUpdates() {
+        stopPointerUpdates();
+        pointerThread = new Thread(() -> {
+            while (!Thread.currentThread().isInterrupted()) {
+                ByteBuffer buffer = sharedBuffer;
+                if (buffer != null) buffer.putInt(0, pointer());
+                try {
+                    Thread.sleep(POINTER_UPDATE_INTERVAL_MILLIS);
+                }
+                catch (InterruptedException e) {
+                    break;
+                }
+            }
+        }, "ALSAClientPointer");
+        pointerThread.start();
+    }
+
+    private void stopPointerUpdates() {
+        if (pointerThread == null) return;
+        pointerThread.interrupt();
+        try {
+            pointerThread.join();
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        pointerThread = null;
     }
 
     public void setDataType(DataType dataType) {
@@ -217,8 +254,10 @@ public class ALSAClient {
         if (sharedBuffer != null) {
             auxBuffer = ByteBuffer.allocateDirect(getBufferSizeInBytes()).order(ByteOrder.LITTLE_ENDIAN);
             this.sharedBuffer = sharedBuffer.order(ByteOrder.LITTLE_ENDIAN);
+            startPointerUpdates();
         }
         else {
+            stopPointerUpdates();
             auxBuffer = null;
             this.sharedBuffer = null;
         }

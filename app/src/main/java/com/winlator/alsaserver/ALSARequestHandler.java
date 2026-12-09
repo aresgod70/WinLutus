@@ -72,7 +72,8 @@ public class ALSARequestHandler implements RequestHandler {
                 byte channels = inputStream.readByte();
                 ALSAClient.DataType dataType = ALSAClient.DataType.values()[inputStream.readByte()];
                 int sampleRate = inputStream.readInt();
-                int minBufferSize = ALSAClient.latencyMillisToBufferSize(alsaClient.options.latencyMillis, channels, dataType, sampleRate);
+                int latencyMillis = Math.max(alsaClient.options.latencyMillis, ALSAClient.MIN_LATENCY_MILLIS);
+                int minBufferSize = ALSAClient.latencyMillisToBufferSize(latencyMillis, channels, dataType, sampleRate);
 
                 try (XStreamLock lock = outputStream.lock()) {
                     outputStream.writeInt(minBufferSize);
