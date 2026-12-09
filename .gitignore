@@ -8,7 +8,6 @@
 /build
 /captures
 .externalNativeBuild
-rootfs.tzst
 /release
 /app/release/app-release.apk
 /app/release/baselineProfiles/0/app-release.dm
