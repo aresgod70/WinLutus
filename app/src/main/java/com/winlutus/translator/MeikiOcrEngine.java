@@ -62,7 +62,7 @@ public final class MeikiOcrEngine implements Closeable {
     private static final int REC_H_H = 32;
     private static final int REC_V_W = 32;
     private static final int REC_V_H = 480;
-    private static final float REC_CONF = 0.1f;
+    private static final float REC_CONF = 0.25f;
     private static final float OVERLAP = 0.3f;
 
     private final MnnInterpreter det;
@@ -317,6 +317,13 @@ public final class MeikiOcrEngine implements Closeable {
             if (!overlapped) kept.add(c);
         }
         Collections.sort(kept, Comparator.comparingDouble(a -> a.lo));
+
+        if (kept.isEmpty()) return "";
+        if (kept.size() <= 4) {
+            float sumScore = 0f;
+            for (CharCand c : kept) sumScore += c.score;
+            if (sumScore / kept.size() < 0.45f) return "";
+        }
 
         StringBuilder sb = new StringBuilder(kept.size());
         for (CharCand c : kept) sb.append(c.s);

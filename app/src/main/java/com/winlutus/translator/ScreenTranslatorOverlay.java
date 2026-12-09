@@ -1270,7 +1270,7 @@ public final class ScreenTranslatorOverlay {
             if (b.text == null) continue;
             String s = b.text.trim();
             if (s.isEmpty()) continue;
-            if (requireCjk && !containsCjkOrKana(s)) continue;
+            if (requireCjk && !isLikelyCjkText(s)) continue;
             // Skip OCR artifacts over our own 3-dots menu button (in whichever corner it's parked) or floating translator button
             float scrCx = ((b.bounds.left + b.bounds.right) * 0.5f + bmpOffX) * scaleX + viewOffX;
             float scrCy = ((b.bounds.top + b.bounds.bottom) * 0.5f + bmpOffY) * scaleY + viewOffY;
@@ -1283,18 +1283,28 @@ public final class ScreenTranslatorOverlay {
         return out;
     }
 
-    private static boolean containsCjkOrKana(String s) {
+    private static boolean isLikelyCjkText(String s) {
+        int cjkCount = 0;
+        int latinCount = 0;
+        int nonSpace = 0;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
+            if (Character.isWhitespace(c)) continue;
+            nonSpace++;
             // Hiragana, Katakana, CJK Unified Ideographs, Hangul Syllables
             if ((c >= 0x3040 && c <= 0x30FF)
                 || (c >= 0x4E00 && c <= 0x9FFF)
                 || (c >= 0x3400 && c <= 0x4DBF)
                 || (c >= 0xAC00 && c <= 0xD7AF)) {
-                return true;
+                cjkCount++;
+            } else if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
+                latinCount++;
             }
         }
-        return false;
+        if (cjkCount == 0) return false;
+        // Drop short UI-button misreads where English text like "auto" gets partially mis-OCR'd as 1-2 CJK chars
+        if (nonSpace <= 5 && latinCount >= cjkCount && cjkCount <= 2) return false;
+        return true;
     }
 
     private List<MeikiOcrEngine.TextBlock> runOcr(Bitmap bmp, TranslatorConfig cfg) {
