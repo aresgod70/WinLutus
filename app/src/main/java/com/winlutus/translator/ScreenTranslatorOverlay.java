@@ -1302,8 +1302,8 @@ public final class ScreenTranslatorOverlay {
             }
         }
         if (cjkCount == 0) return false;
-        // Drop short UI-button misreads where English text like "auto" gets partially mis-OCR'd as 1-2 CJK chars
-        if (nonSpace <= 5 && latinCount >= cjkCount && cjkCount <= 2) return false;
+        // Drop short UI-button misreads where English text like "auto" gets partially mis-OCR'd as 1-2 CJK chars (e.g. "a石の" -> "a Ishino")
+        if (nonSpace <= 5 && latinCount >= 1 && cjkCount <= 2) return false;
         return true;
     }
 

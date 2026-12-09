@@ -375,12 +375,17 @@ public final class MeikiOcrEngine implements Closeable {
                 boolean bothVeryShort = (lineCount == 1)
                     && prevTrim.length() <= 10
                     && curTrim.length() <= 10;
+                boolean hasSentencePunct = prevTrim.indexOf('。') >= 0
+                    || prevTrim.indexOf('！') >= 0
+                    || prevTrim.indexOf('、') >= 0
+                    || prevTrim.indexOf('…') >= 0
+                    || prevTrim.indexOf('「') >= 0
+                    || prevTrim.indexOf('『') >= 0;
                 boolean speakerHeader = (lineCount == 1)
                     && prevTrim.length() <= 12
+                    && !hasSentencePunct
                     && (prev.bounds.width() < tb.bounds.width() * 0.62f
-                        || ((prevTrim.indexOf('「') < 0 && prevTrim.indexOf('『') < 0
-                            && prevTrim.indexOf('。') < 0 && prevTrim.indexOf('！') < 0 && prevTrim.indexOf('？') < 0)
-                            && (curTrim.startsWith("「") || curTrim.startsWith("『") || curTrim.startsWith("（"))));
+                        || curTrim.startsWith("「") || curTrim.startsWith("『") || curTrim.startsWith("（"));
                 boolean looksLikeMenuPair = bothVeryShort || speakerHeader
                     || (isShortMenuLabel(prev.text, minH, prev.bounds.width())
                         && isShortMenuLabel(tb.text, minH, tb.bounds.width()));
