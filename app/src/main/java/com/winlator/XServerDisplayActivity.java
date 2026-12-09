@@ -1186,6 +1186,10 @@ public class XServerDisplayActivity extends AppCompatActivity {
             envVars.put("ANDROID_ASERVER_USE_SHM", ALSAClient.USE_SHARED_MEMORY ? "true" : "false");
 
             ALSAClient.Options options = ALSAClient.Options.fromKeyValueSet(audioDriverConfig);
+            try {
+                options.debugLevel = Byte.parseByte(envVars.get("WINLUTUS_ALSA_DEBUG"));
+            }
+            catch (NumberFormatException e) {}
             environment.addComponent(new ALSAServerComponent(UnixSocketConfig.create(rootPath, UnixSocketConfig.ALSA_SERVER_PATH), options));
         }
         else if (audioDriver.equals(AudioDrivers.PULSEAUDIO)) {

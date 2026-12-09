@@ -58,6 +58,8 @@ public class ALSAClient {
         public short latencyMillis = AudioDriverConfigDialog.DEFAULT_LATENCY_MILLIS;
         public byte performanceMode = AudioTrack.PERFORMANCE_MODE_LOW_LATENCY;
         public float volume = AudioDriverConfigDialog.DEFAULT_VOLUME;
+        /* WINLUTUS_ALSA_DEBUG: 1 logs statistics, 2 also saves the audio of each stream */
+        public byte debugLevel = 0;
 
         public static Options fromKeyValueSet(KeyValueSet config) {
             if (config == null || config.isEmpty()) return new Options();
@@ -153,8 +155,8 @@ public class ALSAClient {
         if (options.volume != 1.0f) audioTrack.setVolume(options.volume);
         audioTrack.play();
 
-        if (ProcessHelper.isDebugLogEnabled()) {
-            openDump();
+        if (options.debugLevel >= 2) openDump();
+        if (options.debugLevel >= 1) {
             ProcessHelper.debugLog("ALSAClient: prepare rate="+sampleRate+" channels="+channels+" format="+dataType+" alsaBuffer="+bufferSize+
                 " trackBuffer="+trackBufferSize+" capacity="+audioTrack.getBufferCapacityInFrames()+
                 " performanceMode="+audioTrack.getPerformanceMode()+" framesPerBuffer="+framesPerBuffer);
@@ -228,8 +230,8 @@ public class ALSAClient {
         return (int)Math.min(played, framesWritten);
     }
 
-    /* With logs enabled, the first seconds of each stream are saved next to the
-     * log file as raw PCM, to check the audio Wine sends. */
+    /* With WINLUTUS_ALSA_DEBUG=2, the first seconds of each stream are saved
+     * next to the log file as raw PCM, to check the audio Wine sends. */
     private void openDump() {
         closeDump();
         File dir = com.winlator.widget.LogView.getLogFile().getParentFile();
@@ -273,7 +275,7 @@ public class ALSAClient {
 
     private void startPointerUpdates() {
         stopPointerUpdates();
-        final boolean debugLog = ProcessHelper.isDebugLogEnabled();
+        final boolean debugLog = options.debugLevel >= 1;
         pointerThread = new Thread(() -> {
             long lastLogTime = System.nanoTime();
             int lastPointer = 0, maxPointerStep = 0, lastUnderruns = 0;
