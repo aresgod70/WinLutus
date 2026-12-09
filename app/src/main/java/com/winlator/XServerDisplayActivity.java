@@ -74,6 +74,7 @@ import com.winlator.widget.FrameRating;
 import com.winlator.widget.InputControlsView;
 import com.winlator.widget.MagnifierView;
 import com.winlator.widget.TouchpadView;
+import com.winlator.widget.WineControlsInlineEditor;
 import com.winlator.widget.XServerSidePanel;
 import com.winlator.widget.XServerView;
 import com.winlator.winhandler.GamepadHandler;
@@ -115,6 +116,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
     private XEnvironment environment;
     private DrawerLayout drawerLayout;
     private XServerSidePanel sidePanel;
+    private WineControlsInlineEditor controlsInlineEditor;
     private boolean logsEnabled = false;
     private Container container;
     private XServer xServer;
@@ -465,6 +467,10 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
+        if (controlsInlineEditor != null && controlsInlineEditor.isEditing()) {
+            controlsInlineEditor.stop();
+            return;
+        }
         if (environment != null) {
             if (!drawerLayout.isDrawerOpen(GravityCompat.START)) {
                 drawerLayout.openDrawer(GravityCompat.START);
@@ -573,20 +579,144 @@ public class XServerDisplayActivity extends AppCompatActivity {
             }
 
             @Override
-            public void onEditSelectedProfile(int selectedIndex) {
-                Intent intent = new Intent(XServerDisplayActivity.this, MainActivity.class);
-                intent.putExtra("edit_input_controls", true);
-                int profileId = 0;
-                if (selectedIndex > 0 && inputControlsManager != null && selectedIndex - 1 < inputControlsManager.getProfiles().size()) {
-                    profileId = inputControlsManager.getProfiles().get(selectedIndex - 1).id;
+            public void onDuplicateProfile() {
+                ControlsProfile active = getActiveProfile();
+                if (active == null) {
+                    AppUtils.showToast(XServerDisplayActivity.this, R.string.no_profile_selected);
+                    return;
                 }
-                intent.putExtra("selected_profile_id", profileId);
-                editInputControlsCallback = () -> {
+                ContentDialog.confirm(XServerDisplayActivity.this, R.string.do_you_want_to_duplicate_this_profile, () -> {
+                    active.save();
+                    ControlsProfile dup = inputControlsManager.duplicateProfile(active);
+                    inputControlsManager.loadProfiles(true);
+                    showInputControls(dup);
+                    sidePanel.refreshState();
+                });
+            }
+
+            @Override
+            public void onRenameProfile() {
+                ControlsProfile active = getActiveProfile();
+                if (active == null) {
+                    AppUtils.showToast(XServerDisplayActivity.this, R.string.no_profile_selected);
+                    return;
+                }
+                ContentDialog.prompt(XServerDisplayActivity.this, R.string.profile_name, active.getName(), (name) -> {
+                    if (name != null && !name.trim().isEmpty()) {
+                        active.setName(name.trim());
+                        active.save();
+                        inputControlsManager.loadProfiles(true);
+                        sidePanel.refreshState();
+                    }
+                });
+            }
+
+            @Override
+            public void onDeleteProfile() {
+                ControlsProfile active = getActiveProfile();
+                if (active == null) {
+                    AppUtils.showToast(XServerDisplayActivity.this, R.string.no_profile_selected);
+                    return;
+                }
+                ContentDialog.confirm(XServerDisplayActivity.this, R.string.do_you_want_to_remove_this_profile, () -> {
+                    inputControlsManager.removeProfile(active);
                     hideInputControls();
                     inputControlsManager.loadProfiles(true);
                     sidePanel.refreshState();
-                };
-                startActivityForResult(intent, MainActivity.EDIT_INPUT_CONTROLS_REQUEST_CODE);
+                });
+            }
+
+            @Override
+            public void onImportProfile() {
+                File dir = new File(android.os.Environment.getExternalStorageDirectory(), "Winlutus/profiles");
+                File[] files = dir.listFiles((d, name) -> name.toLowerCase().endsWith(".icp"));
+                if (files == null || files.length == 0) {
+                    AppUtils.showToast(XServerDisplayActivity.this, "No .icp files in " + dir.getPath());
+                    return;
+                }
+                java.util.Arrays.sort(files);
+                String[] names = new String[files.length];
+                for (int i = 0; i < files.length; i++) names[i] = files[i].getName();
+                new android.app.AlertDialog.Builder(XServerDisplayActivity.this, R.style.AppAlertDialogDark)
+                    .setTitle(R.string.import_profile)
+                    .setItems(names, (d, which) -> {
+                        try {
+                            String json = FileUtils.readString(files[which]);
+                            ControlsProfile imported = json != null ? inputControlsManager.importProfile(new org.json.JSONObject(json)) : null;
+                            if (imported != null) {
+                                inputControlsManager.loadProfiles(true);
+                                showInputControls(imported);
+                                sidePanel.refreshState();
+                            } else {
+                                AppUtils.showToast(XServerDisplayActivity.this, R.string.unable_to_import_profile);
+                            }
+                        } catch (Exception e) {
+                            AppUtils.showToast(XServerDisplayActivity.this, R.string.unable_to_import_profile);
+                        }
+                    })
+                    .show();
+            }
+
+            @Override
+            public void onExportProfile() {
+                ControlsProfile active = getActiveProfile();
+                if (active == null) {
+                    AppUtils.showToast(XServerDisplayActivity.this, R.string.no_profile_selected);
+                    return;
+                }
+                active.save();
+                File exportedFile = inputControlsManager.exportProfile(active);
+                if (exportedFile != null) {
+                    String exportedPath = exportedFile.getPath();
+                    int idx = exportedPath.indexOf("Winlutus");
+                    String path = idx >= 0 ? exportedPath.substring(idx) : exportedPath;
+                    AppUtils.showToast(XServerDisplayActivity.this, getString(R.string.profile_exported_to) + " " + path);
+                }
+            }
+
+            @Override
+            public void onEditVirtualControls() {
+                ControlsProfile active = getActiveProfile();
+                if (active == null) {
+                    ContentDialog.prompt(XServerDisplayActivity.this, R.string.new_profile, "My controls", (name) -> {
+                        if (name != null && !name.trim().isEmpty()) {
+                            ControlsProfile created = inputControlsManager.createProfile(name.trim());
+                            inputControlsManager.loadProfiles(true);
+                            showInputControls(created);
+                            sidePanel.refreshState();
+                            startInlineControlsEditor(created);
+                        }
+                    });
+                    return;
+                }
+                startInlineControlsEditor(active);
+            }
+
+            @Override
+            public void onEditGamepad() {
+                ControlsProfile active = getActiveProfile();
+                if (active == null) {
+                    AppUtils.showToast(XServerDisplayActivity.this, R.string.no_profile_selected);
+                    return;
+                }
+                ArrayList<ExternalController> controllers = active.loadControllers();
+                for (ExternalController connected : ExternalController.getControllers()) {
+                    if (!controllers.contains(connected)) controllers.add(connected);
+                }
+                if (controllers.isEmpty()) {
+                    AppUtils.showToast(XServerDisplayActivity.this, "No external controller connected");
+                    return;
+                }
+                if (controllers.size() == 1) {
+                    openGamepadBindings(active, controllers.get(0));
+                } else {
+                    String[] names = new String[controllers.size()];
+                    for (int i = 0; i < controllers.size(); i++) names[i] = controllers.get(i).getName();
+                    new android.app.AlertDialog.Builder(XServerDisplayActivity.this, R.style.AppAlertDialogDark)
+                        .setTitle(R.string.external_controllers)
+                        .setItems(names, (d, which) -> openGamepadBindings(active, controllers.get(which)))
+                        .show();
+                }
             }
 
             @Override
@@ -691,6 +821,41 @@ public class XServerDisplayActivity extends AppCompatActivity {
                 exit();
             }
         };
+    }
+
+    private ControlsProfile getActiveProfile() {
+        if (inputControlsView == null || inputControlsView.getVisibility() != View.VISIBLE) return null;
+        return inputControlsView.getProfile();
+    }
+
+    private void startInlineControlsEditor(ControlsProfile profile) {
+        if (profile == null || inputControlsView == null) return;
+        drawerLayout.closeDrawers();
+        if (controlsInlineEditor == null) {
+            FrameLayout rootContainer = findViewById(R.id.FLXServerDisplay);
+            controlsInlineEditor = new WineControlsInlineEditor(this, rootContainer, inputControlsView, () -> {
+                if (sidePanel != null) sidePanel.refreshState();
+            });
+        }
+        controlsInlineEditor.start(profile);
+    }
+
+    private void openGamepadBindings(ControlsProfile profile, ExternalController controller) {
+        if (profile == null || controller == null) return;
+        drawerLayout.closeDrawers();
+        final int profileId = profile.id;
+        Intent intent = new Intent(this, ExternalControllerBindingsActivity.class);
+        intent.putExtra("profile_id", profileId);
+        intent.putExtra("controller_id", controller.getId());
+        editInputControlsCallback = () -> {
+            if (inputControlsManager != null) {
+                inputControlsManager.loadProfiles(true);
+                ControlsProfile reloaded = inputControlsManager.getProfile(profileId);
+                if (reloaded != null) showInputControls(reloaded);
+            }
+            if (sidePanel != null) sidePanel.refreshState();
+        };
+        startActivityForResult(intent, MainActivity.EDIT_INPUT_CONTROLS_REQUEST_CODE);
     }
 
     private static final String[] RESOLUTION_PRESETS = {

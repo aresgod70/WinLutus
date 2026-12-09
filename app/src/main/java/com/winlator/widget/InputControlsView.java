@@ -101,6 +101,8 @@ public class InputControlsView extends View {
 
     public void setEditMode(boolean editMode) {
         this.editMode = editMode;
+        if (!editMode) selectedElement = null;
+        invalidate();
     }
 
     public boolean isEditMode() {
@@ -250,6 +252,7 @@ public class InputControlsView extends View {
 
     public void setShowTouchscreenControls(boolean showTouchscreenControls) {
         this.showTouchscreenControls = showTouchscreenControls;
+        invalidate();
     }
 
     private synchronized ControlElement intersectElement(float x, float y) {
@@ -422,6 +425,10 @@ public class InputControlsView extends View {
         }
 
         if (!editMode && profile != null) {
+            if (!showTouchscreenControls) {
+                forwardTouch(event);
+                return true;
+            }
             int actionIndex = event.getActionIndex();
             int pointerId = event.getPointerId(actionIndex);
             int actionMasked = event.getActionMasked();

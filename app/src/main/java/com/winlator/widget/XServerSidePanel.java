@@ -27,7 +27,7 @@ import java.util.List;
 
 /**
  * Modern icon-rail + right content panel drawer for Wine (XServerDisplayActivity).
- * Left rail: Screen, Input, Tools tabs + pinned Exit button at the bottom.
+ * Left rail: Screen, Controls, Profile, Tools tabs + pinned Exit button at the bottom.
  */
 public final class XServerSidePanel extends FrameLayout {
     public interface Host {
@@ -37,20 +37,30 @@ public final class XServerSidePanel extends FrameLayout {
         void onEnterPip();
         void onToggleMagnifier();
 
-        List<String> getProfileNames();
-        int getSelectedProfileIndex(); // 0 = Disabled, 1..N = profiles
-        void onSelectProfile(int index);
-        void onAddProfile();
-        void onEditSelectedProfile(int selectedIndex);
+        // Controls tab
         float getTouchControlsOpacity();
         void onTouchControlsOpacityChanged(float opacity);
         boolean isShowTouchscreenControls();
         void onShowTouchscreenControlsChanged(boolean show);
+        void onEditVirtualControls();
+        void onEditGamepad();
         boolean isRelativeMouseMovement();
         void onRelativeMouseMovementChanged(boolean relative);
         void onShowKeyboard();
         void onShowTouchpadHelp();
 
+        // Profile tab
+        List<String> getProfileNames();
+        int getSelectedProfileIndex(); // 0 = Disabled, 1..N = profiles
+        void onSelectProfile(int index);
+        void onAddProfile();
+        void onDuplicateProfile();
+        void onRenameProfile();
+        void onDeleteProfile();
+        void onImportProfile();
+        void onExportProfile();
+
+        // Tools / Translator
         boolean isTranslatorActive();
         void onToggleTranslator();
         void onOpenTaskManager();
@@ -62,12 +72,13 @@ public final class XServerSidePanel extends FrameLayout {
     }
 
     private static final int TAB_SCREEN = 0;
-    private static final int TAB_INPUT = 1;
-    private static final int TAB_TOOLS = 2;
+    private static final int TAB_CONTROLS = 1;
+    private static final int TAB_PROFILE = 2;
+    private static final int TAB_TOOLS = 3;
 
     private final Host host;
     private final boolean compact;
-    private final ImageView[] railButtons = new ImageView[3];
+    private final ImageView[] railButtons = new ImageView[4];
     private final LinearLayout contentContainer;
     private int activeTab = TAB_SCREEN;
     private boolean suppressSpinnerCallback = false;
@@ -100,11 +111,13 @@ public final class XServerSidePanel extends FrameLayout {
         rail.setPadding(dp(6), dp(12), dp(6), dp(12));
 
         railButtons[TAB_SCREEN] = makeRailButton(R.drawable.icon_fullscreen, 0xFFE6E9EF, () -> selectTab(TAB_SCREEN));
-        railButtons[TAB_INPUT] = makeRailButton(R.drawable.icon_input_controls, 0xFFE6E9EF, () -> selectTab(TAB_INPUT));
+        railButtons[TAB_CONTROLS] = makeRailButton(R.drawable.icon_input_controls, 0xFFE6E9EF, () -> selectTab(TAB_CONTROLS));
+        railButtons[TAB_PROFILE] = makeRailButton(R.drawable.icon_action_bar_list, 0xFFE6E9EF, () -> selectTab(TAB_PROFILE));
         railButtons[TAB_TOOLS] = makeRailButton(R.drawable.icon_settings, 0xFFE6E9EF, () -> selectTab(TAB_TOOLS));
 
         rail.addView(railButtons[TAB_SCREEN]);
-        rail.addView(railButtons[TAB_INPUT]);
+        rail.addView(railButtons[TAB_CONTROLS]);
+        rail.addView(railButtons[TAB_PROFILE]);
         rail.addView(railButtons[TAB_TOOLS]);
 
         // Flexible spacer pushes Exit button to the bottom of the rail
@@ -169,8 +182,11 @@ public final class XServerSidePanel extends FrameLayout {
         if (activeTab == TAB_SCREEN) {
             buildScreenTab();
         }
-        else if (activeTab == TAB_INPUT) {
-            buildInputTab();
+        else if (activeTab == TAB_CONTROLS) {
+            buildControlsTab();
+        }
+        else if (activeTab == TAB_PROFILE) {
+            buildProfileTab();
         }
         else {
             buildToolsTab();
@@ -191,18 +207,62 @@ public final class XServerSidePanel extends FrameLayout {
         contentContainer.addView(makeActionButton(ctx.getString(R.string.magnifier), host::onToggleMagnifier));
     }
 
-    private void buildInputTab() {
+    private void buildControlsTab() {
         Context ctx = getContext();
-        contentContainer.addView(makeTitle("Input"));
+        contentContainer.addView(makeTitle("Controls"));
 
-        // Profile selector row: [ Spinner ] [ + ] [ Gear ]
-        LinearLayout profileRow = new LinearLayout(ctx);
-        profileRow.setOrientation(LinearLayout.HORIZONTAL);
-        profileRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+        contentContainer.addView(makeSwitchCard(
+            "Touchscreen Controls",
+            host.isShowTouchscreenControls(),
+            host::onShowTouchscreenControlsChanged));
+
+        contentContainer.addView(makeActionButton("Edit Virtual Controls", host::onEditVirtualControls));
+        contentContainer.addView(makeActionButton("Edit Gamepad", host::onEditGamepad));
+
+        // Touch Controls Opacity slider
+        TextView opLabel = new TextView(ctx);
+        opLabel.setText("Touch Controls Opacity");
+        opLabel.setTextColor(0xFFB0B7C3);
+        opLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams opLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        opLp.topMargin = dp(4);
+        opLp.bottomMargin = dp(6);
+        contentContainer.addView(opLabel, opLp);
+
+        SeekBar sbOpacity = new SeekBar(ctx);
+        sbOpacity.setMax(90); // 10%..100%
+        int curProg = Math.max(0, Math.min(90, Math.round(host.getTouchControlsOpacity() * 100f) - 10));
+        sbOpacity.setProgress(curProg);
+        sbOpacity.setProgressTintList(ColorStateList.valueOf(Color.WHITE));
+        sbOpacity.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        sbOpacity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (fromUser) host.onTouchControlsOpacityChanged((progress + 10) / 100f);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rowLp.bottomMargin = dp(14);
+        sbLp.bottomMargin = dp(12);
+        contentContainer.addView(sbOpacity, sbLp);
 
+        contentContainer.addView(makeSwitchCard(
+            "Relative Mouse Movement",
+            host.isRelativeMouseMovement(),
+            host::onRelativeMouseMovementChanged));
+
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.keyboard), host::onShowKeyboard));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.touchpad_help), host::onShowTouchpadHelp));
+    }
+
+    private void buildProfileTab() {
+        Context ctx = getContext();
+        contentContainer.addView(makeTitle("Profile"));
+
+        // Profile selector dropdown
         final Spinner spinner = new Spinner(ctx);
         GradientDrawable spinBg = new GradientDrawable();
         spinBg.setColor(0xFF1A1E26);
@@ -248,71 +308,17 @@ public final class XServerSidePanel extends FrameLayout {
             public void onNothingSelected(AdapterView<?> parent) {}
         });
 
-        LinearLayout.LayoutParams spinLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
-        spinLp.rightMargin = dp(6);
-        profileRow.addView(spinner, spinLp);
+        LinearLayout.LayoutParams spinLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        spinLp.bottomMargin = dp(compact ? 10 : 12);
+        contentContainer.addView(spinner, spinLp);
 
-        TextView btnAdd = makeSmallIconTextButton("+", host::onAddProfile);
-        LinearLayout.LayoutParams addLp = new LinearLayout.LayoutParams(dp(38), dp(42));
-        addLp.rightMargin = dp(6);
-        profileRow.addView(btnAdd, addLp);
-
-        ImageView btnEdit = new ImageView(ctx);
-        btnEdit.setImageResource(R.drawable.icon_settings);
-        btnEdit.setImageTintList(ColorStateList.valueOf(Color.WHITE));
-        btnEdit.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        btnEdit.setPadding(dp(8), dp(8), dp(8), dp(8));
-        GradientDrawable editBg = new GradientDrawable();
-        editBg.setColor(0xFF1A1E26);
-        editBg.setCornerRadius(dp(12));
-        editBg.setStroke(dp(1), 0xFF353C47);
-        btnEdit.setBackground(editBg);
-        btnEdit.setOnClickListener(v -> host.onEditSelectedProfile(spinner.getSelectedItemPosition()));
-        profileRow.addView(btnEdit, new LinearLayout.LayoutParams(dp(38), dp(42)));
-
-        contentContainer.addView(profileRow, rowLp);
-
-        // Touch Controls Opacity slider
-        TextView opLabel = new TextView(ctx);
-        opLabel.setText("Touch Controls Opacity");
-        opLabel.setTextColor(0xFFB0B7C3);
-        opLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        LinearLayout.LayoutParams opLp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        opLp.bottomMargin = dp(6);
-        contentContainer.addView(opLabel, opLp);
-
-        SeekBar sbOpacity = new SeekBar(ctx);
-        sbOpacity.setMax(90); // 10%..100%
-        int curProg = Math.max(0, Math.min(90, Math.round(host.getTouchControlsOpacity() * 100f) - 10));
-        sbOpacity.setProgress(curProg);
-        sbOpacity.setProgressTintList(ColorStateList.valueOf(Color.WHITE));
-        sbOpacity.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
-        sbOpacity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                if (fromUser) host.onTouchControlsOpacityChanged((progress + 10) / 100f);
-            }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
-        });
-        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sbLp.bottomMargin = dp(12);
-        contentContainer.addView(sbOpacity, sbLp);
-
-        // Toggle cards
-        contentContainer.addView(makeSwitchCard(
-            "Touchscreen Controls",
-            host.isShowTouchscreenControls(),
-            host::onShowTouchscreenControlsChanged));
-        contentContainer.addView(makeSwitchCard(
-            "Relative Mouse Movement",
-            host.isRelativeMouseMovement(),
-            host::onRelativeMouseMovementChanged));
-
-        contentContainer.addView(makeActionButton(ctx.getString(R.string.keyboard), host::onShowKeyboard));
-        contentContainer.addView(makeActionButton(ctx.getString(R.string.touchpad_help), host::onShowTouchpadHelp));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.new_profile), host::onAddProfile));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.duplicate), host::onDuplicateProfile));
+        contentContainer.addView(makeActionButton("Rename", host::onRenameProfile));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.remove), host::onDeleteProfile));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.import_profile), host::onImportProfile));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.export_profile), host::onExportProfile));
     }
 
     private void buildToolsTab() {
@@ -376,22 +382,6 @@ public final class XServerSidePanel extends FrameLayout {
         return tv;
     }
 
-    private TextView makeSmallIconTextButton(String label, Runnable onClick) {
-        TextView tv = new TextView(getContext());
-        tv.setText(label);
-        tv.setTextColor(Color.WHITE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFF1A1E26);
-        bg.setCornerRadius(dp(12));
-        bg.setStroke(dp(1), 0xFF353C47);
-        tv.setBackground(bg);
-        tv.setOnClickListener(v -> onClick.run());
-        return tv;
-    }
-
     private interface BooleanConsumer { void accept(boolean value); }
 
     private LinearLayout makeSwitchCard(String label, boolean initial, BooleanConsumer onChanged) {
@@ -399,7 +389,7 @@ public final class XServerSidePanel extends FrameLayout {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(dp(12), dp(10), dp(10), dp(10));
+        row.setPadding(dp(12), dp(compact ? 8 : 10), dp(10), dp(compact ? 8 : 10));
 
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0xFF1A1E26);
@@ -423,7 +413,7 @@ public final class XServerSidePanel extends FrameLayout {
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(10);
+        lp.bottomMargin = dp(compact ? 7 : 10);
         row.setLayoutParams(lp);
         return row;
     }
