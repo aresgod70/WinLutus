@@ -12,6 +12,9 @@ import com.winlator.core.ProcessHelper;
 import com.winlator.math.Mathf;
 import com.winlator.sysvshm.SysVSharedMemory;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
@@ -43,6 +46,10 @@ public class ALSAClient {
     private volatile long maxWriteGapNanos;
     private volatile long maxWriteBlockNanos;
     private volatile int writeCount;
+    private static final int DUMP_SECONDS = 30;
+    private static int dumpCount = 0;
+    private FileOutputStream dumpStream;
+    private long dumpBytesLeft;
     private ByteBuffer auxBuffer;
     protected final Options options;
     private static short framesPerBuffer = 256;
@@ -79,6 +86,7 @@ public class ALSAClient {
 
     public void release() {
         stopPointerUpdates();
+        closeDump();
 
         if (sharedBuffer != null) {
             SysVSharedMemory.unmapSHMSegment(sharedBuffer, sharedBuffer.capacity());
@@ -146,6 +154,7 @@ public class ALSAClient {
         audioTrack.play();
 
         if (ProcessHelper.isDebugLogEnabled()) {
+            openDump();
             ProcessHelper.debugLog("ALSAClient: prepare rate="+sampleRate+" channels="+channels+" format="+dataType+" alsaBuffer="+bufferSize+
                 " trackBuffer="+trackBufferSize+" capacity="+audioTrack.getBufferCapacityInFrames()+
                 " performanceMode="+audioTrack.getPerformanceMode()+" framesPerBuffer="+framesPerBuffer);
@@ -185,6 +194,7 @@ public class ALSAClient {
         if (audioTrack != null) {
             int bytesWritten;
             data.position(0);
+            if (dumpStream != null) writeDump(data);
             long startTime = System.nanoTime();
             if (lastWriteTime != 0) maxWriteGapNanos = Math.max(maxWriteGapNanos, startTime - lastWriteTime);
             lastWriteTime = startTime;
@@ -216,6 +226,49 @@ public class ALSAClient {
         if (track == null) return 0;
         long played = track.getPlaybackHeadPosition() & 0xffffffffL;
         return (int)Math.min(played, framesWritten);
+    }
+
+    /* With logs enabled, the first seconds of each stream are saved next to the
+     * log file as raw PCM, to check the audio Wine sends. */
+    private void openDump() {
+        closeDump();
+        File dir = com.winlator.widget.LogView.getLogFile().getParentFile();
+        File file = new File(dir, "alsa-"+(++dumpCount)+"-"+sampleRate+"Hz-"+channels+"ch-"+dataType+".raw");
+        try {
+            dumpStream = new FileOutputStream(file);
+            dumpBytesLeft = (long)DUMP_SECONDS * sampleRate * frameBytes;
+        }
+        catch (IOException e) {
+            dumpStream = null;
+        }
+    }
+
+    private void writeDump(ByteBuffer data) {
+        int length = (int)Math.min(data.limit(), dumpBytesLeft);
+        try {
+            if (data.hasArray()) dumpStream.write(data.array(), data.arrayOffset(), length);
+            else {
+                byte[] bytes = new byte[length];
+                data.position(0);
+                data.get(bytes, 0, length);
+                dumpStream.write(bytes);
+            }
+            dumpBytesLeft -= length;
+        }
+        catch (IOException e) {
+            dumpBytesLeft = 0;
+        }
+        data.position(0);
+        if (dumpBytesLeft <= 0) closeDump();
+    }
+
+    private void closeDump() {
+        if (dumpStream == null) return;
+        try {
+            dumpStream.close();
+        }
+        catch (IOException e) {}
+        dumpStream = null;
     }
 
     private void startPointerUpdates() {
