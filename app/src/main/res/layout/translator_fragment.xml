@@ -1,0 +1,304 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <!-- Enable Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="?attr/panelBackground"
+            android:padding="16dp"
+            android:layout_marginBottom="12dp">
+
+            <CheckBox
+                android:id="@+id/CBEnableScreenTranslator"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/enable_screen_translator"
+                android:textStyle="bold"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/LLScreenTranslatorOptions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <!-- Languages & OCR Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="?attr/panelBackground"
+                android:padding="16dp"
+                android:layout_marginBottom="12dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:layout_marginBottom="12dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical"
+                        android:layout_marginEnd="6dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/translator_source_lang"
+                            android:textStyle="bold"
+                            android:textSize="14sp"
+                            android:textColor="?attr/colorPrimaryText"
+                            android:layout_marginBottom="6dp" />
+
+                        <Spinner
+                            style="@style/ComboBox"
+                            android:id="@+id/STranslatorSourceLang"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical"
+                        android:layout_marginStart="6dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/translator_target_lang"
+                            android:textStyle="bold"
+                            android:textSize="14sp"
+                            android:textColor="?attr/colorPrimaryText"
+                            android:layout_marginBottom="6dp" />
+
+                        <Spinner
+                            style="@style/ComboBox"
+                            android:id="@+id/STranslatorTargetLang"
+                            android:layout_width="match_parent"
+                            android:layout_height="44dp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/translator_ocr_engine"
+                    android:textStyle="bold"
+                    android:textSize="14sp"
+                    android:textColor="?attr/colorPrimaryText"
+                    android:layout_marginBottom="6dp" />
+
+                <Spinner
+                    style="@style/ComboBox"
+                    android:id="@+id/STranslatorOcrEngine"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp" />
+
+                <Button
+                    style="@style/ButtonNeutral"
+                    android:id="@+id/BTMeikiModels"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="10dp"
+                    android:text="@string/translator_meiki_download"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Translation Backend Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="?attr/panelBackground"
+                android:padding="16dp"
+                android:layout_marginBottom="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/translator_backend"
+                    android:textStyle="bold"
+                    android:textSize="14sp"
+                    android:textColor="?attr/colorPrimaryText"
+                    android:layout_marginBottom="6dp" />
+
+                <Spinner
+                    style="@style/ComboBox"
+                    android:id="@+id/STranslatorBackend"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp" />
+
+                <Button
+                    style="@style/ButtonNeutral"
+                    android:id="@+id/BTLlmModel"
+                    android:layout_width="match_parent"
+                    android:layout_height="46dp"
+                    android:layout_marginTop="10dp"
+                    android:visibility="gone"
+                    android:text="Download model"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/LLTranslatorApiFields"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone"
+                    android:layout_marginTop="12dp">
+
+                    <LinearLayout
+                        android:id="@+id/LLTranslatorApiUrl"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/translator_api_url"
+                            android:textSize="13sp"
+                            android:textColor="?attr/colorSecondaryText" />
+
+                        <EditText
+                            style="@style/EditText"
+                            android:id="@+id/ETTranslatorApiUrl"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="textUri"
+                            android:hint="https://api.openai.com/v1/chat/completions" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/translator_api_key"
+                        android:textSize="13sp"
+                        android:textColor="?attr/colorSecondaryText"
+                        android:layout_marginTop="8dp" />
+
+                    <EditText
+                        style="@style/EditText"
+                        android:id="@+id/ETTranslatorApiKey"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:inputType="textNoSuggestions"
+                        android:hint="sk-... / DeepL key" />
+
+                    <LinearLayout
+                        android:id="@+id/LLTranslatorApiModel"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:layout_marginTop="8dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/translator_api_model"
+                            android:textSize="13sp"
+                            android:textColor="?attr/colorSecondaryText" />
+
+                        <EditText
+                            style="@style/EditText"
+                            android:id="@+id/ETTranslatorApiModel"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="textNoSuggestions"
+                            android:hint="gpt-4o-mini" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/LLTranslatorCustomPrompt"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone"
+                    android:layout_marginTop="12dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/translator_custom_prompt"
+                        android:textStyle="bold"
+                        android:textSize="14sp"
+                        android:textColor="?attr/colorPrimaryText"
+                        android:layout_marginBottom="4dp" />
+
+                    <EditText
+                        style="@style/EditText"
+                        android:id="@+id/ETTranslatorCustomPrompt"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:minLines="2"
+                        android:maxLines="4"
+                        android:gravity="top|start"
+                        android:inputType="textMultiLine"
+                        android:hint="e.g. Keep -san/-kun; replace master with sensei" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Replacements Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:background="?attr/panelBackground"
+                android:padding="16dp"
+                android:layout_marginBottom="16dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/translator_replacements"
+                    android:textStyle="bold"
+                    android:textSize="14sp"
+                    android:textColor="?attr/colorPrimaryText"
+                    android:layout_marginBottom="6dp" />
+
+                <EditText
+                    style="@style/EditText"
+                    android:id="@+id/ETTranslatorReplacements"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minLines="3"
+                    android:maxLines="6"
+                    android:gravity="top|start"
+                    android:inputType="textMultiLine|textNoSuggestions"
+                    android:hint="One per line: old = new&#10;master = sensei&#10;big brother = onii-chan" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Save Button -->
+        <Button
+            android:id="@+id/BTSaveTranslator"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/button_white_pill"
+            android:text="@string/save"
+            android:textAllCaps="false"
+            android:textColor="#111418"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:gravity="center" />
+    </LinearLayout>
+</ScrollView>

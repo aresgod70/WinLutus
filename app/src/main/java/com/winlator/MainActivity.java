@@ -14,6 +14,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
 import android.view.MenuItem;
+import android.view.View;
 
 import androidx.annotation.IntRange;
 import androidx.annotation.NonNull;
@@ -64,6 +65,16 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         drawerLayout = findViewById(R.id.DrawerLayout);
         NavigationView navigationView = findViewById(R.id.NavigationView);
         navigationView.setNavigationItemSelectedListener(this);
+        View headerView = navigationView.getHeaderView(0);
+        if (headerView != null) {
+            View btAbout = headerView.findViewById(R.id.BTAbout);
+            if (btAbout != null) {
+                btAbout.setOnClickListener((v) -> {
+                    drawerLayout.closeDrawer(GravityCompat.START);
+                    (new AboutDialog(this)).show();
+                });
+            }
+        }
 
         androidx.appcompat.widget.Toolbar toolbar = findViewById(R.id.Toolbar);
         if (toolbar.getOverflowIcon() != null) {
@@ -254,12 +265,12 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             showFragment(new Html5GamesFragment());
         } else if (itemId == R.id.menu_item_input_controls) {
             showFragment(new InputControlsFragment(selectedProfileId));
+        } else if (itemId == R.id.menu_item_translator) {
+            showFragment(new TranslatorFragment());
         } else if (itemId == R.id.menu_item_contents) {
             showFragment(new ContentsFragment());
         } else if (itemId == R.id.menu_item_settings) {
             showFragment(new SettingsFragment());
-        } else if (itemId == R.id.menu_item_about) {
-            (new AboutDialog(this)).show();
         }
         return true;
     }
