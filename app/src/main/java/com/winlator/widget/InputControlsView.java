@@ -209,7 +209,7 @@ public class InputControlsView extends View {
 
         if (editMode) {
             drawGrid(canvas);
-            drawCursor(canvas);
+            if (editListener == null) drawCursor(canvas);
         }
 
         if (profile != null) {
@@ -225,11 +225,17 @@ public class InputControlsView extends View {
     private void drawGrid(Canvas canvas) {
         paint.setStyle(Paint.Style.FILL);
         paint.setStrokeWidth(snappingSize * 0.0625f);
-        paint.setColor(0xff000000);
-        canvas.drawColor(Color.BLACK);
-
-        paint.setAntiAlias(false);
-        paint.setColor(0xff303030);
+        if (editListener != null) {
+            // translucent dim so the live game stays visible underneath while editing
+            canvas.drawColor(0x66000000);
+            paint.setAntiAlias(false);
+            paint.setColor(0x44ffffff);
+        } else {
+            paint.setColor(0xff000000);
+            canvas.drawColor(Color.BLACK);
+            paint.setAntiAlias(false);
+            paint.setColor(0xff303030);
+        }
 
         int width = getMaxWidth();
         int height = getMaxHeight();
@@ -241,7 +247,7 @@ public class InputControlsView extends View {
 
         float cx = Mathf.roundTo(width * 0.5f, snappingSize);
         float cy = Mathf.roundTo(height * 0.5f, snappingSize);
-        paint.setColor(0xff424242);
+        paint.setColor(editListener != null ? 0x88ffffff : 0xff424242);
 
         for (int i = 0; i < width; i += snappingSize * 2) {
             canvas.drawLine(cx, i, cx, i + snappingSize, paint);

@@ -560,9 +560,12 @@ public class XServerDisplayActivity extends AppCompatActivity {
             public void onSelectProfile(int index) {
                 if (inputControlsManager == null) return;
                 if (index > 0 && index - 1 < inputControlsManager.getProfiles().size()) {
-                    showInputControls(inputControlsManager.getProfiles().get(index - 1));
+                    ControlsProfile selected = inputControlsManager.getProfiles().get(index - 1);
+                    showInputControls(selected);
+                    persistSelectedControlsProfile(selected.id);
                 } else {
                     hideInputControls();
+                    persistSelectedControlsProfile(0);
                 }
             }
 
@@ -573,6 +576,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
                         ControlsProfile newProfile = inputControlsManager.createProfile(name.trim());
                         inputControlsManager.loadProfiles(true);
                         showInputControls(newProfile);
+                        persistSelectedControlsProfile(newProfile.id);
                         sidePanel.refreshState();
                     }
                 });
@@ -590,6 +594,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
                     ControlsProfile dup = inputControlsManager.duplicateProfile(active);
                     inputControlsManager.loadProfiles(true);
                     showInputControls(dup);
+                    persistSelectedControlsProfile(dup.id);
                     sidePanel.refreshState();
                 });
             }
@@ -621,6 +626,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
                 ContentDialog.confirm(XServerDisplayActivity.this, R.string.do_you_want_to_remove_this_profile, () -> {
                     inputControlsManager.removeProfile(active);
                     hideInputControls();
+                    persistSelectedControlsProfile(0);
                     inputControlsManager.loadProfiles(true);
                     sidePanel.refreshState();
                 });
@@ -646,6 +652,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
                             if (imported != null) {
                                 inputControlsManager.loadProfiles(true);
                                 showInputControls(imported);
+                                persistSelectedControlsProfile(imported.id);
                                 sidePanel.refreshState();
                             } else {
                                 AppUtils.showToast(XServerDisplayActivity.this, R.string.unable_to_import_profile);
@@ -683,6 +690,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
                             ControlsProfile created = inputControlsManager.createProfile(name.trim());
                             inputControlsManager.loadProfiles(true);
                             showInputControls(created);
+                            persistSelectedControlsProfile(created.id);
                             sidePanel.refreshState();
                             startInlineControlsEditor(created);
                         }
@@ -826,6 +834,16 @@ public class XServerDisplayActivity extends AppCompatActivity {
     private ControlsProfile getActiveProfile() {
         if (inputControlsView == null || inputControlsView.getVisibility() != View.VISIBLE) return null;
         return inputControlsView.getProfile();
+    }
+
+    private void persistSelectedControlsProfile(int profileId) {
+        if (shortcut != null) {
+            shortcut.putExtra("controlsProfile", String.valueOf(profileId));
+            shortcut.saveData();
+        } else if (container != null) {
+            container.setControlsProfile(profileId);
+            container.saveData();
+        }
     }
 
     private void startInlineControlsEditor(ControlsProfile profile) {
@@ -1253,12 +1271,16 @@ public class XServerDisplayActivity extends AppCompatActivity {
         }
 
         int controlsProfileId = 0;
+        boolean hasShortcutProfile = false;
         if (shortcut != null) {
             String extra = shortcut.getExtra("controlsProfile");
-            if (!extra.isEmpty()){ controlsProfileId = Integer.parseInt(extra);}
+            if (!extra.isEmpty()) {
+                controlsProfileId = Integer.parseInt(extra);
+                hasShortcutProfile = true;
+            }
         }
 
-        if (controlsProfileId == 0 && container != null && (shortcut == null || !shortcut.isSnapshot())) controlsProfileId = container.getControlsProfile();
+        if (!hasShortcutProfile && controlsProfileId == 0 && container != null && (shortcut == null || !shortcut.isSnapshot())) controlsProfileId = container.getControlsProfile();
 
         if (controlsProfileId > 0) {
             ControlsProfile profile = inputControlsManager.getProfile(controlsProfileId);
