@@ -21,6 +21,10 @@ public class GamepadPlayerConfigDialog extends ContentDialog {
     private InputControlsManager manager;
 
     public GamepadPlayerConfigDialog(final View anchor, byte number) {
+        this(anchor, number, null);
+    }
+
+    public GamepadPlayerConfigDialog(final View anchor, byte number, Runnable onSaved) {
         super(anchor.getContext(), R.layout.gamepad_player_config_dialog);
         setIcon(R.drawable.icon_gamepad);
         Context context = anchor.getContext();
@@ -47,6 +51,7 @@ public class GamepadPlayerConfigDialog extends ContentDialog {
             newConfig.put("name", sSource.getSelectedItemPosition() > 0 ? sSource.getSelectedItem().toString() : "");
             newConfig.put("vibration", cbEnableVibration.isChecked() ? "1" : "0");
             anchor.setTag(newConfig.toString());
+            if (onSaved != null) onSaved.run();
         });
     }
 

@@ -33,6 +33,7 @@ import androidx.fragment.app.Fragment;
 import androidx.preference.PreferenceManager;
 
 import com.winlator.contentdialog.ContentDialog;
+import com.winlator.contentdialog.GamepadPlayerConfigDialog;
 import com.winlator.core.AppUtils;
 import com.winlator.core.Callback;
 import com.winlator.core.FileUtils;
@@ -164,6 +165,8 @@ public class InputControlsFragment extends Fragment implements InputManager.Inpu
             @Override
             public void onNothingSelected(AdapterView<?> parent) {}
         });
+
+        loadGamepadPlayerConfigs(view, preferences);
 
         view.findViewById(R.id.BTAddProfile).setOnClickListener((v) -> ContentDialog.prompt(context, R.string.profile_name, null, (name) -> {
             currentProfile = manager.createProfile(name);
@@ -324,6 +327,37 @@ public class InputControlsFragment extends Fragment implements InputManager.Inpu
             InputManager inputManager = (InputManager) context.getSystemService(Context.INPUT_SERVICE);
             inputManager.unregisterInputDeviceListener(this);
         }
+    }
+
+    private void loadGamepadPlayerConfigs(View view, SharedPreferences preferences) {
+        LinearLayout container = view.findViewById(R.id.LLGamepadPlayer);
+        view.findViewById(R.id.BTResetGamepadPlayerConfigs).setOnClickListener((v) -> {
+            ContentDialog.confirm(v.getContext(), R.string.do_you_want_to_reset_configurations, () -> {
+                for (int i = 0; i < container.getChildCount(); i++) container.getChildAt(i).setTag("");
+                saveGamepadPlayerConfigs(view, preferences);
+            });
+        });
+
+        for (int i = 0; i < container.getChildCount(); i++) {
+            final View child = container.getChildAt(i);
+            child.setTag(preferences.getString("gamepad_player" + i, ""));
+            final byte slot = (byte)i;
+            child.setOnClickListener((v) -> (new GamepadPlayerConfigDialog(child, slot, () -> saveGamepadPlayerConfigs(view, preferences))).show());
+        }
+    }
+
+    private void saveGamepadPlayerConfigs(View view, SharedPreferences preferences) {
+        LinearLayout container = view.findViewById(R.id.LLGamepadPlayer);
+        SharedPreferences.Editor editor = preferences.edit();
+        for (int i = 0; i < container.getChildCount(); i++) {
+            View child = container.getChildAt(i);
+            Object tag = child.getTag();
+            String config = tag != null ? tag.toString() : "";
+            String key = "gamepad_player" + i;
+            if (!config.isEmpty()) editor.putString(key, config);
+            else editor.remove(key);
+        }
+        editor.apply();
     }
 
     private void loadProfileSpinner(Spinner spinner) {
