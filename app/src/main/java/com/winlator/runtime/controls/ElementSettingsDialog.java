@@ -71,6 +71,7 @@ final class ElementSettingsDialog {
 
     static String labelOf(Binding binding) {
         if (binding == Binding.NONE) return "None";
+        if (binding == Binding.ACTION_TRANSLATE) return "Action: Translate";
         String s = binding.toString();
         if (s == null || s.isEmpty() || s.equals(binding.name())) {
             s = binding.name();

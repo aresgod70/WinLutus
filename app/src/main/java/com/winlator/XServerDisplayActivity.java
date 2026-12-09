@@ -858,6 +858,25 @@ public class XServerDisplayActivity extends AppCompatActivity {
         controlsInlineEditor.start(profile);
     }
 
+    private void triggerTranslatorFromControl() {
+        if (!TranslatorConfig.isEnabledFast()) {
+            AppUtils.showToast(this, R.string.translator_enable_in_settings);
+            return;
+        }
+        if (translatorOverlay == null) {
+            String gk;
+            if (shortcut != null && shortcut.path != null && !shortcut.path.trim().isEmpty()) {
+                gk = shortcut.path;
+            } else if (shortcut != null && shortcut.name != null && !shortcut.name.trim().isEmpty()) {
+                gk = shortcut.name;
+            } else {
+                gk = container != null ? container.getName() : "wine";
+            }
+            translatorOverlay = ScreenTranslatorOverlay.create(this, xServerView, gk);
+        }
+        if (translatorOverlay != null) translatorOverlay.triggerTranslateAction();
+    }
+
     private void openGamepadBindings(ControlsProfile profile, ExternalController controller) {
         if (profile == null || controller == null) return;
         drawerLayout.closeDrawers();
@@ -1253,6 +1272,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
         inputControlsView.setOverlayOpacity(preferences.getFloat("overlay_opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY));
         inputControlsView.setTouchpadView(touchpadView);
         inputControlsView.setXServer(xServer);
+        inputControlsView.setTranslateActionCallback(this::triggerTranslatorFromControl);
         inputControlsView.setVisibility(View.GONE);
         if (capturePointerOnExternalMouse) {
             inputControlsView.setOnCapturedPointerListener(touchpadView);

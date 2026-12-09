@@ -124,6 +124,7 @@ public final class ControlsOverlay {
         controlsView = new InputControlsView(activity);
         controlsView.setInputTarget(target);
         controlsView.setHapticFeedback(this.options.hapticFeedback);
+        controlsView.setTranslateActionCallback(this::triggerTranslatorFromControl);
         controlsView.setOverlayOpacity(prefs.getFloat("opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY));
         controlsView.setEditListener(new InputControlsView.EditListener() {
             @Override
@@ -510,22 +511,7 @@ public final class ControlsOverlay {
             case MENU_EDIT: startEditing(); return true;
             case MENU_KEYBOARD: toggleKeyboard(); return true;
             case MENU_TRANSLATOR: {
-                if (translatorOverlay == null) {
-                    View captureTarget = ScreenTranslatorOverlay.findCaptureTarget(activity);
-                    if (captureTarget != null) {
-                        String gk = "";
-                        if (options != null) {
-                            if (options.translatorGamePath != null && !options.translatorGamePath.isEmpty()) {
-                                gk = options.translatorGamePath;
-                            }
-                            else if (options.gameKey != null) {
-                                gk = options.gameKey;
-                            }
-                        }
-                        translatorOverlay = ScreenTranslatorOverlay.create(activity, captureTarget, gk);
-                        translatorOverlay.setMenuCorner(menuCorner);
-                    }
-                }
+                ensureTranslatorOverlay();
                 if (translatorOverlay != null) translatorOverlay.toggle();
                 return true;
             }
@@ -566,6 +552,32 @@ public final class ControlsOverlay {
                 return true;
         }
         return false;
+    }
+
+    private void ensureTranslatorOverlay() {
+        if (translatorOverlay != null) return;
+        View captureTarget = ScreenTranslatorOverlay.findCaptureTarget(activity);
+        if (captureTarget == null) return;
+        String gk = "";
+        if (options != null) {
+            if (options.translatorGamePath != null && !options.translatorGamePath.isEmpty()) {
+                gk = options.translatorGamePath;
+            }
+            else if (options.gameKey != null) {
+                gk = options.gameKey;
+            }
+        }
+        translatorOverlay = ScreenTranslatorOverlay.create(activity, captureTarget, gk);
+        translatorOverlay.setMenuCorner(menuCorner);
+    }
+
+    private void triggerTranslatorFromControl() {
+        if (!TranslatorConfig.isEnabledFast()) {
+            Toast.makeText(activity, "Enable Screen Translator in settings first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ensureTranslatorOverlay();
+        if (translatorOverlay != null) translatorOverlay.triggerTranslateAction();
     }
 
     private void selectProfile(ControlsProfile profile) {

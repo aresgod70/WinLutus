@@ -683,6 +683,55 @@ public final class ScreenTranslatorOverlay {
         else show();
     }
 
+    /** Triggered from a mapped virtual or gamepad Translate button:
+     *  runs a one-shot translation (showing the overlay if hidden), or pauses Live if Live is active. */
+    public void triggerTranslateAction() {
+        if (released) return;
+        if (!visible) {
+            config = TranslatorConfig.load();
+            gamePrompt = TranslatorConfig.loadGamePrompt(!gameKey.isEmpty() ? gameKey : "default");
+            if (translator != null) translator.setGamePrompt(gamePrompt);
+            visible = true;
+            liveMode = false;
+            overlayRoot.setVisibility(View.VISIBLE);
+            overlayRoot.bringToFront();
+            setMenuExpanded(false);
+            updateButtons();
+            ui.removeCallbacks(liveTick);
+            overlayRoot.post(() -> {
+                if (!visible || released) return;
+                if (!toolbarPositioned) {
+                    int pw = overlayRoot.getWidth();
+                    int ph = overlayRoot.getHeight();
+                    int tw = toolbar.getWidth();
+                    int th = toolbar.getHeight();
+                    if (pw > 0 && ph > 0 && tw > 0 && th > 0) {
+                        boolean right = (menuCorner == 0 || menuCorner == 2);
+                        boolean bottom = (menuCorner == 2 || menuCorner == 3);
+                        float x = right
+                            ? Math.max(dp(8), pw - dp(16) - (dp(44) + tw) / 2f)
+                            : Math.max(dp(8), dp(16) + (dp(44) - tw) / 2f);
+                        float y = bottom
+                            ? Math.max(dp(8), ph - dp(16 + 44 + 8) - th)
+                            : dp(16 + 44 + 8);
+                        toolbar.setX(x);
+                        toolbar.setY(y);
+                        toolbarPositioned = true;
+                    }
+                }
+                runPass(false);
+            });
+            return;
+        }
+        if (liveMode) {
+            liveMode = false;
+            ui.removeCallbacks(liveTick);
+            updateButtons();
+            return;
+        }
+        runPass(false);
+    }
+
     public void release() {
         released = true;
         hide();

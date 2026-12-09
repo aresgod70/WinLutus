@@ -96,6 +96,7 @@ public class InputControlsView extends View {
 
     private static final long LONG_PRESS_MILLISECONDS = 500L;
     private EditListener editListener;
+    private Runnable translateActionCallback;
     private boolean elementMoved = false;
     private final Runnable longPressAction = () -> {
         if (editMode && editListener != null && !elementMoved && selectedElement == null) {
@@ -115,6 +116,10 @@ public class InputControlsView extends View {
 
     public void setEditListener(EditListener editListener) {
         this.editListener = editListener;
+    }
+
+    public void setTranslateActionCallback(Runnable translateActionCallback) {
+        this.translateActionCallback = translateActionCallback;
     }
 
     public void selectNone() {
@@ -684,6 +689,10 @@ public class InputControlsView extends View {
     }
 
     public void handleInputEvent(Binding binding, boolean isActionDown, float offset) {
+        if (binding == Binding.ACTION_TRANSLATE) {
+            if (isActionDown && translateActionCallback != null) translateActionCallback.run();
+            return;
+        }
         if (binding.isGamepad()) {
             WinHandler winHandler = xServer != null ? xServer.getWinHandler() : null;
             GamepadState state = profile.getGamepadState();

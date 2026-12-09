@@ -51,6 +51,7 @@ public class InputControlsView extends View {
     private float overlayOpacity = DEFAULT_OVERLAY_OPACITY;
     private InputTarget inputTarget;
     private EditListener editListener;
+    private Runnable translateActionCallback;
     private boolean hapticFeedback = false;
     private boolean elementMoved = false;
     private final Runnable longPressAction = () -> {
@@ -73,6 +74,10 @@ public class InputControlsView extends View {
 
     public void setEditListener(EditListener editListener) {
         this.editListener = editListener;
+    }
+
+    public void setTranslateActionCallback(Runnable translateActionCallback) {
+        this.translateActionCallback = translateActionCallback;
     }
 
     public void setHapticFeedback(boolean hapticFeedback) {
@@ -568,6 +573,10 @@ public class InputControlsView extends View {
     }
 
     public void handleInputEvent(Binding binding, boolean isActionDown, float offset) {
+        if (binding == Binding.ACTION_TRANSLATE) {
+            if (isActionDown && translateActionCallback != null) translateActionCallback.run();
+            return;
+        }
         if (inputTarget == null || profile == null) return;
         if (binding.isGamepad()) {
             GamepadState state = profile.getGamepadState();
