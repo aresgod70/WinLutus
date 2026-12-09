@@ -1,149 +1,234 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    xmlns:app="http://schemas.android.com/apk/res-auto">
+    android:fillViewport="true">
 
     <LinearLayout
         android:orientation="vertical"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="wrap_content"
         android:padding="16dp">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/profile" />
-
+        <!-- Profile Card -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
+            android:orientation="vertical"
+            android:background="?attr/panelBackground"
+            android:padding="16dp"
+            android:layout_marginBottom="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/profile"
+                android:textStyle="bold"
+                android:textSize="15sp"
+                android:textColor="?attr/colorPrimaryText"
+                android:layout_marginBottom="10dp" />
 
             <Spinner
                 style="@style/ComboBox"
                 android:id="@+id/SProfile"
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:layout_marginBottom="14dp" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_weight="1" />
+                android:layout_gravity="center_horizontal"
+                android:orientation="horizontal"
+                android:gravity="center">
 
-            <LinearLayout style="@style/Toolbox">
                 <ImageButton
-                    style="@style/ListMenuButton"
                     android:id="@+id/BTAddProfile"
-                    android:src="@drawable/icon_add" />
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_marginHorizontal="6dp"
+                    android:padding="10dp"
+                    android:scaleType="centerInside"
+                    android:background="@drawable/circle_icon_button_dark"
+                    android:src="@drawable/icon_add"
+                    app:tint="?attr/colorPrimaryText"
+                    android:contentDescription="@string/new_profile" />
 
                 <ImageButton
-                    style="@style/ListMenuButton"
                     android:id="@+id/BTEditProfile"
-                    android:src="@drawable/icon_edit" />
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_marginHorizontal="6dp"
+                    android:padding="10dp"
+                    android:scaleType="centerInside"
+                    android:background="@drawable/circle_icon_button_dark"
+                    android:src="@drawable/icon_edit"
+                    app:tint="?attr/colorPrimaryText"
+                    android:contentDescription="@string/edit" />
 
                 <ImageButton
-                    style="@style/ListMenuButton"
                     android:id="@+id/BTDuplicateProfile"
-                    android:src="@drawable/icon_duplicate" />
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_marginHorizontal="6dp"
+                    android:padding="10dp"
+                    android:scaleType="centerInside"
+                    android:background="@drawable/circle_icon_button_dark"
+                    android:src="@drawable/icon_duplicate"
+                    app:tint="?attr/colorPrimaryText"
+                    android:contentDescription="@string/duplicate" />
 
                 <ImageButton
-                    style="@style/ListMenuButton"
                     android:id="@+id/BTRemoveProfile"
-                    android:layout_marginRight="0dp"
-                    android:src="@drawable/icon_remove" />
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_marginHorizontal="6dp"
+                    android:padding="10dp"
+                    android:scaleType="centerInside"
+                    android:background="@drawable/circle_icon_button_dark"
+                    android:src="@drawable/icon_remove"
+                    app:tint="?attr/colorPrimaryText"
+                    android:contentDescription="@string/remove" />
             </LinearLayout>
         </LinearLayout>
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/cursor_speed"/>
-
-        <com.winlator.widget.SeekBar
-            android:id="@+id/SBCursorSpeed"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            app:suffix="%"
-            app:minValue="10"
-            app:maxValue="250" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/overlay_opacity"/>
-
-        <com.winlator.widget.SeekBar
-            android:id="@+id/SBOverlayOpacity"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            app:suffix="%"
-            app:step="5"
-            app:minValue="10"
-            app:maxValue="100" />
-
-        <CheckBox
-            android:id="@+id/CBDisableMouseInput"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/disable_mouse_input"
-            android:layout_marginTop="8dp" />
-
-        <View
-            style="@style/HorizontalLine"
-            android:layout_marginTop="16dp" />
-
+        <!-- Overlay Opacity & Cursor Card -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
+            android:orientation="vertical"
+            android:background="?attr/panelBackground"
+            android:padding="16dp"
+            android:layout_marginBottom="12dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/overlay_opacity"
+                android:textStyle="bold"
+                android:textSize="15sp"
+                android:textColor="?attr/colorPrimaryText"
+                android:layout_marginBottom="6dp" />
+
+            <com.winlator.widget.SeekBar
+                android:id="@+id/SBOverlayOpacity"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="14dp"
+                app:suffix="%"
+                app:step="5"
+                app:minValue="10"
+                app:maxValue="100" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/cursor_speed"
+                android:textStyle="bold"
+                android:textSize="15sp"
+                android:textColor="?attr/colorPrimaryText"
+                android:layout_marginBottom="6dp" />
+
+            <com.winlator.widget.SeekBar
+                android:id="@+id/SBCursorSpeed"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                app:suffix="%"
+                app:minValue="10"
+                app:maxValue="250" />
+
+            <CheckBox
+                android:id="@+id/CBDisableMouseInput"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/disable_mouse_input"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <!-- Import / Export Row -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="12dp">
 
             <Button
                 style="@style/ButtonNeutral"
                 android:id="@+id/BTImportProfile"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="48dp"
                 android:layout_weight="1"
-                android:text="@string/import_profile" />
+                android:layout_marginEnd="6dp"
+                android:text="@string/import_profile"
+                android:textSize="14sp"
+                android:textStyle="bold" />
 
             <Button
                 style="@style/ButtonNeutral"
                 android:id="@+id/BTExportProfile"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="48dp"
                 android:layout_weight="1"
-                android:text="@string/export_profile" />
+                android:layout_marginStart="6dp"
+                android:text="@string/export_profile"
+                android:textSize="14sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
-        <View style="@style/HorizontalLine" />
-
+        <!-- High-contrast Controls Editor CTA -->
         <Button
-            style="@style/ButtonPositive"
             android:id="@+id/BTControlsEditor"
-            android:layout_width="240dp"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal"
-            android:text="@string/controls_editor" />
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginBottom="18dp"
+            android:background="@drawable/button_white_pill"
+            android:text="@string/controls_editor"
+            android:textAllCaps="false"
+            android:textColor="#111418"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            android:gravity="center" />
 
+        <!-- External Controllers Section -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:textStyle="bold"
             android:text="@string/external_controllers"
-            android:textColor="?attr/colorPrimaryVariant"
-            android:layout_marginTop="8dp" />
-
-        <View style="@style/HorizontalLine" />
+            android:textAllCaps="true"
+            android:textStyle="bold"
+            android:textSize="12sp"
+            android:letterSpacing="0.06"
+            android:textColor="?attr/colorSecondaryText"
+            android:layout_marginStart="4dp"
+            android:layout_marginBottom="8dp" />
 
         <LinearLayout
-            android:id="@+id/LLExternalControllers"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical" />
+            android:orientation="vertical"
+            android:background="?attr/panelBackground"
+            android:padding="16dp"
+            android:minHeight="96dp"
+            android:gravity="center_vertical">
 
-        <TextView
-            android:id="@+id/TVEmptyText"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:gravity="center"
-            android:text="@string/no_items_to_display"
-            android:visibility="gone" />
+            <LinearLayout
+                android:id="@+id/LLExternalControllers"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <TextView
+                android:id="@+id/TVEmptyText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingVertical="12dp"
+                android:gravity="center"
+                android:textColor="?attr/colorSecondaryText"
+                android:textSize="14sp"
+                android:text="@string/no_items_to_display"
+                android:visibility="gone" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>
