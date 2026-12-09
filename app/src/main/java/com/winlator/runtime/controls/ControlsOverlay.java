@@ -42,7 +42,9 @@ public final class ControlsOverlay {
     private static final int CORNER_TOP_RIGHT = 0, CORNER_TOP_LEFT = 1, CORNER_BOTTOM_RIGHT = 2, CORNER_BOTTOM_LEFT = 3;
     private static final int MENU_PROFILE = 1000, MENU_NEW = 1001, MENU_DUPLICATE = 1002, MENU_RENAME = 1003,
         MENU_DELETE = 1004, MENU_IMPORT = 1005, MENU_EXPORT = 1006, MENU_OPACITY = 1007, MENU_EXIT = 1008,
-        MENU_EDIT = 1010, MENU_KEYBOARD = 1011, MENU_TRANSLATOR = 1012, MENU_TOGGLE_CONTROLS = 1013;
+        MENU_EDIT = 1010, MENU_KEYBOARD = 1011, MENU_TRANSLATOR = 1012, MENU_TOGGLE_CONTROLS = 1013,
+        MENU_SUB_ENGINE = 1020, MENU_SUB_CONTROLS = 1021, MENU_SUB_PROFILE = 1022, MENU_SUB_KEYS = 1023,
+        MENU_BACK = 1024;
 
     /** a menu entry that sends a key, e.g. "Game menu" = Esc */
     public static final class KeyAction {
@@ -403,19 +405,25 @@ public final class ControlsOverlay {
 
     // ---- menu ----
 
-    private void showMenu(View anchor) {
+    private PopupMenu createAnchoredPopup() {
         boolean right = (menuCorner == CORNER_TOP_RIGHT || menuCorner == CORNER_BOTTOM_RIGHT);
-        PopupMenu popup = new PopupMenu(activity, menuAnchor, right ? Gravity.END : Gravity.START);
+        return new PopupMenu(activity, menuAnchor, right ? Gravity.END : Gravity.START);
+    }
+
+    private void showMenu(View anchor) {
+        PopupMenu popup = createAnchoredPopup();
         Menu menu = popup.getMenu();
-        ControlsProfile current = controlsView.getProfile();
 
         // 1. Engine menu first
-        Menu itemsMenu = options.menuItemsTitle != null && !options.menuItems.isEmpty()
-            ? menu.addSubMenu(5, 0, 0, options.menuItemsTitle) : menu;
-        for (int i = 0; i < options.menuItems.size(); i++) {
-            MenuItem item = options.menuItems.get(i);
-            android.view.MenuItem added = itemsMenu.add(4, i, 0, item.label);
-            if (item.checked != null) added.setCheckable(true).setChecked(item.checked.get());
+        if (options.menuItemsTitle != null && !options.menuItems.isEmpty()) {
+            menu.add(5, MENU_SUB_ENGINE, 0, options.menuItemsTitle + " ›");
+        }
+        else {
+            for (int i = 0; i < options.menuItems.size(); i++) {
+                MenuItem item = options.menuItems.get(i);
+                android.view.MenuItem added = menu.add(4, i, 0, item.label);
+                if (item.checked != null) added.setCheckable(true).setChecked(item.checked.get());
+            }
         }
 
         // 2. Screen Translator right after engine menu
@@ -424,103 +432,140 @@ public final class ControlsOverlay {
             menu.add(2, MENU_TRANSLATOR, 1, trVisible ? "Hide translator" : "Screen Translator");
         }
 
-        // 3. Controls group: Show/Hide controls, Edit controls, Controls opacity
-        Menu controlsMenu = menu.addSubMenu(2, 0, 2, "Controls");
-        controlsMenu.add(2, MENU_TOGGLE_CONTROLS, 0, controlsVisible ? "Hide controls" : "Show controls");
-        controlsMenu.add(2, MENU_EDIT, 1, "Edit controls");
-        controlsMenu.add(2, MENU_OPACITY, 2, "Controls opacity...");
+        // 3. Controls group
+        menu.add(2, MENU_SUB_CONTROLS, 2, "Controls ›");
 
-        // 4. Profile group: Profile selector first, then profile manager items
-        Menu profiles = menu.addSubMenu(1, 0, 3, "Profile");
-        profiles.add(1, MENU_PROFILE, 0, "Profile: " + (current != null ? current.getName() : "none") + "...");
-        profiles.add(1, MENU_NEW, 1, "New profile");
-        profiles.add(1, MENU_DUPLICATE, 2, "Duplicate");
-        profiles.add(1, MENU_RENAME, 3, "Rename");
-        profiles.add(1, MENU_DELETE, 4, "Delete");
-        profiles.add(1, MENU_IMPORT, 5, "Import...");
-        profiles.add(1, MENU_EXPORT, 6, "Export");
+        // 4. Profile group
+        menu.add(1, MENU_SUB_PROFILE, 3, "Profile ›");
 
         // 5. Keyboard, Game keys, Exit game
         menu.add(2, MENU_KEYBOARD, 4, keyboardView.getVisibility() == View.VISIBLE ? "Hide keyboard" : "Show keyboard");
         if (!options.menuActions.isEmpty()) {
-            Menu keys = menu.addSubMenu(3, 0, 5, "Game keys");
-            for (int i = 0; i < options.menuActions.size(); i++) keys.add(0, i, i, options.menuActions.get(i).label);
+            menu.add(3, MENU_SUB_KEYS, 5, "Game keys ›");
         }
         menu.add(2, MENU_EXIT, 6, "Exit game");
 
-        popup.setOnMenuItemClickListener(item -> {
-            int id = item.getItemId();
-            if (item.getGroupId() == 4 && id < options.menuItems.size()) {
-                options.menuItems.get(id).action.run();
-                return true;
-            }
-            if (item.getGroupId() == 0 && id < options.menuActions.size()) {
-                target.tapKey(options.menuActions.get(id).keyCode);
-                return true;
-            }
-            switch (id) {
-                case MENU_TOGGLE_CONTROLS: setControlsVisible(!controlsVisible); return true;
-                case MENU_EDIT: startEditing(); return true;
-                case MENU_KEYBOARD: toggleKeyboard(); return true;
-                case MENU_TRANSLATOR: {
-                    if (translatorOverlay == null) {
-                        View captureTarget = ScreenTranslatorOverlay.findCaptureTarget(activity);
-                        if (captureTarget != null) {
-                            String gk = "";
-                            if (options != null) {
-                                if (options.translatorGamePath != null && !options.translatorGamePath.isEmpty()) {
-                                    gk = options.translatorGamePath;
-                                }
-                                else if (options.gameKey != null) {
-                                    gk = options.gameKey;
-                                }
-                            }
-                            translatorOverlay = ScreenTranslatorOverlay.create(activity, captureTarget, gk);
-                            translatorOverlay.setMenuCorner(menuCorner);
-                        }
-                    }
-                    if (translatorOverlay != null) translatorOverlay.toggle();
-                    return true;
-                }
-                case MENU_PROFILE: chooseProfile(); return true;
-                case MENU_NEW: askName("New profile", "My controls", name -> selectProfile(manager.createProfile(name))); return true;
-                case MENU_DUPLICATE: {
-                    if (current != null) {
-                        current.save();
-                        selectProfile(manager.duplicateProfile(current));
-                    }
-                    return true;
-                }
-                case MENU_RENAME: {
-                    if (current != null) askName("Rename profile", current.getName(), name -> {
-                        current.setName(name);
-                        current.save();
-                    });
-                    return true;
-                }
-                case MENU_DELETE: deleteProfile(); return true;
-                case MENU_IMPORT: importProfile(); return true;
-                case MENU_EXPORT: {
-                    if (current != null) {
-                        current.save();
-                        File file = manager.exportProfile(current);
-                        Toast.makeText(activity, file != null ? "Saved to " + file.getPath() : "Export failed", Toast.LENGTH_LONG).show();
-                    }
-                    return true;
-                }
-                case MENU_OPACITY: chooseOpacity(); return true;
-                case MENU_EXIT:
-                    if (options.onExit != null) {
-                        options.onExit.run();
-                        return true;
-                    }
-                    activity.finishAffinity();
-                    System.exit(0);
-                    return true;
-            }
-            return false;
-        });
+        popup.setOnMenuItemClickListener(this::handleMenuItem);
         popup.show();
+    }
+
+    private void showSubMenu(int subMenuId) {
+        PopupMenu popup = createAnchoredPopup();
+        Menu menu = popup.getMenu();
+        ControlsProfile current = controlsView.getProfile();
+        menu.add(2, MENU_BACK, 0, "‹ Back");
+
+        if (subMenuId == MENU_SUB_ENGINE) {
+            for (int i = 0; i < options.menuItems.size(); i++) {
+                MenuItem item = options.menuItems.get(i);
+                android.view.MenuItem added = menu.add(4, i, i + 1, item.label);
+                if (item.checked != null) added.setCheckable(true).setChecked(item.checked.get());
+            }
+        }
+        else if (subMenuId == MENU_SUB_CONTROLS) {
+            menu.add(2, MENU_TOGGLE_CONTROLS, 1, controlsVisible ? "Hide controls" : "Show controls");
+            menu.add(2, MENU_EDIT, 2, "Edit controls");
+            menu.add(2, MENU_OPACITY, 3, "Controls opacity...");
+        }
+        else if (subMenuId == MENU_SUB_PROFILE) {
+            menu.add(1, MENU_PROFILE, 1, "Profile: " + (current != null ? current.getName() : "none") + "...");
+            menu.add(1, MENU_NEW, 2, "New profile");
+            menu.add(1, MENU_DUPLICATE, 3, "Duplicate");
+            menu.add(1, MENU_RENAME, 4, "Rename");
+            menu.add(1, MENU_DELETE, 5, "Delete");
+            menu.add(1, MENU_IMPORT, 6, "Import...");
+            menu.add(1, MENU_EXPORT, 7, "Export");
+        }
+        else if (subMenuId == MENU_SUB_KEYS) {
+            for (int i = 0; i < options.menuActions.size(); i++) {
+                menu.add(0, i, i + 1, options.menuActions.get(i).label);
+            }
+        }
+
+        popup.setOnMenuItemClickListener(this::handleMenuItem);
+        popup.show();
+    }
+
+    private boolean handleMenuItem(android.view.MenuItem item) {
+        ControlsProfile current = controlsView.getProfile();
+        int id = item.getItemId();
+        if (id == MENU_BACK) {
+            menuAnchor.post(() -> showMenu(menuAnchor));
+            return true;
+        }
+        if (id == MENU_SUB_ENGINE || id == MENU_SUB_CONTROLS || id == MENU_SUB_PROFILE || id == MENU_SUB_KEYS) {
+            menuAnchor.post(() -> showSubMenu(id));
+            return true;
+        }
+        if (item.getGroupId() == 4 && id < options.menuItems.size()) {
+            options.menuItems.get(id).action.run();
+            return true;
+        }
+        if (item.getGroupId() == 0 && id < options.menuActions.size()) {
+            target.tapKey(options.menuActions.get(id).keyCode);
+            return true;
+        }
+        switch (id) {
+            case MENU_TOGGLE_CONTROLS: setControlsVisible(!controlsVisible); return true;
+            case MENU_EDIT: startEditing(); return true;
+            case MENU_KEYBOARD: toggleKeyboard(); return true;
+            case MENU_TRANSLATOR: {
+                if (translatorOverlay == null) {
+                    View captureTarget = ScreenTranslatorOverlay.findCaptureTarget(activity);
+                    if (captureTarget != null) {
+                        String gk = "";
+                        if (options != null) {
+                            if (options.translatorGamePath != null && !options.translatorGamePath.isEmpty()) {
+                                gk = options.translatorGamePath;
+                            }
+                            else if (options.gameKey != null) {
+                                gk = options.gameKey;
+                            }
+                        }
+                        translatorOverlay = ScreenTranslatorOverlay.create(activity, captureTarget, gk);
+                        translatorOverlay.setMenuCorner(menuCorner);
+                    }
+                }
+                if (translatorOverlay != null) translatorOverlay.toggle();
+                return true;
+            }
+            case MENU_PROFILE: chooseProfile(); return true;
+            case MENU_NEW: askName("New profile", "My controls", name -> selectProfile(manager.createProfile(name))); return true;
+            case MENU_DUPLICATE: {
+                if (current != null) {
+                    current.save();
+                    selectProfile(manager.duplicateProfile(current));
+                }
+                return true;
+            }
+            case MENU_RENAME: {
+                if (current != null) askName("Rename profile", current.getName(), name -> {
+                    current.setName(name);
+                    current.save();
+                });
+                return true;
+            }
+            case MENU_DELETE: deleteProfile(); return true;
+            case MENU_IMPORT: importProfile(); return true;
+            case MENU_EXPORT: {
+                if (current != null) {
+                    current.save();
+                    File file = manager.exportProfile(current);
+                    Toast.makeText(activity, file != null ? "Saved to " + file.getPath() : "Export failed", Toast.LENGTH_LONG).show();
+                }
+                return true;
+            }
+            case MENU_OPACITY: chooseOpacity(); return true;
+            case MENU_EXIT:
+                if (options.onExit != null) {
+                    options.onExit.run();
+                    return true;
+                }
+                activity.finishAffinity();
+                System.exit(0);
+                return true;
+        }
+        return false;
     }
 
     private void selectProfile(ControlsProfile profile) {
