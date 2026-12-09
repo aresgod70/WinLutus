@@ -13,6 +13,8 @@
     <attr name="colorSecondarySurface" format="color" />
     <attr name="colorPrimaryVariant" format="color" />
     <attr name="colorSecondaryVariant" format="color" />
+    <attr name="colorIconTint" format="color" />
+    <attr name="colorDrawerIconTint" format="color" />
     <attr name="popupMenuBackground" format="reference" />
     <attr name="panelBackground" format="reference" />
     <attr name="toolboxBackground" format="reference" />

@@ -31,6 +31,8 @@
         <item name="colorSecondarySurface">#ffffff</item>
         <item name="colorPrimaryVariant">#607d8b</item>
         <item name="colorSecondaryVariant">#d3dce0</item>
+        <item name="colorIconTint">#607d8b</item>
+        <item name="colorDrawerIconTint">#0288d1</item>
         <item name="colorError">#ef5350</item>
         <item name="popupMenuBackground">@drawable/content_dialog_background_light</item>
         <item name="toolboxBackground">@drawable/toolbox_light</item>
@@ -49,6 +51,8 @@
         <item name="colorSecondarySurface">#13161B</item>
         <item name="colorPrimaryVariant">#9AA3B2</item>
         <item name="colorSecondaryVariant">#1A1E26</item>
+        <item name="colorIconTint">#E6E9EF</item>
+        <item name="colorDrawerIconTint">#E6E9EF</item>
         <item name="colorError">#F28B82</item>
         <item name="android:navigationBarColor">#0D1014</item>
         <item name="android:alertDialogTheme">@style/AppAlertDialogDark</item>
@@ -199,12 +203,12 @@
     <style name="ToolButton" parent="BaseImageButton">
         <item name="android:layout_marginLeft">2dp</item>
         <item name="android:layout_marginRight">2dp</item>
-        <item name="android:tint">?attr/colorPrimaryVariant</item>
+        <item name="android:tint">?attr/colorIconTint</item>
     </style>
     <style name="ListMenuButton" parent="BaseImageButton">
         <item name="android:layout_width">34dp</item>
         <item name="android:layout_height">34dp</item>
-        <item name="android:tint">?attr/colorPrimaryVariant</item>
+        <item name="android:tint">?attr/colorIconTint</item>
         <item name="android:layout_marginLeft">2dp</item>
         <item name="android:layout_marginRight">2dp</item>
     </style>
@@ -296,21 +300,21 @@
     <style name="LeftSideButton">
         <item name="android:layout_width">40dp</item>
         <item name="android:layout_height">36dp</item>
-        <item name="tint">?attr/colorPrimaryVariant</item>
+        <item name="tint">?attr/colorIconTint</item>
         <item name="android:background">@drawable/left_side_button</item>
         <item name="android:padding">6dp</item>
     </style>
     <style name="RightSideButton">
         <item name="android:layout_width">40dp</item>
         <item name="android:layout_height">36dp</item>
-        <item name="tint">?attr/colorPrimaryVariant</item>
+        <item name="tint">?attr/colorIconTint</item>
         <item name="android:background">@drawable/right_side_button</item>
         <item name="android:padding">6dp</item>
     </style>
     <style name="MenuButton">
         <item name="android:layout_width">40dp</item>
         <item name="android:layout_height">36dp</item>
-        <item name="tint">?attr/colorPrimaryVariant</item>
+        <item name="tint">?attr/colorIconTint</item>
         <item name="android:background">@drawable/left_side_button</item>
         <item name="android:padding">6dp</item>
     </style>
@@ -318,6 +322,6 @@
         <item name="android:layout_width">40dp</item>
         <item name="android:layout_height">36dp</item>
         <item name="android:padding">6dp</item>
-        <item name="tint">?attr/colorPrimaryVariant</item>
+        <item name="tint">?attr/colorIconTint</item>
     </style>
 </resources>

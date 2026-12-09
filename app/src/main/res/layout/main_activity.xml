@@ -34,7 +34,7 @@
         android:fitsSystemWindows="true"
         android:paddingTop="30dp"
         app:headerLayout="@layout/main_menu_header"
-        app:itemIconTint="?attr/colorAccent"
+        app:itemIconTint="?attr/colorDrawerIconTint"
         app:itemTextColor="?attr/colorPrimaryText"
         android:background="?attr/colorSecondarySurface"
         app:menu="@menu/main_menu"/>

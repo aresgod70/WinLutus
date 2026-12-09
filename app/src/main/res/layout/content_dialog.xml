@@ -23,7 +23,7 @@
                 android:id="@+id/IVIcon"
                 android:layout_width="28dp"
                 android:layout_height="28dp"
-                app:tint="?attr/colorPrimaryVariant"
+                app:tint="?attr/colorIconTint"
                 android:layout_marginRight="8dp"
                 android:visibility="gone" />
 
@@ -50,7 +50,7 @@
             android:id="@+id/IVMessageIcon"
             android:layout_width="50dp"
             android:layout_height="50dp"
-            app:tint="?attr/colorPrimaryVariant"
+            app:tint="?attr/colorIconTint"
             android:layout_marginRight="16dp"
             android:visibility="gone" />
 
