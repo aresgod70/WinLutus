@@ -8,6 +8,7 @@ import android.os.Build;
 
 import com.winlator.contentdialog.AudioDriverConfigDialog;
 import com.winlator.core.KeyValueSet;
+import com.winlator.core.ProcessHelper;
 import com.winlator.math.Mathf;
 import com.winlator.sysvshm.SysVSharedMemory;
 
@@ -37,6 +38,11 @@ public class ALSAClient {
     private byte frameBytes;
     private volatile ByteBuffer sharedBuffer;
     private Thread pointerThread;
+    /* Statistics for the debug log */
+    private long lastWriteTime;
+    private volatile long maxWriteGapNanos;
+    private volatile long maxWriteBlockNanos;
+    private volatile int writeCount;
     private ByteBuffer auxBuffer;
     protected final Options options;
     private static short framesPerBuffer = 256;
@@ -138,6 +144,12 @@ public class ALSAClient {
 
         if (options.volume != 1.0f) audioTrack.setVolume(options.volume);
         audioTrack.play();
+
+        if (ProcessHelper.isDebugLogEnabled()) {
+            ProcessHelper.debugLog("ALSAClient: prepare rate="+sampleRate+" channels="+channels+" format="+dataType+" alsaBuffer="+bufferSize+
+                " trackBuffer="+trackBufferSize+" capacity="+audioTrack.getBufferCapacityInFrames()+
+                " performanceMode="+audioTrack.getPerformanceMode()+" framesPerBuffer="+framesPerBuffer);
+        }
     }
 
     public void start() {
@@ -173,6 +185,9 @@ public class ALSAClient {
         if (audioTrack != null) {
             int bytesWritten;
             data.position(0);
+            long startTime = System.nanoTime();
+            if (lastWriteTime != 0) maxWriteGapNanos = Math.max(maxWriteGapNanos, startTime - lastWriteTime);
+            lastWriteTime = startTime;
 
             do {
                 try {
@@ -186,6 +201,8 @@ public class ALSAClient {
             while (data.position() != data.limit());
 
             framesWritten += data.position() / frameBytes;
+            maxWriteBlockNanos = Math.max(maxWriteBlockNanos, System.nanoTime() - startTime);
+            writeCount++;
             data.rewind();
         }
     }
@@ -203,10 +220,33 @@ public class ALSAClient {
 
     private void startPointerUpdates() {
         stopPointerUpdates();
+        final boolean debugLog = ProcessHelper.isDebugLogEnabled();
         pointerThread = new Thread(() -> {
+            long lastLogTime = System.nanoTime();
+            int lastPointer = 0, maxPointerStep = 0, lastUnderruns = 0;
             while (!Thread.currentThread().isInterrupted()) {
                 ByteBuffer buffer = sharedBuffer;
-                if (buffer != null) buffer.putInt(0, pointer());
+                int pointer = pointer();
+                if (buffer != null) buffer.putInt(0, pointer);
+
+                if (debugLog) {
+                    maxPointerStep = Math.max(maxPointerStep, pointer - lastPointer);
+                    lastPointer = pointer;
+                    long now = System.nanoTime();
+                    if (now - lastLogTime >= 1000000000L) {
+                        AudioTrack track = audioTrack;
+                        int underruns = track != null ? track.getUnderrunCount() : 0;
+                        ProcessHelper.debugLog("ALSAClient: writes="+writeCount+" maxWriteGap="+(maxWriteGapNanos / 1000000)+"ms maxWriteBlock="+
+                            (maxWriteBlockNanos / 1000000)+"ms maxPointerStep="+maxPointerStep+" queued="+(framesWritten - pointer)+
+                            " underruns="+underruns+(underruns != lastUnderruns ? " (+"+(underruns - lastUnderruns)+")" : ""));
+                        lastUnderruns = underruns;
+                        lastLogTime = now;
+                        maxPointerStep = 0;
+                        writeCount = 0;
+                        maxWriteGapNanos = 0;
+                        maxWriteBlockNanos = 0;
+                    }
+                }
                 try {
                     Thread.sleep(POINTER_UPDATE_INTERVAL_MILLIS);
                 }

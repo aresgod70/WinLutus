@@ -115,6 +115,18 @@ public abstract class ProcessHelper {
         });
     }
 
+    public static boolean isDebugLogEnabled() {
+        synchronized (debugCallbacks) {
+            return !debugCallbacks.isEmpty();
+        }
+    }
+
+    public static void debugLog(String line) {
+        synchronized (debugCallbacks) {
+            for (Callback<String> callback : debugCallbacks) callback.call(line);
+        }
+    }
+
     public static void removeAllDebugCallbacks() {
         synchronized (debugCallbacks) {
             debugCallbacks.clear();
