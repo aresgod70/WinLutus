@@ -210,6 +210,7 @@ public final class XServerSidePanel extends FrameLayout {
     private void buildControlsTab() {
         Context ctx = getContext();
         contentContainer.addView(makeTitle("Controls"));
+        contentContainer.addView(makeProfileSpinner());
 
         contentContainer.addView(makeSwitchCard(
             "Touchscreen Controls",
@@ -261,8 +262,18 @@ public final class XServerSidePanel extends FrameLayout {
     private void buildProfileTab() {
         Context ctx = getContext();
         contentContainer.addView(makeTitle("Profile"));
+        contentContainer.addView(makeProfileSpinner());
 
-        // Profile selector dropdown
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.new_profile), host::onAddProfile));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.duplicate), host::onDuplicateProfile));
+        contentContainer.addView(makeActionButton("Rename", host::onRenameProfile));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.remove), host::onDeleteProfile));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.import_profile), host::onImportProfile));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.export_profile), host::onExportProfile));
+    }
+
+    private Spinner makeProfileSpinner() {
+        Context ctx = getContext();
         final Spinner spinner = new Spinner(ctx);
         GradientDrawable spinBg = new GradientDrawable();
         spinBg.setColor(0xFF1A1E26);
@@ -311,14 +322,8 @@ public final class XServerSidePanel extends FrameLayout {
         LinearLayout.LayoutParams spinLp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
         spinLp.bottomMargin = dp(compact ? 10 : 12);
-        contentContainer.addView(spinner, spinLp);
-
-        contentContainer.addView(makeActionButton(ctx.getString(R.string.new_profile), host::onAddProfile));
-        contentContainer.addView(makeActionButton(ctx.getString(R.string.duplicate), host::onDuplicateProfile));
-        contentContainer.addView(makeActionButton("Rename", host::onRenameProfile));
-        contentContainer.addView(makeActionButton(ctx.getString(R.string.remove), host::onDeleteProfile));
-        contentContainer.addView(makeActionButton(ctx.getString(R.string.import_profile), host::onImportProfile));
-        contentContainer.addView(makeActionButton(ctx.getString(R.string.export_profile), host::onExportProfile));
+        spinner.setLayoutParams(spinLp);
+        return spinner;
     }
 
     private void buildToolsTab() {

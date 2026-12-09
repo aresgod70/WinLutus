@@ -33,6 +33,7 @@ import com.winlator.inputcontrols.Binding;
 import com.winlator.inputcontrols.ControlElement;
 import com.winlator.inputcontrols.ControlsProfile;
 import com.winlator.math.Mathf;
+import com.winlator.winhandler.MIDIHandler;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -47,8 +48,9 @@ import java.util.Locale;
  * with Undo / Cancel / Save toolbar.
  */
 public final class WineControlsInlineEditor {
-    private static final ControlElement.Type[] TYPES = {
-        ControlElement.Type.BUTTON, ControlElement.Type.D_PAD, ControlElement.Type.STICK, ControlElement.Type.TRACKPAD
+    private static final ControlElement.Type[] TYPES = ControlElement.Type.values();
+    private static final String[] TYPE_LABELS = {
+        "Button", "D-Pad", "Range Button", "Stick", "Trackpad", "MIDI Key", "Radial Menu"
     };
     private static final String[] DIRECTIONS = {"Up", "Right", "Down", "Left"};
 
@@ -296,9 +298,8 @@ public final class WineControlsInlineEditor {
 
         // Type
         root.addView(label(dlgCtx, "Type:"));
-        Spinner typeSpinner = spinner(dlgCtx, new String[]{"Button", "D-Pad", "Stick", "Trackpad"});
-        int typeIndex = 0;
-        for (int i = 0; i < TYPES.length; i++) if (TYPES[i] == element.getType()) typeIndex = i;
+        Spinner typeSpinner = spinner(dlgCtx, TYPE_LABELS);
+        int typeIndex = element.getType().ordinal();
         typeSpinner.setSelection(typeIndex);
         root.addView(typeSpinner);
 
@@ -307,19 +308,34 @@ public final class WineControlsInlineEditor {
         bindingsBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(bindingsBox);
 
-        // Type options (D-Pad dead zone & spacing)
+        // Type-specific options (D-Pad, Range Button, MIDI Key, Radial Menu, Button Mouse Move Mode)
         LinearLayout typeOptionsBox = new LinearLayout(dlgCtx);
         typeOptionsBox.setOrientation(LinearLayout.VERTICAL);
         root.addView(typeOptionsBox);
 
-        Runnable fillBindings = () -> {
+        // Label & Shape containers (only shown where relevant)
+        LinearLayout buttonExtrasBox = new LinearLayout(dlgCtx);
+        buttonExtrasBox.setOrientation(LinearLayout.VERTICAL);
+
+        final Runnable[] fillBindingsRef = new Runnable[1];
+        fillBindingsRef[0] = () -> {
             bindingsBox.removeAllViews();
             ControlElement.Type type = element.getType();
+            if (type == ControlElement.Type.RANGE_BUTTON || type == ControlElement.Type.MIDI_KEY) {
+                return;
+            }
             boolean directional = type == ControlElement.Type.D_PAD || type == ControlElement.Type.STICK || type == ControlElement.Type.TRACKPAD;
-            int count = directional ? 4 : Math.min(element.getBindingCount(), 2);
+            int count;
+            if (directional) count = 4;
+            else if (type == ControlElement.Type.RADIAL_MENU) count = element.getBindingCount();
+            else count = Math.min(element.getBindingCount(), 2);
+
             for (int i = 0; i < count; i++) {
                 final int index = i;
-                String title = directional ? DIRECTIONS[i] + ":" : (i == 0 ? "Key:" : "Second key (pressed together):");
+                String title;
+                if (directional) title = DIRECTIONS[i] + ":";
+                else if (type == ControlElement.Type.RADIAL_MENU) title = "Slot " + (i + 1) + ":";
+                else title = (i == 0 ? "Key:" : "Second key (pressed together):");
                 bindingsBox.addView(label(dlgCtx, title));
                 Spinner sp = spinner(dlgCtx, bindingLabels);
                 Binding current = element.getBindingAt(i);
@@ -335,7 +351,10 @@ public final class WineControlsInlineEditor {
 
         Runnable fillTypeOptions = () -> {
             typeOptionsBox.removeAllViews();
-            if (element.getType() == ControlElement.Type.D_PAD) {
+            ControlElement.Type type = element.getType();
+            buttonExtrasBox.setVisibility(type == ControlElement.Type.BUTTON ? View.VISIBLE : View.GONE);
+
+            if (type == ControlElement.Type.D_PAD) {
                 typeOptionsBox.addView(slider(dlgCtx, "Dead zone", 5, 65, Math.round(element.getDpadDeadZone() * 100), "%", v -> {
                     element.setDpadDeadZone(v / 100f);
                     onChanged.run();
@@ -353,9 +372,55 @@ public final class WineControlsInlineEditor {
                 });
                 typeOptionsBox.addView(fourWay);
             }
+            else if (type == ControlElement.Type.RANGE_BUTTON) {
+                typeOptionsBox.addView(label(dlgCtx, "Range:"));
+                ControlElement.Range[] ranges = ControlElement.Range.values();
+                Spinner rangeSpinner = spinner(dlgCtx, ControlElement.Range.names());
+                rangeSpinner.setSelection(element.getRange().ordinal());
+                rangeSpinner.setOnItemSelectedListener(new SimpleItemListener(position -> {
+                    element.setRange(ranges[position]);
+                    onChanged.run();
+                }));
+                typeOptionsBox.addView(rangeSpinner);
+
+                typeOptionsBox.addView(label(dlgCtx, "Orientation:"));
+                Spinner orientSpinner = spinner(dlgCtx, new String[]{"Horizontal", "Vertical"});
+                orientSpinner.setSelection(element.getOrientation() == 1 ? 1 : 0);
+                orientSpinner.setOnItemSelectedListener(new SimpleItemListener(position -> {
+                    element.setOrientation((byte)position);
+                    onChanged.run();
+                }));
+                typeOptionsBox.addView(orientSpinner);
+
+                typeOptionsBox.addView(slider(dlgCtx, "Columns", 1, 12, Math.max(1, element.getBindingCount()), "", v -> {
+                    element.setBindingCount(v);
+                    onChanged.run();
+                }));
+            }
+            else if (type == ControlElement.Type.MIDI_KEY) {
+                typeOptionsBox.addView(label(dlgCtx, "MIDI Note:"));
+                String[] notes = MIDIHandler.getNotes();
+                Spinner noteSpinner = spinner(dlgCtx, notes);
+                int noteIdx = 0;
+                String curNote = element.getText();
+                for (int i = 0; i < notes.length; i++) if (notes[i].equals(curNote)) { noteIdx = i; break; }
+                noteSpinner.setSelection(noteIdx);
+                noteSpinner.setOnItemSelectedListener(new SimpleItemListener(position -> {
+                    element.setText(notes[position]);
+                    onChanged.run();
+                }));
+                typeOptionsBox.addView(noteSpinner);
+            }
+            else if (type == ControlElement.Type.RADIAL_MENU) {
+                typeOptionsBox.addView(slider(dlgCtx, "Bindings count", 2, 12, Math.max(2, element.getBindingCount()), "", v -> {
+                    element.setBindingCount(v);
+                    fillBindingsRef[0].run();
+                    onChanged.run();
+                }));
+            }
         };
 
-        fillBindings.run();
+        fillBindingsRef[0].run();
         fillTypeOptions.run();
 
         typeSpinner.setOnItemSelectedListener(new SimpleItemListener(position -> {
@@ -367,13 +432,13 @@ public final class WineControlsInlineEditor {
                 element.setBindingAt(2, Binding.KEY_DOWN);
                 element.setBindingAt(3, Binding.KEY_LEFT);
             }
-            fillBindings.run();
+            fillBindingsRef[0].run();
             fillTypeOptions.run();
             onChanged.run();
         }));
 
-        // Label
-        root.addView(label(dlgCtx, "Label (empty = key name):"));
+        // Button-specific extras (Label, Shape, Toggle switch, Mouse Move Mode)
+        buttonExtrasBox.addView(label(dlgCtx, "Label (empty = key name):"));
         EditText text = new EditText(dlgCtx);
         text.setSingleLine(true);
         text.setText(element.getText());
@@ -385,10 +450,9 @@ public final class WineControlsInlineEditor {
                 onChanged.run();
             }
         });
-        root.addView(text);
+        buttonExtrasBox.addView(text);
 
-        // Shape
-        root.addView(label(dlgCtx, "Shape:"));
+        buttonExtrasBox.addView(label(dlgCtx, "Shape:"));
         ControlElement.Shape[] shapes = ControlElement.Shape.values();
         Spinner shapeSpinner = spinner(dlgCtx, ControlElement.Shape.names());
         shapeSpinner.setSelection(element.getShape().ordinal());
@@ -396,7 +460,27 @@ public final class WineControlsInlineEditor {
             element.setShape(shapes[position]);
             onChanged.run();
         }));
-        root.addView(shapeSpinner);
+        buttonExtrasBox.addView(shapeSpinner);
+
+        CheckBox toggle = new CheckBox(dlgCtx);
+        toggle.setText("Toggle switch (tap to hold, tap again to release)");
+        toggle.setChecked(element.isToggleSwitch());
+        toggle.setOnCheckedChangeListener((b, checked) -> {
+            element.setToggleSwitch(checked);
+            onChanged.run();
+        });
+        buttonExtrasBox.addView(toggle);
+
+        CheckBox mouseMove = new CheckBox(dlgCtx);
+        mouseMove.setText("Mouse move mode (drag while holding)");
+        mouseMove.setChecked(element.isMouseMoveMode());
+        mouseMove.setOnCheckedChangeListener((b, checked) -> {
+            element.setMouseMoveMode(checked);
+            onChanged.run();
+        });
+        buttonExtrasBox.addView(mouseMove);
+
+        root.addView(buttonExtrasBox);
 
         // Size & Opacity
         root.addView(slider(dlgCtx, "Size", 25, 300, Math.round(element.getScale() * 100), "%", v -> {
@@ -407,16 +491,6 @@ public final class WineControlsInlineEditor {
             element.setOpacity(v / 100f);
             onChanged.run();
         }));
-
-        // Toggle switch
-        CheckBox toggle = new CheckBox(dlgCtx);
-        toggle.setText("Toggle switch (tap to hold, tap again to release)");
-        toggle.setChecked(element.isToggleSwitch());
-        toggle.setOnCheckedChangeListener((b, checked) -> {
-            element.setToggleSwitch(checked);
-            onChanged.run();
-        });
-        root.addView(toggle);
 
         // Delete & Copy buttons
         AlertDialog[] dialog = new AlertDialog[1];
