@@ -42,6 +42,7 @@ import com.winlator.inputcontrols.ExternalController;
 import com.winlator.inputcontrols.InputControlsManager;
 import com.winlator.widget.InputControlsView;
 import com.winlator.widget.SeekBar;
+import com.winlator.winhandler.GamepadHandler;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -151,6 +152,18 @@ public class InputControlsFragment extends Fragment implements InputManager.Inpu
         SeekBar sbOverlayOpacity = view.findViewById(R.id.SBOverlayOpacity);
         sbOverlayOpacity.setOnValueChangeListener((seekBar, value) -> preferences.edit().putFloat("overlay_opacity", value / 100.0f).apply());
         sbOverlayOpacity.setValue(preferences.getFloat("overlay_opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY) * 100);
+
+        final Spinner sPreferredInputApi = view.findViewById(R.id.SPreferredInputApi);
+        sPreferredInputApi.setSelection(preferences.getInt("preferred_input_api", GamepadHandler.PreferredInputApi.AUTO.ordinal()), false);
+        sPreferredInputApi.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View v, int position, long id) {
+                preferences.edit().putInt("preferred_input_api", position).apply();
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
 
         view.findViewById(R.id.BTAddProfile).setOnClickListener((v) -> ContentDialog.prompt(context, R.string.profile_name, null, (name) -> {
             currentProfile = manager.createProfile(name);

@@ -191,6 +191,32 @@
             android:textStyle="bold"
             android:gravity="center" />
 
+        <!-- Preferred Input API Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="?attr/panelBackground"
+            android:padding="16dp"
+            android:layout_marginBottom="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/preferred_input_api"
+                android:textStyle="bold"
+                android:textSize="15sp"
+                android:textColor="?attr/colorPrimaryText"
+                android:layout_marginBottom="10dp" />
+
+            <Spinner
+                style="@style/ComboBox"
+                android:id="@+id/SPreferredInputApi"
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:entries="@array/preferred_input_api_entries" />
+        </LinearLayout>
+
         <!-- External Controllers Section -->
         <TextView
             android:layout_width="wrap_content"
