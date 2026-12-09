@@ -92,12 +92,21 @@ public class ContainersFragment extends Fragment {
 
     @Override
     public boolean onOptionsItemSelected(MenuItem menuItem) {
-        if (menuItem.getItemId() == R.id.menu_item_add) {
+        int itemId = menuItem.getItemId();
+        if (itemId == R.id.menu_item_add) {
             if (!RootFS.find(getContext()).isValid()) return false;
             FragmentManager fragmentManager = getParentFragmentManager();
             fragmentManager.beginTransaction()
                 .addToBackStack(null)
                 .replace(R.id.FLFragmentContainer, new ContainerDetailFragment())
+                .commit();
+            return true;
+        }
+        else if (itemId == R.id.menu_item_contents) {
+            FragmentManager fragmentManager = getParentFragmentManager();
+            fragmentManager.beginTransaction()
+                .addToBackStack(null)
+                .replace(R.id.FLFragmentContainer, new ContentsFragment())
                 .commit();
             return true;
         }

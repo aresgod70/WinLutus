@@ -7,4 +7,10 @@
         android:id="@+id/menu_item_add"
         android:title="@string/add"
         app:showAsAction="ifRoom" />
+    <item
+        android:icon="@drawable/icon_install"
+        android:id="@+id/menu_item_contents"
+        android:title="@string/contents"
+        app:iconTint="#FFFFFF"
+        app:showAsAction="always" />
 </menu>

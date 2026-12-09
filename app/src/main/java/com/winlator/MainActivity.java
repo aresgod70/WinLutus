@@ -214,6 +214,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     public boolean onOptionsItemSelected(MenuItem menuItem) {
         int itemId = menuItem.getItemId();
         if (itemId == R.id.menu_item_add ||
+            itemId == R.id.menu_item_contents ||
             itemId == R.id.menu_item_filter ||
             itemId == R.id.menu_item_create_shortcut ||
             itemId == R.id.menu_item_add_html5_games ||
@@ -267,8 +268,6 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             showFragment(new InputControlsFragment(selectedProfileId));
         } else if (itemId == R.id.menu_item_translator) {
             showFragment(new TranslatorFragment());
-        } else if (itemId == R.id.menu_item_contents) {
-            showFragment(new ContentsFragment());
         } else if (itemId == R.id.menu_item_settings) {
             showFragment(new SettingsFragment());
         }
