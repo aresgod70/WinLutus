@@ -1,7 +1,13 @@
 package com.winlator.xenvironment.components;
 
 import android.content.Context;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.Process;
+import android.util.Log;
 
 import com.winlator.contentdialog.AudioDriverConfigDialog;
 import com.winlator.core.EnvVars;
@@ -21,6 +27,18 @@ public class PulseAudioComponent extends EnvironmentComponent {
     private float volume = AudioDriverConfigDialog.DEFAULT_VOLUME;
     private byte performanceMode = AudioDriverConfigDialog.DEFAULT_PERFORMANCE_MODE;
     private static final Object lock = new Object();
+    private static final int ROUTE_CHANGE_DELAY = 1000;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private AudioDeviceCallback audioDeviceCallback;
+    private boolean paused = false;
+    private boolean routeChangePending = false;
+    private int sinkGeneration = 0;
+
+    static {
+        System.loadLibrary("pulsectl");
+    }
+
+    private static native boolean recreateSink(String server, String moduleArgs);
 
     public PulseAudioComponent(UnixSocketConfig socketConfig) {
         this.socketConfig = socketConfig;
@@ -32,10 +50,12 @@ public class PulseAudioComponent extends EnvironmentComponent {
             stop();
             pid = execPulseAudio();
         }
+        registerAudioDeviceCallback();
     }
 
     @Override
     public void stop() {
+        unregisterAudioDeviceCallback();
         synchronized (lock) {
             if (pid != -1) {
                 Process.killProcess(pid);
@@ -60,6 +80,68 @@ public class PulseAudioComponent extends EnvironmentComponent {
         this.performanceMode = (byte)performanceMode;
     }
 
+    private String getSinkArgs(String sinkName) {
+        return "sink_name="+sinkName+" volume="+volume+" performance_mode="+performanceMode;
+    }
+
+    /* AAudio disconnects the sink's stream when the output route changes (Bluetooth,
+     * USB or wired headset) and a disconnected stream can't be restarted, so the
+     * sink is recreated on the new route. */
+    private void registerAudioDeviceCallback() {
+        AudioManager audioManager = (AudioManager)environment.getContext().getSystemService(Context.AUDIO_SERVICE);
+        if (audioManager == null || audioDeviceCallback != null) return;
+
+        audioDeviceCallback = new AudioDeviceCallback() {
+            private boolean initial = true;
+
+            @Override
+            public void onAudioDevicesAdded(AudioDeviceInfo[] devices) {
+                /* The first call lists the devices present at registration. */
+                if (initial) {
+                    initial = false;
+                    return;
+                }
+                if (hasOutputDevice(devices)) scheduleSinkRecreation();
+            }
+
+            @Override
+            public void onAudioDevicesRemoved(AudioDeviceInfo[] devices) {
+                if (hasOutputDevice(devices)) scheduleSinkRecreation();
+            }
+        };
+        audioManager.registerAudioDeviceCallback(audioDeviceCallback, handler);
+    }
+
+    private void unregisterAudioDeviceCallback() {
+        handler.removeCallbacksAndMessages(null);
+        if (audioDeviceCallback == null) return;
+        AudioManager audioManager = (AudioManager)environment.getContext().getSystemService(Context.AUDIO_SERVICE);
+        if (audioManager != null) audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
+        audioDeviceCallback = null;
+    }
+
+    private static boolean hasOutputDevice(AudioDeviceInfo[] devices) {
+        for (AudioDeviceInfo device : devices) {
+            if (device.isSink()) return true;
+        }
+        return false;
+    }
+
+    private void scheduleSinkRecreation() {
+        handler.removeCallbacksAndMessages(null);
+        handler.postDelayed(() -> {
+            if (paused) {
+                routeChangePending = true;
+                return;
+            }
+            final String sinkArgs = getSinkArgs("AAudioSink_"+(++sinkGeneration));
+            final String server = "unix:"+socketConfig.path;
+            new Thread(() -> {
+                if (pid != -1 && !recreateSink(server, sinkArgs)) Log.w("PulseAudioComponent", "Failed to recreate the AAudio sink");
+            }).start();
+        }, ROUTE_CHANGE_DELAY);
+    }
+
     private int execPulseAudio() {
         Context context = environment.getContext();
         String nativeLibraryDir = context.getApplicationInfo().nativeLibraryDir;
@@ -72,7 +154,7 @@ public class PulseAudioComponent extends EnvironmentComponent {
         File configFile = new File(workingDir, "default.pa");
         FileUtils.writeString(configFile, String.join("\n",
             "load-module module-native-protocol-unix auth-anonymous=1 auth-cookie-enabled=0 socket=\""+socketConfig.path+"\"",
-            "load-module module-aaudio-sink volume="+volume+" performance_mode="+performanceMode,
+            "load-module module-aaudio-sink "+getSinkArgs("AAudioSink"),
             "set-default-sink AAudioSink"
         ));
 
@@ -102,6 +184,7 @@ public class PulseAudioComponent extends EnvironmentComponent {
 
         synchronized (lock) {
             if (pid != -1) ProcessHelper.suspendProcess(pid);
+            paused = true;
         }
     }
 
@@ -113,6 +196,11 @@ public class PulseAudioComponent extends EnvironmentComponent {
 
         synchronized (lock) {
             if (pid != -1) ProcessHelper.resumeProcess(pid);
+            paused = false;
+        }
+        if (routeChangePending) {
+            routeChangePending = false;
+            scheduleSinkRecreation();
         }
     }
 
