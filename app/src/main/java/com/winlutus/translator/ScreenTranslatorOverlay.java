@@ -370,7 +370,7 @@ public final class ScreenTranslatorOverlay {
             Toast.makeText(activity, "Translation context cleared", Toast.LENGTH_SHORT).show();
         });
 
-        btnClose = makePillButton("×");
+        btnClose = makePillButton("Close");
         btnClose.setOnClickListener(v -> hide());
 
         menuGroup.addView(btnTranslate);

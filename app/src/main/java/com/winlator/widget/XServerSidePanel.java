@@ -319,8 +319,8 @@ public final class XServerSidePanel extends FrameLayout {
         Context ctx = getContext();
         contentContainer.addView(makeTitle("Tools"));
 
-        contentContainer.addView(makeActionButton(ctx.getString(R.string.task_manager), host::onOpenTaskManager));
         contentContainer.addView(makeActionButton(ctx.getString(R.string.active_windows), host::onOpenActiveWindows));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.task_manager), host::onOpenTaskManager));
         if (host.isLogsEnabled()) {
             contentContainer.addView(makeActionButton(ctx.getString(R.string.logs), host::onOpenLogs));
         }
