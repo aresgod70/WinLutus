@@ -46,6 +46,7 @@ public class TaskManagerDialog extends ContentDialog implements OnGetProcessInfo
     private final Panel cpuPanel;
     private final Panel memoryPanel;
     private final Panel batteryPanel;
+    private final ArrayList<ProcessInfo> collectedProcesses = new ArrayList<>();
 
     private static class BatteryInfo {
         private int temperature;
@@ -242,38 +243,49 @@ public class TaskManagerDialog extends ContentDialog implements OnGetProcessInfo
                 setBottomBarText(activity.getString(R.string.processes)+": " + numProcesses);
 
                 if (numProcesses == 0) {
+                    collectedProcesses.clear();
                     container.removeAllViews();
                     findViewById(R.id.TVEmptyText).setVisibility(View.VISIBLE);
                     return;
                 }
 
-                findViewById(R.id.TVEmptyText).setVisibility(View.GONE);
+                if (index == 0) collectedProcesses.clear();
+                if (processInfo != null) collectedProcesses.add(processInfo);
 
-                int childCount = container.getChildCount();
-                View itemView = index < childCount ? container.getChildAt(index) : inflater.inflate(R.layout.process_info_list_item, container, false);
-                ((TextView)itemView.findViewById(R.id.TVName)).setText(processInfo.name+(processInfo.wow64Process ? " *32" : ""));
-                ((TextView)itemView.findViewById(R.id.TVPID)).setText(String.valueOf(processInfo.pid));
-                ((TextView)itemView.findViewById(R.id.TVMemoryUsage)).setText(processInfo.getFormattedMemoryUsage());
-                itemView.findViewById(R.id.BTMenu).setOnClickListener((v) -> showListItemMenu(v, processInfo));
+                if (index < numProcesses - 1) return;
+
+                findViewById(R.id.TVEmptyText).setVisibility(View.GONE);
+                collectedProcesses.sort((a, b) -> Integer.compare(b.pid, a.pid));
 
                 XServer xServer = activity.getXServer();
-                Window window;
+                int count = collectedProcesses.size();
+                for (int i = 0; i < count; i++) {
+                    final ProcessInfo info = collectedProcesses.get(i);
+                    int childCount = container.getChildCount();
+                    View itemView = i < childCount ? container.getChildAt(i) : inflater.inflate(R.layout.process_info_list_item, container, false);
+                    ((TextView)itemView.findViewById(R.id.TVName)).setText(info.name+(info.wow64Process ? " *32" : ""));
+                    ((TextView)itemView.findViewById(R.id.TVPID)).setText(String.valueOf(info.pid));
+                    ((TextView)itemView.findViewById(R.id.TVMemoryUsage)).setText(info.getFormattedMemoryUsage());
+                    itemView.findViewById(R.id.BTMenu).setOnClickListener((v) -> showListItemMenu(v, info));
 
-                try (XLock xlock = xServer.lock(XServer.Lockable.WINDOW_MANAGER)) {
-                    window = xServer.windowManager.findWindowWithProcessId(processInfo.pid);
+                    Window window;
+                    try (XLock xlock = xServer.lock(XServer.Lockable.WINDOW_MANAGER)) {
+                        window = xServer.windowManager.findWindowWithProcessId(info.pid);
+                    }
+
+                    ImageView ivIcon = itemView.findViewById(R.id.IVIcon);
+                    ivIcon.setImageResource(R.drawable.taskmgr_process);
+                    if (window != null) {
+                        Bitmap icon = xServer.pixmapManager.getWindowIcon(window);
+                        if (icon != null) ivIcon.setImageBitmap(icon);
+                    }
+
+                    if (i >= childCount) container.addView(itemView);
                 }
 
-                ImageView ivIcon = itemView.findViewById(R.id.IVIcon);
-                ivIcon.setImageResource(R.drawable.taskmgr_process);
-                if (window != null) {
-                    Bitmap icon = xServer.pixmapManager.getWindowIcon(window);
-                    if (icon != null) ivIcon.setImageBitmap(icon);
-                }
-
-                if (index >= childCount) container.addView(itemView);
-
-                if (index == numProcesses-1 && childCount > numProcesses) {
-                    for (int i = childCount-1; i >= numProcesses; i--) container.removeViewAt(i);
+                int childCount = container.getChildCount();
+                if (childCount > count) {
+                    for (int i = childCount - 1; i >= count; i--) container.removeViewAt(i);
                 }
             }
         });
