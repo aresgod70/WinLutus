@@ -1,0 +1,76 @@
+# Files in rootfs.tzst that nothing loads at run time (see trim_rootfs.py).
+# Checked 2026-12-10 against what Wine, box64, the graphics drivers,
+# rootfs_patches and WinLutus itself load.
+
+# build leftovers: static libraries, headers, pkg-config, tests, manuals
+usr/lib/*.a
+usr/lib/*.la
+usr/include/
+usr/lib/pkgconfig/
+usr/share/pkgconfig/
+usr/libexec/installed-tests/
+usr/share/installed-tests/
+usr/share/man/
+# locale sources, only localedef reads them
+usr/share/i18n/
+
+# programs: WinLutus runs only box64 and Wine; keep the shell (bash had no
+# readline/ncurses/iconv, so it never ran)
+usr/bin/*
+!usr/bin/dash
+!usr/bin/sh
+
+# MangoHud is no longer offered
+usr/lib/mangohud/
+usr/share/vulkan/implicit_layer.d/MangoHud*
+
+# libraries nothing needs (Wine is built without udev and usb)
+usr/lib/libudev.so*
+usr/lib/libcap.so*
+usr/lib/libusb-1.0.so*
+# the UVC webcam plugin is the only user of libgudev and libusb
+usr/lib/gstreamer-1.0/libgstuvch264.so
+usr/lib/libgudev-1.0.so*
+usr/lib/libjson-glib-1.0.so*
+usr/lib/libgirepository-2.0.so*
+usr/lib/libcairo-script-interpreter.so*
+usr/lib/libgstcuda-1.0.so*
+usr/lib/libgstwebrtc-1.0.so*
+usr/lib/libgstplay-1.0.so*
+usr/lib/libgstplayer-1.0.so*
+usr/lib/libgsttranscoder-1.0.so*
+usr/lib/libgstcodecs-1.0.so*
+usr/lib/libgstadaptivedemux-1.0.so*
+usr/lib/libgsturidownloader-1.0.so*
+usr/lib/libgstisoff-1.0.so*
+usr/lib/libgstanalytics-1.0.so*
+usr/lib/libgstbadaudio-1.0.so*
+usr/lib/libmpeg2convert.so*
+usr/lib/libsyn123.so*
+usr/lib/libout123.so*
+usr/lib/libatopology.so*
+usr/lib/libgnutls-openssl.so*
+usr/lib/libgnutlsxx.so*
+usr/lib/libkadm5clnt_mit.so*
+usr/lib/libdrm_nouveau.so*
+usr/lib/libdrm_radeon.so*
+usr/lib/libdrm_etnaviv.so*
+usr/lib/liborc-test-0.4.so*
+usr/lib/libc_malloc_debug.so*
+usr/lib/libmemusage.so
+usr/lib/libpcprofile.so
+usr/lib/getconf/
+# old copies; libdrm.so.2 and libdrm_freedreno.so.1 point to the 124 versions
+usr/lib/libdrm.so.2.4.0
+usr/lib/libdrm.so.2.123.0
+usr/lib/libdrm_freedreno.so.1.0.0
+
+# Wine tools for building programs, not for running them
+opt/x86_64-wine/bin/widl
+opt/x86_64-wine/bin/winebuild
+opt/x86_64-wine/bin/winedump
+opt/x86_64-wine/bin/winegcc
+opt/x86_64-wine/bin/wmc
+opt/x86_64-wine/bin/wrc
+opt/x86_64-wine/bin/winemaker
+opt/x86_64-wine/bin/function_grep.pl

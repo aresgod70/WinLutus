@@ -469,13 +469,12 @@ public class ContainerDetailFragment extends Fragment {
             container.putExtra("useEGL", useEGL ? "y" : "n");
         }
 
-        String envVars = envVarsView.getEnvVars();
-        if (graphicsDriver.startsWith(GraphicsDrivers.VORTEK)) {
-            EnvVars env = new EnvVars(envVars);
-            env.put("MANGOHUD", "0");
-            envVars = env.toString();
-        }
-        container.setEnvVars(envVars);
+        /* MangoHud is no longer shipped: drop its variables from older containers */
+        EnvVars env = new EnvVars(envVarsView.getEnvVars());
+        env.remove("MANGOHUD");
+        env.remove("MANGOHUD_CONFIG");
+        env.remove("MANGOHUD_CONFIGFILE");
+        container.setEnvVars(env.toString());
 
         container.setCPUList(cpuListView.getCheckedCPUListAsString());
         container.setCPUListWoW64(cpuListViewWoW64.getCheckedCPUListAsString());

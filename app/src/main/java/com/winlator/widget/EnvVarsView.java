@@ -52,8 +52,6 @@ public class EnvVarsView extends FrameLayout {
         {"LIBGL_ALWAYS_SOFTWARE", "CHECKBOX", "0", "1"},
         {"BOX64_MMAP32", "CHECKBOX", "0", "1"},
         {"DRAW_USE_LLVM", "CHECKBOX", "0", "1"},
-        {"MANGOHUD", "CHECKBOX", "0", "1"},
-        {"MANGOHUD_CONFIGFILE", "TEXT"},
         {"MESA_EXTENSION_MAX_YEAR", "SELECT", "2001", "2003", "2008", "2015", "2025"},
         {"PULSE_LATENCY_MSEC", "NUMBER"},
     };
