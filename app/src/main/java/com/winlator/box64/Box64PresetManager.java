@@ -41,14 +41,13 @@ public abstract class Box64PresetManager {
             envVars.put("BOX64_DYNAREC_WAIT", "1");
             envVars.put("BOX64_DYNAREC_NATIVEFLAGS", "0");
         }
-        else if (id.equals(Box64Preset.INTERMEDIATE) || id.equals(Box64Preset.RPGMAKER)) {
+        else if (id.equals(Box64Preset.INTERMEDIATE)) {
             envVars.put("BOX64_DYNAREC_SAFEFLAGS", "2");
             envVars.put("BOX64_DYNAREC_FASTNAN", "1");
             envVars.put("BOX64_DYNAREC_FASTROUND", "0");
             envVars.put("BOX64_DYNAREC_X87DOUBLE", "1");
             envVars.put("BOX64_DYNAREC_BIGBLOCK", "2");
-            // NW.js (RPG Maker MV/MZ) freezes without x86 memory ordering
-            envVars.put("BOX64_DYNAREC_STRONGMEM", id.equals(Box64Preset.RPGMAKER) ? "1" : "0");
+            envVars.put("BOX64_DYNAREC_STRONGMEM", "0");
             envVars.put("BOX64_DYNAREC_FORWARD", "128");
             envVars.put("BOX64_DYNAREC_CALLRET", "0");
             envVars.put("BOX64_DYNAREC_WAIT", "1");
@@ -100,7 +99,6 @@ public abstract class Box64PresetManager {
         presets.add(new Box64Preset(Box64Preset.CONSERVATIVE, context.getString(R.string.conservative)));
         presets.add(new Box64Preset(Box64Preset.INTERMEDIATE, context.getString(R.string.intermediate)));
         presets.add(new Box64Preset(Box64Preset.PERFORMANCE, context.getString(R.string.performance)));
-        presets.add(new Box64Preset(Box64Preset.RPGMAKER, context.getString(R.string.rpgmaker)));
         presets.add(new Box64Preset(Box64Preset.UNITY, context.getString(R.string.unity)));
         for (String[] preset : customPresetsIterator(context)) presets.add(new Box64Preset(preset[0], preset[1]));
         return presets;
