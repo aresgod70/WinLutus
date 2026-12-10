@@ -408,13 +408,14 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         }
     }
 
-    private void collectExistingShortcutExePaths(Shortcut folder, HashSet<String> outExePaths, HashSet<String> outGameDirs) {
+    private void collectExistingShortcutExePaths(Container targetContainer, Shortcut folder, HashSet<String> outExePaths, HashSet<String> outGameDirs) {
         ArrayList<Shortcut> list = manager.loadShortcuts(folder);
         for (Shortcut s : list) {
             if (s.file.isDirectory()) {
-                collectExistingShortcutExePaths(s, outExePaths, outGameDirs);
+                collectExistingShortcutExePaths(targetContainer, s, outExePaths, outGameDirs);
             }
             else if (s.path != null && !s.path.isEmpty() && s.container != null) {
+                if (targetContainer != null && s.container.id != targetContainer.id) continue;
                 String unixPath = WineUtils.dosToUnixPath(s.path, s.container);
                 if ((unixPath == null || unixPath.isEmpty()) && s.path.startsWith("/")) {
                     unixPath = s.path;
@@ -446,7 +447,7 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         File root = new File(path);
         final HashSet<String> existingExes = new HashSet<>();
         final HashSet<String> existingDirs = new HashSet<>();
-        collectExistingShortcutExePaths(null, existingExes, existingDirs);
+        collectExistingShortcutExePaths(container, null, existingExes, existingDirs);
 
         List<GameFolderScanner.Candidate> scanned = GameFolderScanner.scan(root, existingExes);
         if (scanned.isEmpty()) {
@@ -656,7 +657,7 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
 
         HashSet<String> existingExes = new HashSet<>();
         HashSet<String> existingDirs = new HashSet<>();
-        collectExistingShortcutExePaths(null, existingExes, existingDirs);
+        collectExistingShortcutExePaths(container, null, existingExes, existingDirs);
         if (existingExes.contains(canonicalPath(exeFile)) || existingDirs.contains(canonicalPath(gameFolder))) {
             AppUtils.showToast(activity, R.string.html5_games_already_added);
             return;
