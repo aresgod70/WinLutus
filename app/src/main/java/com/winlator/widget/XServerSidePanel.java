@@ -121,9 +121,9 @@ public final class XServerSidePanel extends FrameLayout {
         rail.setGravity(Gravity.CENTER_HORIZONTAL);
         rail.setPadding(dp(6), dp(12), dp(6), dp(12));
 
-        // Flexible spacer at top pushes icons to bottom-to-top order
-        View spacer = new View(context);
-        rail.addView(spacer, new LinearLayout.LayoutParams(1, 0, 1f));
+        // Top flexible spacer + bottom flexible spacer center the tab icons while pinning Exit at the bottom
+        View spacerTop = new View(context);
+        rail.addView(spacerTop, new LinearLayout.LayoutParams(1, 0, 1f));
 
         railButtons[TAB_TOOLS] = makeRailButton(R.drawable.icon_settings, 0xFFE6E9EF, () -> selectTab(TAB_TOOLS));
         railButtons[TAB_HUD] = makeRailButton(R.drawable.icon_hud, 0xFFE6E9EF, () -> selectTab(TAB_HUD));
@@ -136,6 +136,9 @@ public final class XServerSidePanel extends FrameLayout {
         rail.addView(railButtons[TAB_PROFILE]);
         rail.addView(railButtons[TAB_CONTROLS]);
         rail.addView(railButtons[TAB_SCREEN]);
+
+        View spacerBottom = new View(context);
+        rail.addView(spacerBottom, new LinearLayout.LayoutParams(1, 0, 1f));
 
         View railDivider = new View(context);
         railDivider.setBackgroundColor(0xFF262C36);
