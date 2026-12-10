@@ -76,6 +76,15 @@ public class WindowManager extends XResourceManager {
         return null;
     }
 
+    public ArrayList<Window> findWindowsWithProcessId(int processId) {
+        ArrayList<Window> result = new ArrayList<>();
+        for (int i = 0; i < windows.size(); i++) {
+            Window window = windows.valueAt(i);
+            if (window != null && window.getProcessId() == processId) result.add(window);
+        }
+        return result;
+    }
+
     public void destroyWindow(int id) {
         Window window = getWindow(id);
         if (window != null && rootWindow.id != id) {

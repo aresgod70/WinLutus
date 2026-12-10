@@ -268,17 +268,18 @@ public class TaskManagerDialog extends ContentDialog implements OnGetProcessInfo
                     ((TextView)itemView.findViewById(R.id.TVMemoryUsage)).setText(info.getFormattedMemoryUsage());
                     itemView.findViewById(R.id.BTMenu).setOnClickListener((v) -> showListItemMenu(v, info));
 
-                    Window window;
+                    Bitmap icon = null;
                     try (XLock xlock = xServer.lock(XServer.Lockable.WINDOW_MANAGER)) {
-                        window = xServer.windowManager.findWindowWithProcessId(info.pid);
+                        ArrayList<Window> pidWindows = xServer.windowManager.findWindowsWithProcessId(info.pid);
+                        for (Window w : pidWindows) {
+                            icon = xServer.pixmapManager.getWindowIcon(w);
+                            if (icon != null) break;
+                        }
                     }
 
                     ImageView ivIcon = itemView.findViewById(R.id.IVIcon);
                     ivIcon.setImageResource(R.drawable.taskmgr_process);
-                    if (window != null) {
-                        Bitmap icon = xServer.pixmapManager.getWindowIcon(window);
-                        if (icon != null) ivIcon.setImageBitmap(icon);
-                    }
+                    if (icon != null) ivIcon.setImageBitmap(icon);
 
                     if (i >= childCount) container.addView(itemView);
                 }
