@@ -19,11 +19,11 @@ public class AboutDialog extends ContentDialog {
             final PackageInfo pInfo = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
 
             TextView tvWebpage = findViewById(R.id.TVWebpage);
-            tvWebpage.setText(Html.fromHtml("<a href=\"https://github.com/aresgod70/WinLutus\">aresgod70/WinLutus</a>", Html.FROM_HTML_MODE_LEGACY));
+            tvWebpage.setText(Html.fromHtml("<a href=\"https://github.com/aresgod70/WinLutus\">AresGod70/WinLutus</a>", Html.FROM_HTML_MODE_LEGACY));
             tvWebpage.setMovementMethod(LinkMovementMethod.getInstance());
 
             TextView tvModifiedBy = findViewById(R.id.TVModifiedBy);
-            tvModifiedBy.setText(Html.fromHtml("aresgod70 (<a href=\"https://github.com/aresgod70\">github.com/aresgod70</a>)", Html.FROM_HTML_MODE_LEGACY));
+            tvModifiedBy.setText(Html.fromHtml("AresGod70 (<a href=\"https://github.com/aresgod70\">github.com/aresgod70</a>)", Html.FROM_HTML_MODE_LEGACY));
             tvModifiedBy.setMovementMethod(LinkMovementMethod.getInstance());
 
             ((TextView)findViewById(R.id.TVAppVersion)).setText(context.getString(R.string.version)+" "+pInfo.versionName);
@@ -38,12 +38,10 @@ public class AboutDialog extends ContentDialog {
                 "FEX (<a href=\"https://github.com/FEX-Emu\">FEX-Emu</a>)",
                 "Mesa: Turnip/Zink/VirGL (<a href=\"https://www.mesa3d.org\">mesa3d.org</a>)",
                 "Nightly Turnip (<a href=\"https://github.com/The412Banner/Banners-Turnip\">The412Banner</a>)",
-                "turnip_mrpurple_T29 (<a href=\"https://github.com/MrPurple666/purple-turnip/releases\">MrPurple666</a>)",
                 "DXVK (<a href=\"https://github.com/doitsujin/dxvk\">doitsujin</a>)",
                 "VKD3D (<a href=\"https://gitlab.winehq.org/wine/vkd3d\">WineHQ</a>)",
                 "GPLAsync patch (<a href=\"https://gitlab.com/Ph42oN\">Ph42oN</a>)",
                 "Sarek (<a href=\"https://github.com/pythonlover02\">pythonlover02</a>)",
-                "Nightly component builds (<a href=\"https://github.com/Xnick417x/winlator-nightly-wcp\">Xnick417x</a>)",
                 "Pre Regression (<a href=\"https://github.com/Arihany/WinlatorWCPHub\">Arihany</a>)",
                 "GLIBC Patches (<a href=\"https://github.com/termux-pacman/glibc-packages\">Termux Pacman</a>)",
                 "CNC DDraw (<a href=\"https://github.com/FunkyFr3sh/cnc-ddraw\">FunkyFr3sh</a>)",
