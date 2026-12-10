@@ -7,11 +7,14 @@ ending in / drops that folder and everything in it, a line starting with !
 keeps a path an earlier pattern would drop). Symbolic links whose
 target was dropped go too. Programs in opt/x86_64-wine/bin that still have
 their symbols are stripped. Everything else is copied as it is, owners and
-modes included.
+modes included. Before the trimmed rootfs replaces the old one, every
+ARM64 library and program in it and in the other native assets (graphics
+drivers, rootfs_patches, box64, mkxp) must still find the libraries it
+needs; if one doesn't, nothing is replaced.
 
 usage: trim_rootfs.py rootfs.tzst [--dry-run]
 """
-import argparse, fnmatch, io, os, posixpath, subprocess, sys, tarfile, tempfile
+import argparse, fnmatch, glob, io, os, posixpath, re, shutil, subprocess, sys, tarfile, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STRIP_DIR = 'opt/x86_64-wine/bin/'
@@ -41,6 +44,42 @@ def strip_elf(data):
         with open(t.name, 'rb') as f: return f.read()
     finally:
         os.remove(t.name)
+
+ASSETS = os.path.join(HERE, '..', 'app', 'src', 'main', 'assets')
+OTHER_ASSETS = ['graphics_driver/*.tzst', 'rootfs_patches.tzst', 'box64/*.tzst', 'mkxp_ruby.tzst']
+
+def needed(path):
+    out = subprocess.run(['readelf', '-hdW', path], capture_output=True, text=True).stdout
+    if 'AArch64' not in out: return []
+    return re.findall(r'\(NEEDED\).*\[(.*?)\]', out)
+
+def missing_libraries(rootfs):
+    """the libraries that ARM64 files in rootfs or in the other assets need but can't find"""
+    tmp = tempfile.mkdtemp()
+    try:
+        names, problems = set(), []
+        trees = [('rootfs', rootfs)] + [(os.path.relpath(f, ASSETS), f) for g in OTHER_ASSETS
+                                        for f in sorted(glob.glob(os.path.join(ASSETS, g)))]
+        for i, (label, archive) in enumerate(trees):
+            d = os.path.join(tmp, str(i))
+            os.makedirs(d)
+            subprocess.run('zstd -dcq "%s" | tar -x -C "%s"' % (archive, d), shell=True, check=True)
+            for dp, _, fs in os.walk(d):
+                names.update(fs)
+        for i, (label, _) in enumerate(trees):
+            d = os.path.join(tmp, str(i))
+            for dp, _, fs in os.walk(d):
+                for f in fs:
+                    p = os.path.join(dp, f)
+                    if os.path.islink(p) or not os.path.isfile(p): continue
+                    with open(p, 'rb') as h:
+                        if h.read(4) != b'\x7fELF': continue
+                    for n in needed(p):
+                        if n not in names and not n.startswith('ld-linux'):
+                            problems.append('%s: %s needs %s' % (label, os.path.relpath(p, d), n))
+        return problems
+    finally:
+        shutil.rmtree(tmp)
 
 def main():
     ap = argparse.ArgumentParser()
@@ -93,6 +132,10 @@ def main():
         if src.wait() or dst.wait():
             os.remove(out_path)
             sys.exit('zstd failed on ' + a.rootfs)
+    problems = missing_libraries(out_path)
+    if problems:
+        os.remove(out_path)
+        sys.exit('not replaced, libraries would be missing:\n  ' + '\n  '.join(problems))
     os.replace(out_path, a.rootfs)
     print('stripped %d programs' % stripped)
 

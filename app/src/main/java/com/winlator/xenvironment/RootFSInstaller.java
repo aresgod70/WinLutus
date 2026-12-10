@@ -26,7 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
 public abstract class RootFSInstaller {
-    public static final byte LATEST_VERSION = 29; // TODO increment it on rootfs update
+    public static final byte LATEST_VERSION = 30; // TODO increment it on rootfs update
     public static final byte UPDATE_WINEPREFIX_VERSION = 21; // set it if main wine version change
     public static final String FILENAME = "rootfs.tzst";
     /* The built-in Wine (/opt/x86_64-wine) comes apart from the rootfs (tools/pack_wine.py makes

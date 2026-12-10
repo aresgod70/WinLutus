@@ -24,9 +24,11 @@ usr/bin/*
 usr/lib/mangohud/
 usr/share/vulkan/implicit_layer.d/MangoHud*
 
-# libraries nothing needs (Wine is built without udev and usb)
-usr/lib/libudev.so*
-usr/lib/libcap.so*
+# libraries nothing needs (Wine is built without usb)
+# only the extra copies: Turnip needs libudev.so.1, which needs libcap.so.2
+usr/lib/libudev.so
+usr/lib/libudev.so.1.7.8
+usr/lib/libcap.so.2.66
 usr/lib/libusb-1.0.so*
 # the UVC webcam plugin is the only user of libgudev and libusb
 usr/lib/gstreamer-1.0/libgstuvch264.so
