@@ -296,8 +296,7 @@ public class TaskManagerDialog extends ContentDialog implements OnGetProcessInfo
             popupMenuItems.add("CPU"+i+": "+CPUStatus.formatClockSpeed(clockSpeeds[i])+"/"+CPUStatus.formatClockSpeed(currentMaxClockSpeed));
         }
 
-        float avgClockSpeed = totalClockSpeed / clockSpeeds.length;
-        byte cpuUsagePercent = (byte)((avgClockSpeed / maxClockSpeed) * 100.0f);
+        int cpuUsagePercent = CPUStatus.getCpuUsagePercent();
 
         cpuPanel.setTitle("CPU ("+cpuUsagePercent+"%)");
         cpuPanel.setTextAt(0, CPUStatus.formatClockSpeed(selectedClockSpeed));
@@ -310,7 +309,7 @@ public class TaskManagerDialog extends ContentDialog implements OnGetProcessInfo
         ActivityManager.MemoryInfo memoryInfo = new ActivityManager.MemoryInfo();
         activityManager.getMemoryInfo(memoryInfo);
         long usedMem = memoryInfo.totalMem - memoryInfo.availMem;
-        byte memUsagePercent = (byte)(((double)usedMem / memoryInfo.totalMem) * 100.0f);
+        int memUsagePercent = memoryInfo.totalMem > 0 ? (int)Math.round(((double)usedMem / memoryInfo.totalMem) * 100.0) : 0;
 
         memoryPanel.setTitle(activity.getString(R.string.memory)+" ("+memUsagePercent+"%)");
         memoryPanel.setTextAt(0, StringUtils.formatBytes(usedMem, false)+"/"+StringUtils.formatBytes(memoryInfo.totalMem));
@@ -318,9 +317,12 @@ public class TaskManagerDialog extends ContentDialog implements OnGetProcessInfo
 
     private void updateBatteryPanel() {
         int currentMicroamperes = BatteryUtils.getCurrentMicroamperes(activity);
+        boolean dualCell = androidx.preference.PreferenceManager.getDefaultSharedPreferences(activity)
+            .getBoolean(com.winlator.widget.PerformanceHudView.PREF_DUAL_CELL, false);
+        float power = BatteryUtils.computePower(currentMicroamperes, batteryInfo.voltage) * (dualCell ? 2f : 1f);
 
         batteryPanel.setTitle(activity.getString(R.string.battery)+" ("+batteryInfo.level+"%)");
-        batteryPanel.setTextAt(0, String.format(Locale.ENGLISH, "%.2f", BatteryUtils.computePower(currentMicroamperes, batteryInfo.voltage))+" W");
+        batteryPanel.setTextAt(0, String.format(Locale.ENGLISH, "%.2f", power)+" W");
         batteryPanel.setTextAt(1, batteryInfo.temperature+"ºC");
 
         ArrayList<String> popupMenuItems = new ArrayList<>();

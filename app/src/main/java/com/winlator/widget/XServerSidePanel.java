@@ -125,17 +125,17 @@ public final class XServerSidePanel extends FrameLayout {
         View spacerTop = new View(context);
         rail.addView(spacerTop, new LinearLayout.LayoutParams(1, 0, 1f));
 
-        railButtons[TAB_TOOLS] = makeRailButton(R.drawable.icon_settings, 0xFFE6E9EF, () -> selectTab(TAB_TOOLS));
-        railButtons[TAB_HUD] = makeRailButton(R.drawable.icon_hud, 0xFFE6E9EF, () -> selectTab(TAB_HUD));
-        railButtons[TAB_PROFILE] = makeRailButton(R.drawable.icon_action_bar_list, 0xFFE6E9EF, () -> selectTab(TAB_PROFILE));
-        railButtons[TAB_CONTROLS] = makeRailButton(R.drawable.icon_input_controls, 0xFFE6E9EF, () -> selectTab(TAB_CONTROLS));
         railButtons[TAB_SCREEN] = makeRailButton(R.drawable.icon_fullscreen, 0xFFE6E9EF, () -> selectTab(TAB_SCREEN));
+        railButtons[TAB_CONTROLS] = makeRailButton(R.drawable.icon_input_controls, 0xFFE6E9EF, () -> selectTab(TAB_CONTROLS));
+        railButtons[TAB_PROFILE] = makeRailButton(R.drawable.icon_action_bar_list, 0xFFE6E9EF, () -> selectTab(TAB_PROFILE));
+        railButtons[TAB_HUD] = makeRailButton(R.drawable.icon_hud, 0xFFE6E9EF, () -> selectTab(TAB_HUD));
+        railButtons[TAB_TOOLS] = makeRailButton(R.drawable.icon_settings, 0xFFE6E9EF, () -> selectTab(TAB_TOOLS));
 
-        rail.addView(railButtons[TAB_TOOLS]);
-        rail.addView(railButtons[TAB_HUD]);
-        rail.addView(railButtons[TAB_PROFILE]);
-        rail.addView(railButtons[TAB_CONTROLS]);
         rail.addView(railButtons[TAB_SCREEN]);
+        rail.addView(railButtons[TAB_CONTROLS]);
+        rail.addView(railButtons[TAB_PROFILE]);
+        rail.addView(railButtons[TAB_HUD]);
+        rail.addView(railButtons[TAB_TOOLS]);
 
         View spacerBottom = new View(context);
         rail.addView(spacerBottom, new LinearLayout.LayoutParams(1, 0, 1f));

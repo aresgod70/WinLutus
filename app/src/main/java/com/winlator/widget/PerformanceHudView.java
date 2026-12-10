@@ -27,6 +27,7 @@ import android.widget.TextView;
 
 import androidx.preference.PreferenceManager;
 
+import com.winlator.core.BatteryUtils;
 import com.winlator.core.CPUStatus;
 import com.winlator.math.Mathf;
 
@@ -78,11 +79,6 @@ public final class PerformanceHudView extends FrameLayout {
     private float currentFps = 0f;
     private String rendererName = "Vulkan";
     private String gpuName = "";
-    private long prevCpuTotal = 0;
-    private long prevCpuIdle = 0;
-    private int cachedCpuUsage = 0;
-    private String cachedThermalPath = null;
-    private boolean thermalSearched = false;
 
     private final Runnable pollTask = new Runnable() {
         @Override
@@ -319,7 +315,7 @@ public final class PerformanceHudView extends FrameLayout {
             float watts = readPowerWatts(batIntent, dualCell);
             SpannableStringBuilder s = new SpannableStringBuilder();
             appendColored(s, "PWR ", 0xFFE5A04B);
-            appendColored(s, String.format(Locale.ENGLISH, "%.1fW", watts), Color.WHITE);
+            appendColored(s, String.format(Locale.ENGLISH, "%.2fW", watts), Color.WHITE);
             segments.add(s);
         }
 
@@ -419,107 +415,22 @@ public final class PerformanceHudView extends FrameLayout {
     }
 
     private int readCpuUsage() {
-        String line = readFirstLine("/proc/stat");
-        if (line != null && line.startsWith("cpu ")) {
-            String[] parts = line.trim().split("\\s+");
-            if (parts.length >= 5) {
-                try {
-                    long user = Long.parseLong(parts[1]);
-                    long nice = Long.parseLong(parts[2]);
-                    long sys = Long.parseLong(parts[3]);
-                    long idle = Long.parseLong(parts[4]);
-                    long iowait = parts.length > 5 ? Long.parseLong(parts[5]) : 0;
-                    long irq = parts.length > 6 ? Long.parseLong(parts[6]) : 0;
-                    long softirq = parts.length > 7 ? Long.parseLong(parts[7]) : 0;
-                    long total = user + nice + sys + idle + iowait + irq + softirq;
-                    long idleAll = idle + iowait;
-                    if (prevCpuTotal > 0 && total > prevCpuTotal) {
-                        long dt = total - prevCpuTotal;
-                        long di = idleAll - prevCpuIdle;
-                        cachedCpuUsage = (int) Math.max(0, Math.min(100, ((dt - di) * 100L) / dt));
-                    }
-                    prevCpuTotal = total;
-                    prevCpuIdle = idleAll;
-                    return cachedCpuUsage;
-                } catch (NumberFormatException ignored) {}
-            }
-        }
-        // Fallback: estimate load from current vs max CPU clock speeds
-        try {
-            short[] clocks = CPUStatus.getCurrentClockSpeeds();
-            if (clocks != null && clocks.length > 0) {
-                long sumCur = 0;
-                long sumMax = 0;
-                for (int i = 0; i < clocks.length; i++) {
-                    short max = CPUStatus.getMaxClockSpeed(i);
-                    if (max > 0) {
-                        sumCur += Math.min(clocks[i], max);
-                        sumMax += max;
-                    }
-                }
-                if (sumMax > 0) return (int) Math.max(0, Math.min(100, (sumCur * 100L) / sumMax));
-            }
-        } catch (Throwable ignored) {}
-        return cachedCpuUsage;
+        return CPUStatus.getCpuUsagePercent();
     }
 
     private int readCpuTempC() {
-        if (!thermalSearched) {
-            thermalSearched = true;
-            File dir = new File("/sys/class/thermal");
-            File[] zones = dir.listFiles((d, name) -> name.startsWith("thermal_zone"));
-            if (zones != null) {
-                for (File z : zones) {
-                    String type = readFirstLine(new File(z, "type").getAbsolutePath());
-                    if (type == null) continue;
-                    String low = type.toLowerCase(Locale.ENGLISH);
-                    if (low.contains("cpu") || low.contains("tsens") || low.contains("soc") || low.contains("ap")) {
-                        String temp = readFirstLine(new File(z, "temp").getAbsolutePath());
-                        if (parseTempC(temp) > 0) {
-                            cachedThermalPath = new File(z, "temp").getAbsolutePath();
-                            break;
-                        }
-                    }
-                }
-                if (cachedThermalPath == null) {
-                    for (File z : zones) {
-                        String temp = readFirstLine(new File(z, "temp").getAbsolutePath());
-                        if (parseTempC(temp) > 0) {
-                            cachedThermalPath = new File(z, "temp").getAbsolutePath();
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        return cachedThermalPath != null ? parseTempC(readFirstLine(cachedThermalPath)) : 0;
-    }
-
-    private static int parseTempC(String raw) {
-        if (raw == null) return 0;
-        try {
-            float v = Float.parseFloat(raw.trim());
-            if (v > 1000f) v /= 1000f;
-            else if (v > 150f) v /= 10f;
-            if (v >= 10f && v <= 125f) return Math.round(v);
-        } catch (NumberFormatException ignored) {}
-        return 0;
+        return CPUStatus.getTemperature();
     }
 
     private float readPowerWatts(Intent batIntent, boolean dualCell) {
-        if (batteryManager == null || batIntent == null) return 0f;
-        int currentUa = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+        if (batIntent == null) return 0f;
         int voltageMv = batIntent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0);
-        if (voltageMv <= 0 || currentUa == Integer.MIN_VALUE) return 0f;
-        float currentA = Math.abs(currentUa) / 1_000_000f;
-        // Some devices report mA instead of uA
-        if (Math.abs(currentUa) > 0 && Math.abs(currentUa) < 10_000) {
-            currentA = Math.abs(currentUa) / 1_000f;
-        }
-        float voltageV = voltageMv > 1000 ? (voltageMv / 1000f) : (float) voltageMv;
-        float watts = currentA * voltageV;
+        if (voltageMv <= 0) return 0f;
+        float voltageV = voltageMv > 1000 ? (voltageMv / 1000.0f) : (float) voltageMv;
+        int currentUa = BatteryUtils.getCurrentMicroamperes(getContext());
+        float watts = BatteryUtils.computePower(currentUa, voltageV);
         if (dualCell) watts *= 2f;
-        return Math.min(99.9f, watts);
+        return Math.min(99.99f, watts);
     }
 
     private static String readFirstLine(String path) {

@@ -24,11 +24,12 @@ public abstract class BatteryUtils {
         }
     }
 
-    public static int getCurrentMicroamperes(Activity activity) {
-        BatteryManager batteryManager = (BatteryManager)activity.getSystemService(Context.BATTERY_SERVICE);
+    public static int getCurrentMicroamperes(Context context) {
+        BatteryManager batteryManager = (BatteryManager)context.getSystemService(Context.BATTERY_SERVICE);
+        if (batteryManager == null) return 0;
         int currentMicroamperes = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
         currentMicroamperes = currentMicroamperes != 0 && currentMicroamperes != Integer.MIN_VALUE ? Math.abs(currentMicroamperes) : 0;
-        if (currentMicroamperes <= 1000) currentMicroamperes *= 1000;
+        if (currentMicroamperes > 0 && currentMicroamperes < 10000) currentMicroamperes *= 1000;
         return currentMicroamperes;
     }
 

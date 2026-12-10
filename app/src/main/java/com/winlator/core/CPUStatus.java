@@ -1,11 +1,18 @@
 package com.winlator.core;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.util.Locale;
 
 public abstract class CPUStatus {
+    private static long prevCpuTotal = 0;
+    private static long prevCpuIdle = 0;
+    private static int cachedCpuUsage = 0;
+    private static String cachedThermalPath = null;
+    private static boolean thermalSearched = false;
     public static short[] getCurrentClockSpeeds() {
         int numProcessors = Runtime.getRuntime().availableProcessors();
         short[] clockSpeeds = new short[numProcessors];
@@ -21,7 +28,72 @@ public abstract class CPUStatus {
         return (short)(maxFreq / 1000);
     }
 
+    public static int getCpuUsagePercent() {
+        try (BufferedReader br = new BufferedReader(new FileReader("/proc/stat"))) {
+            String line = br.readLine();
+            if (line != null && line.startsWith("cpu ")) {
+                String[] parts = line.trim().split("\\s+");
+                if (parts.length >= 5) {
+                    long user = Long.parseLong(parts[1]);
+                    long nice = Long.parseLong(parts[2]);
+                    long sys = Long.parseLong(parts[3]);
+                    long idle = Long.parseLong(parts[4]);
+                    long iowait = parts.length > 5 ? Long.parseLong(parts[5]) : 0;
+                    long irq = parts.length > 6 ? Long.parseLong(parts[6]) : 0;
+                    long softirq = parts.length > 7 ? Long.parseLong(parts[7]) : 0;
+                    long total = user + nice + sys + idle + iowait + irq + softirq;
+                    long idleAll = idle + iowait;
+                    if (prevCpuTotal > 0 && total > prevCpuTotal) {
+                        long dt = total - prevCpuTotal;
+                        long di = idleAll - prevCpuIdle;
+                        cachedCpuUsage = (int) Math.max(0, Math.min(100, Math.round(((dt - di) * 100.0) / dt)));
+                    }
+                    prevCpuTotal = total;
+                    prevCpuIdle = idleAll;
+                    return cachedCpuUsage;
+                }
+            }
+        } catch (Exception ignored) {}
+
+        // Fallback when /proc/stat is SELinux-blocked: per-core current/max frequency ratio
+        short[] clocks = getCurrentClockSpeeds();
+        long sumCur = 0;
+        long sumMax = 0;
+        for (int i = 0; i < clocks.length; i++) {
+            short max = getMaxClockSpeed(i);
+            if (max > 0) {
+                sumCur += Math.min(clocks[i], max);
+                sumMax += max;
+            }
+        }
+        return sumMax > 0 ? (int) Math.max(0, Math.min(100, Math.round((sumCur * 100.0) / sumMax))) : cachedCpuUsage;
+    }
+
     public static int getTemperature() {
+        if (!thermalSearched) {
+            thermalSearched = true;
+            File dir = new File("/sys/class/thermal");
+            File[] zones = dir.listFiles((d, name) -> name.startsWith("thermal_zone"));
+            if (zones != null) {
+                for (File z : zones) {
+                    String type = readLine(new File(z, "type"));
+                    if (type == null) continue;
+                    String low = type.toLowerCase(Locale.ENGLISH);
+                    if (low.contains("cpu") || low.contains("tsens") || low.contains("soc") || low.contains("ap")) {
+                        File tempFile = new File(z, "temp");
+                        if (parseTempC(readLine(tempFile)) > 0) {
+                            cachedThermalPath = tempFile.getAbsolutePath();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        if (cachedThermalPath != null) {
+            int t = parseTempC(readLine(new File(cachedThermalPath)));
+            if (t > 0) return t;
+        }
+
         final String[] sensorFiles = {
             "/sys/devices/system/cpu/cpu0/cpufreq/cpu_temp",
             "/sys/devices/system/cpu/cpu0/cpufreq/FakeShmoo_cpu_temp",
@@ -67,6 +139,26 @@ public abstract class CPUStatus {
             }
         }
 
+        return 0;
+    }
+
+    private static String readLine(File file) {
+        if (file == null || !file.exists()) return null;
+        try (BufferedReader br = new BufferedReader(new FileReader(file))) {
+            return br.readLine();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static int parseTempC(String raw) {
+        if (raw == null) return 0;
+        try {
+            float v = Float.parseFloat(raw.trim());
+            if (v > 1000f) v /= 1000f;
+            else if (v > 150f) v /= 10f;
+            if (v >= 10f && v <= 125f) return Math.round(v);
+        } catch (NumberFormatException ignored) {}
         return 0;
     }
 
