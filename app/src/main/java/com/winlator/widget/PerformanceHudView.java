@@ -67,6 +67,7 @@ public final class PerformanceHudView extends FrameLayout {
     public static final String PREF_POS_Y = "hud_pos_y";
 
     private final SharedPreferences prefs;
+    private final boolean compactPhone;
     private final TextView textView;
     private final GradientDrawable bgDrawable;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -99,22 +100,27 @@ public final class PerformanceHudView extends FrameLayout {
     public PerformanceHudView(Context context) {
         super(context);
         this.prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        float density = context.getResources().getDisplayMetrics().density;
+        float minDimDp = Math.min(
+            context.getResources().getDisplayMetrics().widthPixels,
+            context.getResources().getDisplayMetrics().heightPixels) / density;
+        this.compactPhone = minDimDp < 520f;
         this.activityManager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
         this.batteryManager = (BatteryManager) context.getSystemService(Context.BATTERY_SERVICE);
 
         bgDrawable = new GradientDrawable();
         bgDrawable.setColor(0xCC0D1014);
-        bgDrawable.setCornerRadius(dp(10));
+        bgDrawable.setCornerRadius(dp(compactPhone ? 8 : 10));
         bgDrawable.setStroke(dp(1), 0x44FFFFFF);
         setBackground(bgDrawable);
 
         textView = new TextView(context);
-        textView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        textView.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD);
         textView.setTextColor(Color.WHITE);
-        textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, compactPhone ? 10 : 12);
         textView.setIncludeFontPadding(false);
-        int hPad = dp(10);
-        int vPad = dp(6);
+        int hPad = dp(compactPhone ? 7 : 10);
+        int vPad = dp(compactPhone ? 4 : 6);
         textView.setPadding(hPad, vPad, hPad, vPad);
         addView(textView, new LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -183,7 +189,8 @@ public final class PerformanceHudView extends FrameLayout {
         int sizePct = prefs.getInt(PREF_SIZE, 100);
         int opacityPct = prefs.getInt(PREF_OPACITY, 85);
 
-        float sp = 12f * (Math.max(50, Math.min(160, sizePct)) / 100f);
+        float baseSp = compactPhone ? 10f : 12f;
+        float sp = baseSp * (Math.max(50, Math.min(160, sizePct)) / 100f);
         textView.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
 
         int bgAlpha = Math.round(Math.max(10, Math.min(100, opacityPct)) * 2.3f);
@@ -347,6 +354,7 @@ public final class PerformanceHudView extends FrameLayout {
             segments.add(s);
         }
 
+        String sep = compactPhone ? " | " : "  |  ";
         SpannableStringBuilder out = new SpannableStringBuilder();
         if (segments.isEmpty()) {
             appendColored(out, "HUD", 0xFF9AA3B2);
@@ -359,13 +367,13 @@ public final class PerformanceHudView extends FrameLayout {
             int split = (segments.size() + 1) / 2;
             for (int i = 0; i < segments.size(); i++) {
                 if (i == split) out.append('\n');
-                else if (i > 0) appendColored(out, "  |  ", 0xFF5C6472);
+                else if (i > 0) appendColored(out, sep, 0xFF5C6472);
                 out.append(segments.get(i));
             }
         } else {
             // STYLE_MODERN
             for (int i = 0; i < segments.size(); i++) {
-                if (i > 0) appendColored(out, "  |  ", 0xFF5C6472);
+                if (i > 0) appendColored(out, sep, 0xFF5C6472);
                 out.append(segments.get(i));
             }
         }

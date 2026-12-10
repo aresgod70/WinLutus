@@ -382,17 +382,23 @@ public final class XServerSidePanel extends FrameLayout {
 
         contentContainer.addView(makeSectionHeader("HUD METRICS"));
 
-        contentContainer.addView(makeSubLabel("HUD Size"));
-        int curSize = Math.max(50, Math.min(150, prefs.getInt(PerformanceHudView.PREF_SIZE, 100)));
-        contentContainer.addView(makeStyledSeekBar(100, curSize - 50, p -> {
-            prefs.edit().putInt(PerformanceHudView.PREF_SIZE, p + 50).apply();
+        int curSize = Math.max(50, Math.min(160, prefs.getInt(PerformanceHudView.PREF_SIZE, 100)));
+        final TextView sizeLabel = makeSubLabel("Text Size: " + curSize + "%");
+        contentContainer.addView(sizeLabel);
+        contentContainer.addView(makeStyledSeekBar(110, curSize - 50, p -> {
+            int val = p + 50;
+            sizeLabel.setText("Text Size: " + val + "%");
+            prefs.edit().putInt(PerformanceHudView.PREF_SIZE, val).apply();
             host.onHudConfigChanged();
         }));
 
-        contentContainer.addView(makeSubLabel("HUD Opacity"));
         int curOp = Math.max(10, Math.min(100, prefs.getInt(PerformanceHudView.PREF_OPACITY, 85)));
+        final TextView opLabel = makeSubLabel("HUD Opacity: " + curOp + "%");
+        contentContainer.addView(opLabel);
         contentContainer.addView(makeStyledSeekBar(90, curOp - 10, p -> {
-            prefs.edit().putInt(PerformanceHudView.PREF_OPACITY, p + 10).apply();
+            int val = p + 10;
+            opLabel.setText("HUD Opacity: " + val + "%");
+            prefs.edit().putInt(PerformanceHudView.PREF_OPACITY, val).apply();
             host.onHudConfigChanged();
         }));
 

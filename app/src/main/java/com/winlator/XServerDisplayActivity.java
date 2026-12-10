@@ -341,8 +341,9 @@ public class XServerDisplayActivity extends AppCompatActivity {
         xServer.windowManager.addOnWindowModificationListener(new WindowManager.OnWindowModificationListener() {
             @Override
             public void onUpdateWindowContent(Window window) {
+                boolean modernHudActive = performanceHudView != null && performanceHudView.getVisibility() == View.VISIBLE;
                 if (window.id == frameRatingWindowId) {
-                    if (frameRating != null) frameRating.update();
+                    if (frameRating != null && !modernHudActive) frameRating.update();
                     if (performanceHudView != null) performanceHudView.onFrame();
                 } else if (frameRatingWindowId == -1 && performanceHudView != null && window.isSurface()) {
                     performanceHudView.onFrame();
@@ -788,7 +789,12 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
             @Override
             public void onHudConfigChanged() {
-                if (performanceHudView != null) performanceHudView.applyConfig();
+                if (performanceHudView != null) {
+                    performanceHudView.applyConfig();
+                    if (frameRating != null && performanceHudView.getVisibility() == View.VISIBLE) {
+                        frameRating.setVisibility(View.GONE);
+                    }
+                }
             }
 
             @Override
