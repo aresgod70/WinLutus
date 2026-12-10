@@ -73,6 +73,7 @@ import com.winlator.services.ForegroundService;
 import com.winlator.widget.FrameRating;
 import com.winlator.widget.InputControlsView;
 import com.winlator.widget.MagnifierView;
+import com.winlator.widget.PerformanceHudView;
 import com.winlator.widget.TouchpadView;
 import com.winlator.widget.WineControlsInlineEditor;
 import com.winlator.widget.XServerSidePanel;
@@ -123,6 +124,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
     private InputControlsManager inputControlsManager;
     private RootFS rootFS;
     private FrameRating frameRating;
+    private PerformanceHudView performanceHudView;
     private Runnable editInputControlsCallback;
     private Shortcut shortcut;
     private String[] graphicsDriver = {GraphicsDrivers.DEFAULT_VULKAN_DRIVER, GraphicsDrivers.DEFAULT_OPENGL_DRIVER};
@@ -339,7 +341,12 @@ public class XServerDisplayActivity extends AppCompatActivity {
         xServer.windowManager.addOnWindowModificationListener(new WindowManager.OnWindowModificationListener() {
             @Override
             public void onUpdateWindowContent(Window window) {
-                if (window.id == frameRatingWindowId) frameRating.update();
+                if (window.id == frameRatingWindowId) {
+                    if (frameRating != null) frameRating.update();
+                    if (performanceHudView != null) performanceHudView.onFrame();
+                } else if (frameRatingWindowId == -1 && performanceHudView != null && window.isSurface()) {
+                    performanceHudView.onFrame();
+                }
             }
 
             @Override
@@ -458,6 +465,10 @@ public class XServerDisplayActivity extends AppCompatActivity {
         if (translatorOverlay != null) {
             translatorOverlay.release();
             translatorOverlay = null;
+        }
+        if (performanceHudView != null) {
+            performanceHudView.release();
+            performanceHudView = null;
         }
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
@@ -773,6 +784,16 @@ public class XServerDisplayActivity extends AppCompatActivity {
             public void onShowTouchpadHelp() {
                 showTouchpadHelpDialog();
                 drawerLayout.closeDrawers();
+            }
+
+            @Override
+            public void onHudConfigChanged() {
+                if (performanceHudView != null) performanceHudView.applyConfig();
+            }
+
+            @Override
+            public void onResetHud() {
+                if (performanceHudView != null) performanceHudView.resetDefaults();
             }
 
             @Override
@@ -1293,6 +1314,17 @@ public class XServerDisplayActivity extends AppCompatActivity {
             frameRating.setVisibility(View.GONE);
             rootView.addView(frameRating);
         }
+
+        performanceHudView = new PerformanceHudView(this);
+        String rendererLabel = (dxwrapper != null && dxwrapper.toLowerCase().contains("dxvk")) ? "DXVK / Vulkan"
+            : (dxwrapper != null && dxwrapper.toLowerCase().contains("vkd3d")) ? "VKD3D / Vulkan"
+            : (graphicsDriver != null && graphicsDriver.length > 0 && graphicsDriver[0] != null && !graphicsDriver[0].isEmpty() ? "Vulkan" : "OpenGL");
+        performanceHudView.setRendererInfo(rendererLabel, "");
+        FrameLayout.LayoutParams hudLp = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        hudLp.leftMargin = (int)(16 * getResources().getDisplayMetrics().density);
+        hudLp.topMargin = (int)(16 * getResources().getDisplayMetrics().density);
+        rootView.addView(performanceHudView, hudLp);
 
         int controlsProfileId = 0;
         boolean hasShortcutProfile = false;
@@ -1833,18 +1865,23 @@ public class XServerDisplayActivity extends AppCompatActivity {
     }
 
     public void changeFrameRatingVisibility(Window window, boolean visible) {
-        if (frameRating == null) return;
+        if (frameRating == null && performanceHudView == null) return;
         if (visible) {
             Window child = window.getChildCount() > 0 ? window.getChildren().get(0) : null;
             boolean viewable = window.attributes.isMapped() && window.getWidth() >= ScreenInfo.MIN_WIDTH && window.getHeight() >= ScreenInfo.MIN_HEIGHT;
             if (viewable && (window.isSurface() || (child != null && child.isSurface()))) {
                 Window frameRatingWindow = window.isSurface() ? window : child;
-                if (frameRating.getMode() == FrameRating.Mode.FULL) {
-                    Property gpuInfo = frameRatingWindow.getProperty(Atom._NET_WM_GPU_INFO);
-                    frameRating.setGPUInfo(gpuInfo != null ? new String(gpuInfo.data.array()) : "N/A");
+                Property gpuInfo = frameRatingWindow.getProperty(Atom._NET_WM_GPU_INFO);
+                String gpuStr = gpuInfo != null ? new String(gpuInfo.data.array()) : null;
+                if (frameRating != null && frameRating.getMode() == FrameRating.Mode.FULL) {
+                    frameRating.setGPUInfo(gpuStr != null ? gpuStr : "N/A");
+                }
+                if (performanceHudView != null && gpuStr != null && !gpuStr.trim().isEmpty()) {
+                    performanceHudView.setRendererInfo(null, gpuStr.trim());
                 }
                 frameRatingWindowId = frameRatingWindow.id;
-                frameRating.reset();
+                if (frameRating != null) frameRating.reset();
+                if (performanceHudView != null) performanceHudView.resetFps();
             }
         }
         else if (frameRatingWindowId != -1) {
@@ -1853,7 +1890,8 @@ public class XServerDisplayActivity extends AppCompatActivity {
             Window frameRatingWindow = xServer.windowManager.getWindow(frameRatingWindowId);
             if (frameRatingWindow == null || window == frameRatingWindow || window.isAncestorOf(frameRatingWindow)) {
                 frameRatingWindowId = -1;
-                runOnUiThread(() -> frameRating.setVisibility(View.GONE));
+                if (frameRating != null) runOnUiThread(() -> frameRating.setVisibility(View.GONE));
+                if (performanceHudView != null) performanceHudView.resetFps();
             }
         }
     }

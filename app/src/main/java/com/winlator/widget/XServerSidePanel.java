@@ -1,6 +1,7 @@
 package com.winlator.widget;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -11,6 +12,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -20,6 +22,8 @@ import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import androidx.preference.PreferenceManager;
+
 import com.winlator.R;
 
 import java.util.ArrayList;
@@ -27,7 +31,7 @@ import java.util.List;
 
 /**
  * Modern icon-rail + right content panel drawer for Wine (XServerDisplayActivity).
- * Left rail: Screen, Controls, Profile, Tools tabs + pinned Exit button at the bottom.
+ * Left rail icons ordered bottom-to-top above Exit: Screen, Controls, Profile, HUD, Tools.
  */
 public final class XServerSidePanel extends FrameLayout {
     public interface Host {
@@ -60,6 +64,10 @@ public final class XServerSidePanel extends FrameLayout {
         void onImportProfile();
         void onExportProfile();
 
+        // HUD tab
+        void onHudConfigChanged();
+        void onResetHud();
+
         // Tools / Translator
         boolean isTranslatorActive();
         void onToggleTranslator();
@@ -74,11 +82,13 @@ public final class XServerSidePanel extends FrameLayout {
     private static final int TAB_SCREEN = 0;
     private static final int TAB_CONTROLS = 1;
     private static final int TAB_PROFILE = 2;
-    private static final int TAB_TOOLS = 3;
+    private static final int TAB_HUD = 3;
+    private static final int TAB_TOOLS = 4;
 
     private final Host host;
+    private final SharedPreferences prefs;
     private final boolean compact;
-    private final ImageView[] railButtons = new ImageView[4];
+    private final ImageView[] railButtons = new ImageView[5];
     private final LinearLayout contentContainer;
     private int activeTab = TAB_SCREEN;
     private boolean suppressSpinnerCallback = false;
@@ -86,6 +96,7 @@ public final class XServerSidePanel extends FrameLayout {
     public XServerSidePanel(Context context, Host host) {
         super(context);
         this.host = host;
+        this.prefs = PreferenceManager.getDefaultSharedPreferences(context);
         float hDp = context.getResources().getDisplayMetrics().heightPixels
             / context.getResources().getDisplayMetrics().density;
         this.compact = hDp < 460f;
@@ -104,29 +115,32 @@ public final class XServerSidePanel extends FrameLayout {
         cardBg.setStroke(dp(1), 0xFF2B313C);
         card.setBackground(cardBg);
 
-        // Left icon rail
+        // Left icon rail — ordered bottom-to-top above Exit
         LinearLayout rail = new LinearLayout(context);
         rail.setOrientation(LinearLayout.VERTICAL);
         rail.setGravity(Gravity.CENTER_HORIZONTAL);
         rail.setPadding(dp(6), dp(12), dp(6), dp(12));
 
-        railButtons[TAB_SCREEN] = makeRailButton(R.drawable.icon_fullscreen, 0xFFE6E9EF, () -> selectTab(TAB_SCREEN));
-        railButtons[TAB_CONTROLS] = makeRailButton(R.drawable.icon_input_controls, 0xFFE6E9EF, () -> selectTab(TAB_CONTROLS));
-        railButtons[TAB_PROFILE] = makeRailButton(R.drawable.icon_action_bar_list, 0xFFE6E9EF, () -> selectTab(TAB_PROFILE));
-        railButtons[TAB_TOOLS] = makeRailButton(R.drawable.icon_settings, 0xFFE6E9EF, () -> selectTab(TAB_TOOLS));
-
-        rail.addView(railButtons[TAB_SCREEN]);
-        rail.addView(railButtons[TAB_CONTROLS]);
-        rail.addView(railButtons[TAB_PROFILE]);
-        rail.addView(railButtons[TAB_TOOLS]);
-
-        // Flexible spacer pushes Exit button to the bottom of the rail
+        // Flexible spacer at top pushes icons to bottom-to-top order
         View spacer = new View(context);
         rail.addView(spacer, new LinearLayout.LayoutParams(1, 0, 1f));
+
+        railButtons[TAB_TOOLS] = makeRailButton(R.drawable.icon_settings, 0xFFE6E9EF, () -> selectTab(TAB_TOOLS));
+        railButtons[TAB_HUD] = makeRailButton(R.drawable.icon_hud, 0xFFE6E9EF, () -> selectTab(TAB_HUD));
+        railButtons[TAB_PROFILE] = makeRailButton(R.drawable.icon_action_bar_list, 0xFFE6E9EF, () -> selectTab(TAB_PROFILE));
+        railButtons[TAB_CONTROLS] = makeRailButton(R.drawable.icon_input_controls, 0xFFE6E9EF, () -> selectTab(TAB_CONTROLS));
+        railButtons[TAB_SCREEN] = makeRailButton(R.drawable.icon_fullscreen, 0xFFE6E9EF, () -> selectTab(TAB_SCREEN));
+
+        rail.addView(railButtons[TAB_TOOLS]);
+        rail.addView(railButtons[TAB_HUD]);
+        rail.addView(railButtons[TAB_PROFILE]);
+        rail.addView(railButtons[TAB_CONTROLS]);
+        rail.addView(railButtons[TAB_SCREEN]);
 
         View railDivider = new View(context);
         railDivider.setBackgroundColor(0xFF262C36);
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(dp(28), dp(1));
+        divLp.topMargin = dp(6);
         divLp.bottomMargin = dp(8);
         rail.addView(railDivider, divLp);
 
@@ -188,6 +202,9 @@ public final class XServerSidePanel extends FrameLayout {
         else if (activeTab == TAB_PROFILE) {
             buildProfileTab();
         }
+        else if (activeTab == TAB_HUD) {
+            buildHudTab();
+        }
         else {
             buildToolsTab();
         }
@@ -220,35 +237,12 @@ public final class XServerSidePanel extends FrameLayout {
         contentContainer.addView(makeActionButton("Edit Virtual Controls", host::onEditVirtualControls));
         contentContainer.addView(makeActionButton("Edit Gamepad", host::onEditGamepad));
 
-        // Touch Controls Opacity slider
-        TextView opLabel = new TextView(ctx);
-        opLabel.setText("Touch Controls Opacity");
-        opLabel.setTextColor(0xFFB0B7C3);
-        opLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        LinearLayout.LayoutParams opLp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        opLp.topMargin = dp(4);
-        opLp.bottomMargin = dp(6);
-        contentContainer.addView(opLabel, opLp);
+        TextView opLabel = makeSubLabel("Touch Controls Opacity");
+        contentContainer.addView(opLabel);
 
-        SeekBar sbOpacity = new SeekBar(ctx);
-        sbOpacity.setMax(90); // 10%..100%
-        int curProg = Math.max(0, Math.min(90, Math.round(host.getTouchControlsOpacity() * 100f) - 10));
-        sbOpacity.setProgress(curProg);
-        sbOpacity.setProgressTintList(ColorStateList.valueOf(Color.WHITE));
-        sbOpacity.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
-        sbOpacity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                if (fromUser) host.onTouchControlsOpacityChanged((progress + 10) / 100f);
-            }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
-        });
-        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sbLp.bottomMargin = dp(12);
-        contentContainer.addView(sbOpacity, sbLp);
+        SeekBar sbOpacity = makeStyledSeekBar(90, Math.max(0, Math.min(90, Math.round(host.getTouchControlsOpacity() * 100f) - 10)),
+            p -> host.onTouchControlsOpacityChanged((p + 10) / 100f));
+        contentContainer.addView(sbOpacity);
 
         contentContainer.addView(makeSwitchCard(
             "Relative Mouse Movement",
@@ -270,6 +264,183 @@ public final class XServerSidePanel extends FrameLayout {
         contentContainer.addView(makeActionButton(ctx.getString(R.string.remove), host::onDeleteProfile));
         contentContainer.addView(makeActionButton(ctx.getString(R.string.import_profile), host::onImportProfile));
         contentContainer.addView(makeActionButton(ctx.getString(R.string.export_profile), host::onExportProfile));
+    }
+
+    private void buildHudTab() {
+        Context ctx = getContext();
+        contentContainer.addView(makeTitle("HUD"));
+
+        contentContainer.addView(makeSectionHeader("GENERAL"));
+        contentContainer.addView(makeSwitchCard(
+            "Enable HUD",
+            prefs.getBoolean(PerformanceHudView.PREF_ENABLED, false),
+            checked -> {
+                prefs.edit().putBoolean(PerformanceHudView.PREF_ENABLED, checked).apply();
+                host.onHudConfigChanged();
+            }));
+
+        contentContainer.addView(makeSectionHeader("APPEARANCE"));
+        contentContainer.addView(makeSubLabel("Style"));
+
+        final Spinner styleSpinner = new Spinner(ctx);
+        GradientDrawable spinBg = new GradientDrawable();
+        spinBg.setColor(0xFF1A1E26);
+        spinBg.setCornerRadius(dp(12));
+        spinBg.setStroke(dp(1), 0xFF353C47);
+        styleSpinner.setBackground(spinBg);
+        styleSpinner.setPadding(dp(10), dp(4), dp(10), dp(4));
+        String[] styles = {"Modern", "Compact", "Classic"};
+        ArrayAdapter<String> styleAdapter = new ArrayAdapter<String>(ctx, android.R.layout.simple_spinner_item, styles) {
+            @Override
+            public View getView(int position, View convertView, ViewGroup parent) {
+                TextView tv = (TextView) super.getView(position, convertView, parent);
+                tv.setTextColor(Color.WHITE);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                tv.setTypeface(Typeface.DEFAULT_BOLD);
+                return tv;
+            }
+            @Override
+            public View getDropDownView(int position, View convertView, ViewGroup parent) {
+                TextView tv = (TextView) super.getDropDownView(position, convertView, parent);
+                tv.setTextColor(Color.WHITE);
+                tv.setBackgroundColor(0xFF1A1E26);
+                tv.setPadding(dp(12), dp(10), dp(12), dp(10));
+                return tv;
+            }
+        };
+        styleSpinner.setAdapter(styleAdapter);
+        int curStyle = Math.max(0, Math.min(2, prefs.getInt(PerformanceHudView.PREF_STYLE, PerformanceHudView.STYLE_MODERN)));
+        suppressSpinnerCallback = true;
+        styleSpinner.setSelection(curStyle, false);
+        styleSpinner.post(() -> suppressSpinnerCallback = false);
+        styleSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (suppressSpinnerCallback) return;
+                prefs.edit().putInt(PerformanceHudView.PREF_STYLE, position).apply();
+                host.onHudConfigChanged();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42));
+        stLp.bottomMargin = dp(10);
+        contentContainer.addView(styleSpinner, stLp);
+
+        // Metrics card (2-column checkboxes + Dual-cell correction toggle)
+        LinearLayout metricsCard = new LinearLayout(ctx);
+        metricsCard.setOrientation(LinearLayout.VERTICAL);
+        metricsCard.setPadding(dp(10), dp(10), dp(10), dp(10));
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(0xFF1A1E26);
+        cardBg.setCornerRadius(dp(12));
+        cardBg.setStroke(dp(1), 0xFF282E38);
+        metricsCard.setBackground(cardBg);
+
+        metricsCard.addView(makeCheckboxPair("FPS", PerformanceHudView.PREF_FPS, true,
+            "Renderer", PerformanceHudView.PREF_RENDERER, true));
+        metricsCard.addView(makeCheckboxPair("GPU Usage", PerformanceHudView.PREF_GPU_USAGE, true,
+            "GPU Name", PerformanceHudView.PREF_GPU_NAME, true));
+        metricsCard.addView(makeCheckboxPair("CPU Usage", PerformanceHudView.PREF_CPU_USAGE, true,
+            "CPU Temp", PerformanceHudView.PREF_CPU_TEMP, true));
+        metricsCard.addView(makeCheckboxPair("RAM", PerformanceHudView.PREF_RAM, true,
+            "Power", PerformanceHudView.PREF_POWER, true));
+        metricsCard.addView(makeCheckboxPair("Battery Temp", PerformanceHudView.PREF_BAT_TEMP, true,
+            "Charge State", PerformanceHudView.PREF_CHARGE_STATE, false));
+
+        View cardDiv = new View(ctx);
+        cardDiv.setBackgroundColor(0xFF282E38);
+        LinearLayout.LayoutParams cdLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        cdLp.topMargin = dp(6);
+        cdLp.bottomMargin = dp(8);
+        metricsCard.addView(cardDiv, cdLp);
+
+        // Dual-cell correction switch row inside metrics card
+        LinearLayout dualRow = new LinearLayout(ctx);
+        dualRow.setOrientation(LinearLayout.HORIZONTAL);
+        dualRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView dualTv = new TextView(ctx);
+        dualTv.setText("Dual-cell correction");
+        dualTv.setTextColor(0xFFE6E9EF);
+        dualTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        dualRow.addView(dualTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch dualSw = new Switch(ctx);
+        dualSw.setChecked(prefs.getBoolean(PerformanceHudView.PREF_DUAL_CELL, false));
+        dualSw.setOnCheckedChangeListener((b, checked) -> {
+            prefs.edit().putBoolean(PerformanceHudView.PREF_DUAL_CELL, checked).apply();
+            host.onHudConfigChanged();
+        });
+        dualRow.addView(dualSw);
+        dualRow.setOnClickListener(v -> dualSw.toggle());
+        metricsCard.addView(dualRow);
+
+        LinearLayout.LayoutParams mcLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mcLp.bottomMargin = dp(12);
+        contentContainer.addView(metricsCard, mcLp);
+
+        contentContainer.addView(makeSectionHeader("HUD METRICS"));
+
+        contentContainer.addView(makeSubLabel("HUD Size"));
+        int curSize = Math.max(50, Math.min(150, prefs.getInt(PerformanceHudView.PREF_SIZE, 100)));
+        contentContainer.addView(makeStyledSeekBar(100, curSize - 50, p -> {
+            prefs.edit().putInt(PerformanceHudView.PREF_SIZE, p + 50).apply();
+            host.onHudConfigChanged();
+        }));
+
+        contentContainer.addView(makeSubLabel("HUD Opacity"));
+        int curOp = Math.max(10, Math.min(100, prefs.getInt(PerformanceHudView.PREF_OPACITY, 85)));
+        contentContainer.addView(makeStyledSeekBar(90, curOp - 10, p -> {
+            prefs.edit().putInt(PerformanceHudView.PREF_OPACITY, p + 10).apply();
+            host.onHudConfigChanged();
+        }));
+
+        contentContainer.addView(makeSectionHeader("ACTIONS"));
+        contentContainer.addView(makeActionButton("Reset HUD", () -> {
+            host.onResetHud();
+            refreshState();
+        }));
+    }
+
+    private LinearLayout makeCheckboxPair(String label1, String key1, boolean def1,
+                                          String label2, String key2, boolean def2) {
+        Context ctx = getContext();
+        LinearLayout row = new LinearLayout(ctx);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(2);
+        row.setLayoutParams(lp);
+
+        row.addView(makeHudCheckbox(label1, key1, def1),
+            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(makeHudCheckbox(label2, key2, def2),
+            new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    private CheckBox makeHudCheckbox(String label, String prefKey, boolean defaultVal) {
+        CheckBox cb = new CheckBox(getContext());
+        cb.setText(label);
+        cb.setTextColor(0xFFE6E9EF);
+        cb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        cb.setButtonTintList(ColorStateList.valueOf(Color.WHITE));
+        cb.setChecked(prefs.getBoolean(prefKey, defaultVal));
+        cb.setOnCheckedChangeListener((btn, checked) -> {
+            prefs.edit().putBoolean(prefKey, checked).apply();
+            host.onHudConfigChanged();
+        });
+        return cb;
+    }
+
+    private void buildToolsTab() {
+        Context ctx = getContext();
+        contentContainer.addView(makeTitle("Tools"));
+
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.active_windows), host::onOpenActiveWindows));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.task_manager), host::onOpenTaskManager));
+        if (host.isLogsEnabled()) {
+            contentContainer.addView(makeActionButton(ctx.getString(R.string.logs), host::onOpenLogs));
+        }
     }
 
     private Spinner makeProfileSpinner() {
@@ -326,26 +497,16 @@ public final class XServerSidePanel extends FrameLayout {
         return spinner;
     }
 
-    private void buildToolsTab() {
-        Context ctx = getContext();
-        contentContainer.addView(makeTitle("Tools"));
-
-        contentContainer.addView(makeActionButton(ctx.getString(R.string.active_windows), host::onOpenActiveWindows));
-        contentContainer.addView(makeActionButton(ctx.getString(R.string.task_manager), host::onOpenTaskManager));
-        if (host.isLogsEnabled()) {
-            contentContainer.addView(makeActionButton(ctx.getString(R.string.logs), host::onOpenLogs));
-        }
-    }
-
     private ImageView makeRailButton(int iconRes, int tint, Runnable onClick) {
         ImageView iv = new ImageView(getContext());
         iv.setImageResource(iconRes);
         iv.setImageTintList(ColorStateList.valueOf(tint));
         iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        iv.setPadding(dp(10), dp(10), dp(10), dp(10));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(44), dp(44));
-        lp.topMargin = dp(4);
-        lp.bottomMargin = dp(4);
+        iv.setPadding(dp(9), dp(9), dp(9), dp(9));
+        int sz = dp(compact ? 40 : 44);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
+        lp.topMargin = dp(3);
+        lp.bottomMargin = dp(3);
         iv.setLayoutParams(lp);
         iv.setOnClickListener(v -> onClick.run());
         return iv;
@@ -362,6 +523,57 @@ public final class XServerSidePanel extends FrameLayout {
         lp.bottomMargin = dp(compact ? 10 : 14);
         tv.setLayoutParams(lp);
         return tv;
+    }
+
+    private TextView makeSectionHeader(String text) {
+        TextView tv = new TextView(getContext());
+        tv.setText(text);
+        tv.setTextColor(0xFF9AA3B2);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setLetterSpacing(0.06f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(4);
+        lp.bottomMargin = dp(6);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private TextView makeSubLabel(String text) {
+        TextView tv = new TextView(getContext());
+        tv.setText(text);
+        tv.setTextColor(0xFFB0B7C3);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(2);
+        lp.bottomMargin = dp(6);
+        tv.setLayoutParams(lp);
+        return tv;
+    }
+
+    private interface IntConsumer { void accept(int value); }
+
+    private SeekBar makeStyledSeekBar(int max, int progress, IntConsumer onChange) {
+        SeekBar sb = new SeekBar(getContext());
+        sb.setMax(max);
+        sb.setProgress(Math.max(0, Math.min(max, progress)));
+        sb.setProgressTintList(ColorStateList.valueOf(Color.WHITE));
+        sb.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int p, boolean fromUser) {
+                if (fromUser) onChange.accept(p);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        sb.setLayoutParams(lp);
+        return sb;
     }
 
     private TextView makeActionButton(String label, Runnable onClick) {
