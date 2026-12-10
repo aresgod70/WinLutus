@@ -29,6 +29,7 @@ import androidx.preference.PreferenceManager;
 
 import com.winlator.core.BatteryUtils;
 import com.winlator.core.CPUStatus;
+import com.winlator.core.GPUHelper;
 import com.winlator.math.Mathf;
 
 import java.io.BufferedReader;
@@ -375,7 +376,7 @@ public final class PerformanceHudView extends FrameLayout {
     private String resolveGpuName() {
         if (gpuName != null && !gpuName.isEmpty()) return gpuName;
         try {
-            String gl = GLES20.glGetString(GLES20.GL_RENDERER);
+            String gl = GPUHelper.glGetRenderer(getContext());
             if (gl != null && !gl.trim().isEmpty()) {
                 gpuName = gl.trim();
                 return gpuName;
