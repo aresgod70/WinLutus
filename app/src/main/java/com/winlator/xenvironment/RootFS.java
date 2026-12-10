@@ -78,6 +78,21 @@ public class RootFS {
         return new File(getImageInfoDir(), ".rfs_version");
     }
 
+    public File getWineVersionFile() {
+        return new File(getImageInfoDir(), ".wine_version");
+    }
+
+    /* the version of the built-in Wine that is installed (RootFSInstaller.WINE_VERSION) */
+    public int getWineVersion() {
+        File file = getWineVersionFile();
+        try {
+            return file.isFile() ? Integer.parseInt(FileUtils.readString(file).trim()) : 0;
+        }
+        catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
     public File getInstalledWineDir() {
         return new File(rootDir, "/opt/installed-wine");
     }

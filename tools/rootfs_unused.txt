@@ -65,6 +65,10 @@ usr/lib/libdrm.so.2.4.0
 usr/lib/libdrm.so.2.123.0
 usr/lib/libdrm_freedreno.so.1.0.0
 
+# the built-in Wine comes in wine.tzst (tools/pack_wine.py); these lines only
+# matter for a rootfs that still has it
+opt/x86_64-wine/
+
 # Wine tools for building programs, not for running them
 opt/x86_64-wine/bin/widl
 opt/x86_64-wine/bin/winebuild

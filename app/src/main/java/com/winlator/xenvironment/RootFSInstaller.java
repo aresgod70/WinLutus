@@ -29,6 +29,10 @@ public abstract class RootFSInstaller {
     public static final byte LATEST_VERSION = 29; // TODO increment it on rootfs update
     public static final byte UPDATE_WINEPREFIX_VERSION = 21; // set it if main wine version change
     public static final String FILENAME = "rootfs.tzst";
+    /* The built-in Wine (/opt/x86_64-wine) comes apart from the rootfs (tools/pack_wine.py makes
+     * wine.tzst), so a new Wine is installed without reinstalling the rootfs. */
+    public static final byte WINE_VERSION = 1; // TODO increment it on wine.tzst update
+    public static final String WINE_FILENAME = "wine.tzst";
 
     private static void resetContainerRFSVersions(Context context) {
         ContainerManager manager = new ContainerManager(context);
@@ -55,17 +59,12 @@ public abstract class RootFSInstaller {
         dialog.show(R.string.installing_system_files);
         Executors.newSingleThreadExecutor().execute(() -> {
             clearRootDir(rootDir);
-            final long contentLength = TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir);
-            AtomicLong totalSizeRef = new AtomicLong();
+            final long contentLength = TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir) +
+                                       TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, WINE_FILENAME, rootDir);
+            TarCompressorUtils.OnExtractFileListener listener = progressListener(activity, dialog, contentLength);
 
-            boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir, (file, size) -> {
-                if (size > 0) {
-                    long totalSize = totalSizeRef.addAndGet(size);
-                    final int progress = (int)(((float)totalSize / contentLength) * 100);
-                    activity.runOnUiThread(() -> dialog.setProgress(progress));
-                }
-                return file;
-            });
+            boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir, listener) &&
+                              extractWine(activity, rootFS, listener);
 
             if (success) {
                 rootFS.createRFSVersionFile(LATEST_VERSION);
@@ -80,6 +79,44 @@ public abstract class RootFSInstaller {
     public static void installIfNeeded(final MainActivity activity) {
         RootFS rootFS = RootFS.find(activity);
         if (!rootFS.isValid() || rootFS.getVersion() < LATEST_VERSION) install(activity);
+        else if (rootFS.getWineVersion() < WINE_VERSION) installWine(activity);
+    }
+
+    private static TarCompressorUtils.OnExtractFileListener progressListener(MainActivity activity, DownloadProgressDialog dialog, long contentLength) {
+        AtomicLong totalSizeRef = new AtomicLong();
+        return (file, size) -> {
+            if (size > 0 && contentLength > 0) {
+                long totalSize = totalSizeRef.addAndGet(size);
+                final int progress = (int)(((float)totalSize / contentLength) * 100);
+                activity.runOnUiThread(() -> dialog.setProgress(progress));
+            }
+            return file;
+        };
+    }
+
+    /* replaces the built-in Wine with the one in the app */
+    private static boolean extractWine(Context context, RootFS rootFS, TarCompressorUtils.OnExtractFileListener listener) {
+        File rootDir = rootFS.getRootDir();
+        File versionFile = rootFS.getWineVersionFile();
+        FileUtils.delete(versionFile);
+        FileUtils.delete(new File(rootDir, WineInfo.MAIN_WINE_VERSION.path));
+        if (!TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, WINE_FILENAME, rootDir, listener)) return false;
+        versionFile.getParentFile().mkdirs();
+        return FileUtils.writeString(versionFile, String.valueOf(WINE_VERSION));
+    }
+
+    private static void installWine(final MainActivity activity) {
+        AppUtils.keepScreenOn(activity);
+        RootFS rootFS = RootFS.find(activity);
+
+        final DownloadProgressDialog dialog = new DownloadProgressDialog(activity);
+        dialog.show(R.string.installing_system_files);
+        Executors.newSingleThreadExecutor().execute(() -> {
+            long contentLength = TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, WINE_FILENAME, rootFS.getRootDir());
+            if (!extractWine(activity, rootFS, progressListener(activity, dialog, contentLength)))
+                AppUtils.showToast(activity, R.string.unable_to_install_system_files);
+            dialog.closeOnUiThread();
+        });
     }
 
     private static void clearOptDir(File optDir) {
