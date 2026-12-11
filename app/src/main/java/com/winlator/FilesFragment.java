@@ -1491,7 +1491,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 try {
                     transfer.setPaths(displayPath(apk), dir.getPath() + "/" + apk.name);
                     netDrives.copy(NetDrives.serverFs(apk.server, apk.remoteParent()), NetDrives.localFs(dir), apk.name, false, false, task.job,
-                        (bytes, all) -> transfer.setBytes(bytes, all));
+                        (bytes, all, files, allFiles) -> transfer.setBytes(bytes, all));
                 }
                 catch (NetDrives.NetException e) {
                     if (!task.canceled) error = e.getMessage();
@@ -1978,9 +1978,9 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 task.job = new NetDrives.Job();
                 try {
                     transfer.setPaths(displayPath(v), displayPath(destParent) + "/" + v.name);
-                    transfer.setItems(i + 1, volumes.size());
+                    transfer.setFiles(i, volumes.size());
                     netDrives.copy(NetDrives.serverFs(v.server, v.remoteParent()), NetDrives.localFs(tmp), v.name, false, false, task.job,
-                        (bytes, all) -> transfer.setBytes(before + bytes, totalBytes));
+                        (bytes, all, files, allFiles) -> transfer.setBytes(before + bytes, totalBytes));
                 }
                 catch (NetDrives.NetException e) {
                     if (!task.canceled) error = e.getMessage();
@@ -2178,6 +2178,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             }
 
             String dstFs = localDir != null ? NetDrives.localFs(localDir) : NetDrives.serverFs(location.server, location.path);
+            final long[] filesDone = {0}, filesSeen = {0};
             for (int i = 0; i < netCopies.size() && error == null && !task.canceled; i++) {
                 Entry source = netCopies.get(i);
                 String srcFs = source.isLocal() ? NetDrives.localFs(source.file.getParentFile())
@@ -2186,8 +2187,16 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 task.job = new NetDrives.Job();
                 try {
                     transfer.setPaths(displayPath(source), displayPath(location) + "/" + source.name);
-                    transfer.setItems(index + 1, count);
-                    netDrives.copy(srcFs, dstFs, source.name, source.dir, move, task.job, (bytes, all) -> transfer.setBytes(bytes, all));
+                    final long base = filesDone[0];
+                    filesSeen[0] = 0;
+                    transfer.setFiles(base, base + count - index);
+                    netDrives.copy(srcFs, dstFs, source.name, source.dir, move, task.job, (bytes, all, files, allFiles) -> {
+                        filesSeen[0] = Math.max(1, allFiles);
+                        // Items not started yet count as one file each until rclone lists them.
+                        transfer.setFiles(base + files, base + filesSeen[0] + count - index - 1);
+                        transfer.setBytes(bytes, all);
+                    });
+                    filesDone[0] += Math.max(1, filesSeen[0]);
                 }
                 catch (NetDrives.NetException e) {
                     if (!task.canceled) error = getString(R.string.files_network_error, source.name + ": " + e.getMessage());
@@ -2217,7 +2226,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             return ok;
         }
         transfer.setPaths(displayPath(source), targetLabel);
-        transfer.setItems((int)done[2] + 1, (int)done[3]);
+        transfer.setFiles(done[2], done[3]);
         try (FileInputStream in = new FileInputStream(source); FileOutputStream out = new FileOutputStream(target)) {
             int n;
             long lastReport = 0;
@@ -2238,6 +2247,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         }
         target.setLastModified(source.lastModified());
         done[2]++;
+        transfer.setFiles(done[2], done[3]);
         return true;
     }
 

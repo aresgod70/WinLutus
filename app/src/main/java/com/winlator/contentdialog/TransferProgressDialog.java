@@ -6,6 +6,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.DisplayMetrics;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.ProgressBar;
@@ -39,8 +40,8 @@ public class TransferProgressDialog {
     private long done = -1;
     private long total;
     private int percent;
-    private int item;
-    private int items;
+    private long filesDone;
+    private long filesTotal;
     private long startTime;
     private long windowTime;
     private long windowBytes;
@@ -89,7 +90,7 @@ public class TransferProgressDialog {
             done = -1;
             total = 0;
             percent = 0;
-            item = items = 0;
+            filesDone = filesTotal = 0;
             speed = 0;
             startTime = windowTime = SystemClock.elapsedRealtime();
             windowBytes = 0;
@@ -110,10 +111,11 @@ public class TransferProgressDialog {
         });
     }
 
-    public void setItems(int current, int count) {
+    /** done: files finished so far, of total. */
+    public void setFiles(long done, long total) {
         handler.post(() -> {
-            item = current;
-            items = count;
+            filesDone = Math.min(done, total);
+            filesTotal = total;
             refresh();
         });
     }
@@ -194,7 +196,13 @@ public class TransferProgressDialog {
         dialog.setCanceledOnTouchOutside(false);
         // Back hides it; the transfer goes on.
         dialog.setOnCancelListener((d) -> hide());
-        if (dialog.getWindow() != null) dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            // Phone width less a margin, at most 360dp.
+            DisplayMetrics metrics = activity.getResources().getDisplayMetrics();
+            int width = Math.min(metrics.widthPixels - (int)(32 * metrics.density), (int)(360 * metrics.density));
+            dialog.getWindow().setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+        }
         dialog.findViewById(R.id.BTHide).setOnClickListener((v) -> hide());
         dialog.findViewById(R.id.BTCancel).setOnClickListener((v) -> {
             Runnable cancel = onCancel;
@@ -226,7 +234,8 @@ public class TransferProgressDialog {
         if (!active) return;
         String bytesText = done >= 0 ? StringUtils.formatBytes(done) + " / " + StringUtils.formatBytes(total) : "";
         String speedText = done >= 0 && speed > 0 ? StringUtils.formatBytes((long)speed) + "/s" : "";
-        String itemsText = items > 1 ? activity.getString(R.string.files_transfer_items, item, items) : "";
+        String itemsText = filesTotal > 1 ? activity.getString(R.string.files_transfer_items, filesDone, filesTotal) : "";
+        String pendingText = filesTotal > 1 ? activity.getString(R.string.files_transfer_pending, filesTotal - filesDone) : "";
 
         if (dialog != null && dialog.isShowing()) {
             ((TextView)dialog.findViewById(R.id.TVTitle)).setText(onCancel != null ? title : activity.getString(R.string.files_canceling));
@@ -238,6 +247,7 @@ public class TransferProgressDialog {
             ((TextView)dialog.findViewById(R.id.TVSpeed)).setText(speedText);
             ((ProgressBar)dialog.findViewById(R.id.PBProgress)).setProgress(percent);
             ((TextView)dialog.findViewById(R.id.TVItems)).setText(itemsText);
+            ((TextView)dialog.findViewById(R.id.TVPending)).setText(pendingText);
             ((TextView)dialog.findViewById(R.id.TVElapsed)).setText(elapsed());
         }
         String summary = percentText() + (speedText.isEmpty() ? "" : " · " + speedText) + (itemsText.isEmpty() ? "" : " · " + itemsText);

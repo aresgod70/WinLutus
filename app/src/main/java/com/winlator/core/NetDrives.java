@@ -58,7 +58,8 @@ public final class NetDrives {
     }
 
     public interface ProgressListener {
-        void onProgress(long bytes, long totalBytes);
+        /** files: files transferred so far; totalFiles grows while rclone finds more. */
+        void onProgress(long bytes, long totalBytes, long files, long totalFiles);
     }
 
     /** A running transfer; cancel() stops the current rclone job. */
@@ -448,7 +449,8 @@ public final class NetDrives {
             if (listener != null) {
                 try {
                     JSONObject stats = call("core/stats", groupBody);
-                    listener.onProgress(stats.optLong("bytes", 0), stats.optLong("totalBytes", 0));
+                    listener.onProgress(stats.optLong("bytes", 0), stats.optLong("totalBytes", 0),
+                        stats.optLong("transfers", 0), stats.optLong("totalTransfers", 0));
                 }
                 catch (NetException e) {}
             }

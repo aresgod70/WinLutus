@@ -576,7 +576,8 @@
     <string name="files_allow_install">Allow WinLutus to install apps; the install continues when you come back.</string>
     <string name="files_hide">Hide</string>
     <string name="files_canceling">Canceling…</string>
-    <string name="files_transfer_items">Progress: %1$d / %2$d</string>
+    <string name="files_transfer_items">Files: %1$d / %2$d</string>
+    <string name="files_transfer_pending">%1$d pending</string>
     <string name="files_transfer_from">From: %1$s</string>
     <string name="files_transfer_to">To: %1$s</string>
     <string name="files_transfers_channel">File transfers</string>
