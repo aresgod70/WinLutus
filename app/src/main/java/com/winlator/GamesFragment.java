@@ -426,9 +426,29 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         iconLoader.shutdownNow();
     }
 
+    private static final String ARG_SCAN_PATH = "scan_path";
+    private static final String ARG_SCAN_CONTAINER = "scan_container_id";
+    private String pendingScanPath;
+    private int pendingScanContainerId;
+
+    /** Opens the tab and scans path: for Wine games into the container, or for native games (containerId 0). */
+    public static GamesFragment newScan(String path, int containerId) {
+        GamesFragment fragment = new GamesFragment();
+        Bundle args = new Bundle();
+        args.putString(ARG_SCAN_PATH, path);
+        args.putInt(ARG_SCAN_CONTAINER, containerId);
+        fragment.setArguments(args);
+        return fragment;
+    }
+
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Bundle args = getArguments();
+        if (args != null && savedInstanceState == null) {
+            pendingScanPath = args.getString(ARG_SCAN_PATH);
+            pendingScanContainerId = args.getInt(ARG_SCAN_CONTAINER, 0);
+        }
         viewStyle = ViewStyle.valueOf(preferences.getString("html5_games_view_style", "GRID"));
         selectedEngineFilter = preferences.getString("html5_games_engine_filter", "");
         showMissing = preferences.getBoolean("html5_games_show_missing", true);
@@ -437,6 +457,19 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
+        if (pendingScanPath != null) {
+            final String scanPath = pendingScanPath;
+            final int containerId = pendingScanContainerId;
+            pendingScanPath = null;
+            view.post(() -> {
+                if (!isAdded()) return;
+                if (containerId > 0) {
+                    Container container = manager.getContainerById(containerId);
+                    if (container != null) scanFolderForWineGames(container, scanPath);
+                }
+                else scanFolderPath(scanPath);
+            });
+        }
         selectionOptions = view.findViewById(R.id.LLSelectionOptions);
         llFilter = view.findViewById(R.id.LLFilter);
         etFilter = view.findViewById(R.id.ETFilter);
@@ -831,7 +864,10 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     }
 
     private void scanFolder(Uri uri) {
-        String path = FileUtils.getFilePathFromUri(uri);
+        scanFolderPath(FileUtils.getFilePathFromUri(uri));
+    }
+
+    private void scanFolderPath(String path) {
         if (path == null || path.isEmpty()) {
             AppUtils.showToast(getContext(), R.string.html5_folder_not_readable);
             return;
@@ -1829,6 +1865,10 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     private void scanFolderForWineGames(Container container, Uri uri) {
         String path = FileUtils.getFilePathFromUri(uri);
         if (path == null) path = uri.getPath();
+        scanFolderForWineGames(container, path);
+    }
+
+    private void scanFolderForWineGames(Container container, String path) {
         if (path == null || path.isEmpty()) return;
 
         File root = new File(path);

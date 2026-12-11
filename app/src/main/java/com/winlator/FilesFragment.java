@@ -1234,6 +1234,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         }
         if (single && !first.dir && local) menu.add(0, MENU_OPEN_WITH, 0, R.string.files_open_with);
         if (single && first.dir && recentKey(first) != null) menu.add(0, MENU_BOOKMARK, 0, R.string.files_add_bookmark);
+        if (single && first.dir && first.kind == Entry.Kind.LOCAL) {
+            menu.add(0, MENU_SCAN_WINE, 0, R.string.games_scan_wine);
+            menu.add(0, MENU_SCAN_NATIVE, 0, R.string.games_scan_native);
+        }
         if (local) {
             menu.add(0, MENU_COMPRESS, 0, R.string.files_compress);
             menu.add(0, MENU_INFO, 0, R.string.information);
@@ -1254,6 +1258,12 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             else if (id == MENU_OPEN_WITH) openWith(first.file);
             else if (id == MENU_COMPRESS) showCompressDialog(targets);
             else if (id == MENU_INFO) showInfo(targets);
+            else if (id == MENU_SCAN_WINE || id == MENU_SCAN_NATIVE) {
+                final String path = first.file.getPath();
+                clearSelection();
+                if (id == MENU_SCAN_NATIVE) showGamesScan(path, 0);
+                else pickContainer(R.string.games_scan_wine, (container) -> showGamesScan(path, container.id));
+            }
             else if (id == MENU_BOOKMARK) {
                 addBookmark(first);
                 clearSelection();
@@ -1328,6 +1338,13 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private static final int MENU_BOOKMARK = 14;
     private static final int MENU_RUN_IN_CONTAINER = 15;
     private static final int MENU_CREATE_SHORTCUT = 16;
+    private static final int MENU_SCAN_WINE = 17;
+    private static final int MENU_SCAN_NATIVE = 18;
+
+    private void showGamesScan(String path, int containerId) {
+        MainActivity activity = (MainActivity)getActivity();
+        if (activity != null) activity.showGamesScan(path, containerId);
+    }
 
     // ---- Wine executables ----
 
