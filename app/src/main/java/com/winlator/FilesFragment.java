@@ -5,8 +5,11 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.storage.StorageManager;
+import android.os.storage.StorageVolume;
 import android.text.InputType;
 import android.view.LayoutInflater;
 import android.view.Menu;
@@ -48,6 +51,7 @@ import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -231,15 +235,64 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
     // ---- listing ----
 
+    private final HashMap<String, String> rootLabels = new HashMap<>();
+
+    /** Internal storage, SD cards and USB drives. getExternalFilesDirs() leaves USB OTG volumes out. */
     private ArrayList<File> getStorageRoots() {
         ArrayList<File> roots = new ArrayList<>();
-        roots.add(Environment.getExternalStorageDirectory());
-        for (String path : FileUtils.getExternalStoragePaths(getContext())) roots.add(new File(path));
+        File primary = Environment.getExternalStorageDirectory();
+        roots.add(primary);
+        Context context = getContext();
+        if (context == null) return roots;
+
+        StorageManager storageManager = (StorageManager)context.getSystemService(Context.STORAGE_SERVICE);
+        if (storageManager != null) {
+            for (StorageVolume volume : storageManager.getStorageVolumes()) {
+                if (volume.isPrimary() || !Environment.MEDIA_MOUNTED.equals(volume.getState()) && !Environment.MEDIA_MOUNTED_READ_ONLY.equals(volume.getState())) continue;
+                File dir = getVolumeDirectory(volume);
+                if (dir == null || containsRoot(roots, dir)) continue;
+                roots.add(dir);
+                String description = volume.getDescription(context);
+                if (description != null && !description.isEmpty()) rootLabels.put(dir.getPath(), description);
+            }
+        }
+
+        for (String path : FileUtils.getExternalStoragePaths(context)) {
+            File dir = new File(path);
+            if (!containsRoot(roots, dir)) roots.add(dir);
+        }
+
+        File[] mounts = new File("/storage").listFiles();
+        if (mounts != null) {
+            for (File dir : mounts) {
+                String name = dir.getName();
+                if (name.equals("emulated") || name.equals("self") || !dir.isDirectory() || !dir.canRead()) continue;
+                if (!containsRoot(roots, dir)) roots.add(dir);
+            }
+        }
         return roots;
+    }
+
+    private static boolean containsRoot(ArrayList<File> roots, File dir) {
+        for (File root : roots) if (root.getPath().equals(dir.getPath())) return true;
+        return false;
+    }
+
+    private static File getVolumeDirectory(StorageVolume volume) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return volume.getDirectory();
+        try {
+            return (File)StorageVolume.class.getMethod("getPathFile").invoke(volume);
+        }
+        catch (Exception e) {
+            String uuid = volume.getUuid();
+            return uuid != null ? new File("/storage/" + uuid) : null;
+        }
     }
 
     private String getRootLabel(File root) {
         if (root.equals(Environment.getExternalStorageDirectory())) return getString(R.string.files_internal_storage);
+        String description = rootLabels.get(root.getPath());
+        if (description != null) return description + " (" + root.getName() + ")";
         return getString(R.string.files_sd_card) + " (" + root.getName() + ")";
     }
 
