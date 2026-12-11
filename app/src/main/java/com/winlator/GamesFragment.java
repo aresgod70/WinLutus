@@ -2116,15 +2116,15 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             String subtitle = game.getEngineTitle();
             String badge = "";
             if (game.isWine()) {
-                // Wine shortcuts show their container and its Wine version instead of an engine.
+                // Wine shortcuts show their container's Wine version and the container instead of an engine.
                 String containerName = game.getContainerName();
                 String wineVersion = game.getWineVersion();
                 if (isGridCard) {
-                    subtitle = containerName;
-                    badge = wineVersion;
+                    subtitle = wineVersion;
+                    badge = containerName;
                 }
                 else {
-                    subtitle = !wineVersion.isEmpty() ? containerName + " · " + wineVersion : containerName;
+                    subtitle = !wineVersion.isEmpty() ? wineVersion + " · " + containerName : containerName;
                 }
             }
             holder.subtitle.setText(subtitle);
