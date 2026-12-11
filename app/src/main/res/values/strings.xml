@@ -448,7 +448,7 @@
     <string name="foreground_service_notification_content_else">Winlator is running in the background</string>
     <string name="html5_games">Native Games</string>
     <string name="html5_add_games">Add games</string>
-    <string name="html5_no_games">No native games yet.\nOpen the top-right menu (⋮) and tap \"Scan for games\" to add a folder.\n\nSupported engines:\n• RPG Maker XP / VX / VX Ace\n• RPG Maker MV / MZ\n• Ren\'Py (7 / 8.5 / 8.6)\n• Godot (3 / 4)\n• KiriKiri2 / KiriKiriZ\n• TyranoScript\n• NW.js / Electron / HTML5\n• Flash (Ruffle)</string>
+    <string name="html5_no_games">No games yet.\nOpen the top-right menu (⋮) and tap \"Scan Wine games\" for Windows games or \"Scan native games\" for games that run without Wine.\n\nNative engines:\n• RPG Maker XP / VX / VX Ace\n• RPG Maker MV / MZ\n• Ren\'Py (7 / 8.5 / 8.6)\n• Godot (3 / 4)\n• KiriKiri2 / KiriKiriZ\n• TyranoScript\n• NW.js / Electron / HTML5\n• Flash (Ruffle)</string>
     <string name="html5_scanning">Scanning for games…</string>
     <string name="html5_games_found">Games found</string>
     <string name="html5_no_games_found">No supported games found in this folder</string>
@@ -498,7 +498,10 @@
     <string name="native_game_cover_updated">Cover art updated</string>
     <string name="native_game_cover_reset">Cover art reset</string>
     <string name="native_game_cover_failed">Failed to load image</string>
-    <string name="native_games_scan">Scan for games</string>
+    <string name="games">Games</string>
+    <string name="games_scan_wine">Scan Wine games</string>
+    <string name="games_scan_native">Scan native games</string>
+    <string name="games_export_only_wine">Only Wine shortcuts can be exported</string>
     <string name="native_games_view_list">View as List</string>
     <string name="native_games_view_grid">View as Grid</string>
     <string name="native_games_filter_engine">Filter by Engine</string>

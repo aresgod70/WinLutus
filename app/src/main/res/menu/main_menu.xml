@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <group android:checkableBehavior="single">
-        <item android:icon="@drawable/icon_shortcut" android:id="@+id/menu_item_shortcuts" android:title="@string/shortcuts" />
-        <item android:icon="@drawable/icon_html5_game" android:id="@+id/menu_item_html5_games" android:title="@string/html5_games" />
+        <item android:icon="@drawable/icon_html5_game" android:id="@+id/menu_item_shortcuts" android:title="@string/games" />
         <item android:icon="@drawable/icon_container" android:id="@+id/menu_item_containers" android:title="@string/containers" />
         <item android:icon="@drawable/icon_input_controls" android:id="@+id/menu_item_input_controls" android:title="@string/input_controls" />
         <item android:icon="@drawable/icon_translate" android:id="@+id/menu_item_translator" android:title="@string/screen_translator" />

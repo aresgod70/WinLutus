@@ -11,8 +11,13 @@
         app:showAsAction="always" />
 
     <item
+        android:id="@+id/menu_item_create_shortcut"
+        android:title="@string/games_scan_wine"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/menu_item_add_html5_games"
-        android:title="@string/native_games_scan"
+        android:title="@string/games_scan_native"
         app:showAsAction="never" />
 
     <item

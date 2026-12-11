@@ -258,12 +258,10 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         int itemId = item.getItemId();
         if (itemId == R.id.menu_item_shortcuts) {
             preferences.edit().putBoolean("show_shortcuts_first", true).apply();
-            showFragment(new ShortcutsFragment());
+            showFragment(new GamesFragment());
         } else if (itemId == R.id.menu_item_containers) {
             preferences.edit().putBoolean("show_shortcuts_first", false).apply();
             showFragment(new ContainersFragment());
-        } else if (itemId == R.id.menu_item_html5_games) {
-            showFragment(new Html5GamesFragment());
         } else if (itemId == R.id.menu_item_input_controls) {
             showFragment(new InputControlsFragment(selectedProfileId));
         } else if (itemId == R.id.menu_item_translator) {

@@ -12,7 +12,7 @@ import android.widget.Spinner;
 
 import com.winlator.ContainerDetailFragment;
 import com.winlator.R;
-import com.winlator.ShortcutsFragment;
+import com.winlator.GamesFragment;
 import com.winlator.box64.Box64PresetManager;
 import com.winlator.container.GraphicsDrivers;
 import com.winlator.container.Shortcut;
@@ -39,11 +39,11 @@ import java.util.List;
 
 public class ShortcutSettingsDialog extends ContentDialog {
     private static final int SCREEN_SIZE_AUTO_POSITION = 1;
-    private final ShortcutsFragment fragment;
+    private final GamesFragment fragment;
     private final Shortcut shortcut;
     private InputControlsManager inputControlsManager;
 
-    public ShortcutSettingsDialog(ShortcutsFragment fragment, Shortcut shortcut) {
+    public ShortcutSettingsDialog(GamesFragment fragment, Shortcut shortcut) {
         super(fragment.getContext(), R.layout.shortcut_settings_dialog);
         this.fragment = fragment;
         this.shortcut = shortcut;
