@@ -2099,8 +2099,13 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         if (ext.equals("exe") || ext.equals("bat") || ext.equals("msi")) return R.drawable.container_file_window;
         if (ext.equals("dll")) return R.drawable.container_file_library;
         if (ext.equals("lnk")) return R.drawable.container_file_link;
+        if (DISC_IMAGE_EXTENSIONS.contains(ext)) return R.drawable.files_type_disc;
+        if (SevenZip.isArchive(new File(entry.name))) return R.drawable.files_type_archive;
         return R.drawable.container_file;
     }
+
+    private static final Set<String> DISC_IMAGE_EXTENSIONS = new HashSet<>(Arrays.asList(
+        "iso", "cue", "mdf", "mds", "nrg", "ccd", "img", "chd", "cdi", "b5t", "b6t", "isz", "pdi"));
 
     private String getTitle(Entry entry) {
         switch (entry.kind) {
