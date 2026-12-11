@@ -52,6 +52,7 @@ import com.winlator.core.GameFolderScanner;
 import com.winlator.core.NativeCoverArt;
 import com.winlator.core.StringUtils;
 import com.winlator.core.UnitUtils;
+import com.winlator.core.WineShortcuts;
 import com.winlator.core.WineUtils;
 import com.winlator.html5.Html5Game;
 import com.winlator.html5.Html5GameActivity;
@@ -1900,94 +1901,28 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         bulkDialog.show();
     }
 
-    private String saveShortcutIcon(Container container, File exeFile, String shortcutName) {
-        File gameFolder = exeFile.getParentFile();
-        if (gameFolder == null) return "";
-
-        Bitmap icon = NativeCoverArt.extractExeIconFromFolder(gameFolder, exeFile);
-        if (icon == null) {
-            File[] icoFiles = gameFolder.listFiles((dir, fileName) -> fileName.toLowerCase(Locale.ENGLISH).endsWith(".ico"));
-            if (icoFiles != null) {
-                for (File item : icoFiles) {
-                    icon = com.winlator.win32.MSIcon.decodeFile(item);
-                    if (icon != null) break;
-                }
-            }
-        }
-
-        if (icon != null) {
-            String iconName = StringUtils.clearReservedChars(shortcutName).toLowerCase(Locale.ENGLISH);
-            File iconDir = container.getIconsDir(48);
-            if (!iconDir.exists()) iconDir.mkdirs();
-            File iconFile = new File(iconDir, iconName + ".png");
-            try (FileOutputStream out = new FileOutputStream(iconFile)) {
-                icon.compress(Bitmap.CompressFormat.PNG, 100, out);
-                return iconName;
-            }
-            catch (IOException e) {
-                return "";
-            }
-        }
-        return "";
-    }
-
     private boolean isStorageRoot(String path) {
-        if (path.equals(AppUtils.INTERNAL_STORAGE)) return true;
-        for (String externalPath : FileUtils.getExternalStoragePaths(getContext())) {
-            if (path.equals(externalPath)) return true;
-        }
-        return false;
+        return WineShortcuts.isStorageRoot(getContext(), path);
     }
 
     private void createShortcutForCandidate(Container container, GameFolderScanner.Candidate candidate) {
-        File gameFolder = candidate.exe.getParentFile();
-        if (gameFolder == null) return;
-
-        File libraryFolder = gameFolder.getParentFile();
-        File driveFolder = gameFolder;
-        if (libraryFolder != null && !isStorageRoot(libraryFolder.getAbsolutePath())) {
-            driveFolder = libraryFolder;
-        }
-        String driveFolderPath = StringUtils.removeEndSlash(driveFolder.getAbsolutePath());
-
-        // Add the drive folder as a disk if no existing drive covers the exe.
-        boolean driveExists = false;
-        for (Drive drive : container.drivesIterator()) {
-            if (!isStorageRoot(drive.path) && candidate.exe.getAbsolutePath().startsWith(drive.path)) {
-                driveExists = true;
-                break;
-            }
-        }
-        if (!driveExists) {
-            container.addDrive(driveFolderPath);
-            container.saveData();
-        }
-
-        String dosPath = WineUtils.unixToDOSPath(candidate.exe.getAbsolutePath(), container);
-        if (!dosPath.contains(":")) return;
-
-        String iconName = saveShortcutIcon(container, candidate.exe, candidate.name);
-
-        JSONObject data = new JSONObject();
-        try {
-            data.put("name", candidate.name);
-            data.put("path", dosPath);
-            if (!iconName.isEmpty()) data.put("icon", iconName);
-
-            if (candidate.appId != null) {
-                JSONObject extraData = new JSONObject();
+        JSONObject extraData = null;
+        if (candidate.appId != null) {
+            try {
+                extraData = new JSONObject();
                 extraData.put("steamAppId", String.valueOf(candidate.appId));
                 extraData.put("controlsProfile", "" + container.getControlsProfile());
-                data.put("extraData", extraData);
             }
-
-            // Inside a folder of the same container the shortcut goes there, otherwise on its Desktop.
-            NativeGameEntry folder = !folderStack.isEmpty() ? folderStack.peek() : null;
-            File destinationDir = folder != null && folder.shortcut.container != null && folder.shortcut.container.id == container.id
-                ? folder.shortcut.file : new File(container.getUserDir(), "Desktop");
-            manager.createShortcut(container, data, destinationDir);
+            catch (JSONException e) {
+                extraData = null;
+            }
         }
-        catch (JSONException ignored) {}
+
+        // Inside a folder of the same container the shortcut goes there, otherwise on its Desktop.
+        NativeGameEntry folder = !folderStack.isEmpty() ? folderStack.peek() : null;
+        File destinationDir = folder != null && folder.shortcut.container != null && folder.shortcut.container.id == container.id
+            ? folder.shortcut.file : new File(container.getUserDir(), "Desktop");
+        WineShortcuts.create(getContext(), manager, container, candidate.exe, candidate.name, extraData, destinationDir);
     }
 
     private class GamesAdapter extends RecyclerView.Adapter<GamesAdapter.ViewHolder> {

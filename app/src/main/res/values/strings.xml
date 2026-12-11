@@ -559,6 +559,12 @@
     <string name="files_add_bookmark">Add bookmark</string>
     <string name="files_remove_bookmark">Remove bookmark</string>
     <string name="files_bookmarked">Bookmarked</string>
+    <string name="files_run_in_container">Run in container</string>
+    <string name="files_create_shortcut">Create shortcut</string>
+    <string name="files_choose_container">Choose container</string>
+    <string name="files_shortcut_name">Shortcut name</string>
+    <string name="files_shortcut_created">Shortcut created in Games. Run it now?</string>
+    <string name="files_no_containers">Create a container first</string>
     <string name="files_new">New</string>
     <string name="files_new_folder">New folder</string>
     <string name="files_new_file">New file</string>

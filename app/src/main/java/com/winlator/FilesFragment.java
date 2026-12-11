@@ -48,13 +48,16 @@ import androidx.fragment.app.FragmentActivity;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
+import com.winlator.container.Container;
 import com.winlator.contentdialog.ContentDialog;
 import com.winlator.core.AppUtils;
+import com.winlator.core.Callback;
 import com.winlator.core.DownloadProgressDialog;
 import com.winlator.core.FileUtils;
 import com.winlator.core.NetDrives;
 import com.winlator.core.SevenZip;
 import com.winlator.core.StringUtils;
+import com.winlator.core.WineShortcuts;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -1186,6 +1189,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         boolean single = targets.size() == 1;
         boolean local = first.isLocal();
         if (single && !first.dir && SevenZip.isArchive(new File(first.name))) addExtractItems(menu, first);
+        if (single && isWineExecutable(first)) {
+            menu.add(0, MENU_RUN_IN_CONTAINER, 0, R.string.files_run_in_container);
+            menu.add(0, MENU_CREATE_SHORTCUT, 0, R.string.files_create_shortcut);
+        }
         if (single && !first.dir && local) menu.add(0, MENU_OPEN_WITH, 0, R.string.files_open_with);
         if (single && first.dir && recentKey(first) != null) menu.add(0, MENU_BOOKMARK, 0, R.string.files_add_bookmark);
         if (local) {
@@ -1204,7 +1211,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         if (buildMoreMenu(popup.getMenu(), targets).isEmpty()) return;
         popup.setOnMenuItemClickListener((menuItem) -> {
             int id = menuItem.getItemId();
-            if (onExtractItem(id, first)) clearSelection();
+            if (onExtractItem(id, first) || onWineItem(id, first.file)) clearSelection();
             else if (id == MENU_OPEN_WITH) openWith(first.file);
             else if (id == MENU_COMPRESS) showCompressDialog(targets);
             else if (id == MENU_INFO) showInfo(targets);
@@ -1225,6 +1232,13 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         }
         else if (entry.isRemote()) {
             showItemMenu(findAnchor(entry), entry);
+        }
+        else if (isWineExecutable(entry)) {
+            PopupMenu menu = new PopupMenu(getContext(), findAnchor(entry));
+            menu.getMenu().add(0, MENU_RUN_IN_CONTAINER, 0, R.string.files_run_in_container);
+            menu.getMenu().add(0, MENU_CREATE_SHORTCUT, 0, R.string.files_create_shortcut);
+            menu.setOnMenuItemClickListener((item) -> onWineItem(item.getItemId(), entry.file));
+            menu.show();
         }
         else if (SevenZip.isArchive(entry.file)) {
             PopupMenu menu = new PopupMenu(getContext(), findAnchor(entry));
@@ -1273,6 +1287,91 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private static final int MENU_EDIT_SERVER = 12;
     private static final int MENU_REMOVE_SERVER = 13;
     private static final int MENU_BOOKMARK = 14;
+    private static final int MENU_RUN_IN_CONTAINER = 15;
+    private static final int MENU_CREATE_SHORTCUT = 16;
+
+    // ---- Wine executables ----
+
+    private static boolean isWineExecutable(Entry entry) {
+        if (entry.kind != Entry.Kind.LOCAL || entry.dir) return false;
+        String ext = FileUtils.getExtension(entry.name).toLowerCase(Locale.ENGLISH);
+        return ext.equals("exe") || ext.equals("bat") || ext.equals("msi") || ext.equals("lnk");
+    }
+
+    private boolean onWineItem(int itemId, File exe) {
+        if (itemId == MENU_RUN_IN_CONTAINER) pickContainer(R.string.files_run_in_container, (container) -> runInContainer(container, exe));
+        else if (itemId == MENU_CREATE_SHORTCUT) pickContainer(R.string.files_create_shortcut, (container) -> createWineShortcut(container, exe));
+        else return false;
+        return true;
+    }
+
+    /** One container: used directly; more: a picker that starts on the last one used here. */
+    private void pickContainer(int titleResId, Callback<Container> callback) {
+        final ArrayList<Container> containers = manager.getContainers();
+        if (containers.isEmpty()) {
+            AppUtils.showToast(getContext(), R.string.files_no_containers);
+            return;
+        }
+        if (containers.size() == 1) {
+            callback.call(containers.get(0));
+            return;
+        }
+        Context context = requireContext();
+        ContentDialog dialog = new ContentDialog(context, R.layout.create_shortcut_dialog);
+        dialog.setTitle(titleResId);
+        Spinner sContainer = dialog.findViewById(R.id.SContainer);
+        ArrayList<String> names = new ArrayList<>();
+        int lastId = preferences.getInt("files_last_container", -1);
+        int selection = 0;
+        for (int i = 0; i < containers.size(); i++) {
+            names.add(containers.get(i).getName());
+            if (containers.get(i).id == lastId) selection = i;
+        }
+        sContainer.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, names));
+        sContainer.setSelection(selection);
+        dialog.setOnConfirmCallback(() -> {
+            int position = sContainer.getSelectedItemPosition();
+            if (position < 0) return;
+            Container container = containers.get(position);
+            preferences.edit().putInt("files_last_container", container.id).apply();
+            callback.call(container);
+        });
+        dialog.show();
+    }
+
+    /** Runs the file with the container's own settings (no shortcut overrides). */
+    private void runInContainer(Container container, File exe) {
+        Activity activity = getActivity();
+        if (activity == null) return;
+        WineShortcuts.ensureDrive(activity, container, exe);
+        Intent intent = new Intent(activity, XServerDisplayActivity.class);
+        intent.putExtra("container_id", container.id);
+        intent.putExtra("exec_path", exe.getAbsolutePath());
+        activity.startActivity(intent);
+    }
+
+    private void createWineShortcut(Container container, File exe) {
+        File gameFolder = exe.getParentFile();
+        String suggested = gameFolder != null && findRoot(gameFolder) != null && !gameFolder.equals(findRoot(gameFolder))
+            ? gameFolder.getName() : FileUtils.getBasename(exe.getName());
+        ContentDialog.prompt(getContext(), R.string.files_shortcut_name, suggested, (input) -> {
+            String name = StringUtils.clearReservedChars(input.trim());
+            if (name.isEmpty()) return;
+            File shortcut = WineShortcuts.create(getContext(), manager, container, exe, name, null, null);
+            if (shortcut == null) {
+                AppUtils.showToast(getContext(), R.string.files_operation_failed);
+                return;
+            }
+            ContentDialog.confirm(getContext(), R.string.files_shortcut_created, () -> {
+                Activity activity = getActivity();
+                if (activity == null) return;
+                Intent intent = new Intent(activity, XServerDisplayActivity.class);
+                intent.putExtra("container_id", container.id);
+                intent.putExtra("shortcut_path", shortcut.getPath());
+                activity.startActivity(intent);
+            });
+        });
+    }
 
     private void addExtractItems(Menu menu, Entry archive) {
         String base = SevenZip.getBaseName(new File(archive.name));
