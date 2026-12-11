@@ -3,6 +3,12 @@
     xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
     <item
+        android:icon="@drawable/files_side_panel"
+        android:id="@+id/menu_item_side_panel"
+        android:title="@string/files_side_panel"
+        app:showAsAction="always" />
+
+    <item
         android:icon="@drawable/icon_action_bar_list"
         android:id="@+id/menu_item_view_style"
         android:title="@string/view_style"

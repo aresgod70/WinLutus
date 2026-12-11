@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -27,10 +28,12 @@ import android.webkit.MimeTypeMap;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
+import android.widget.ProgressBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 
@@ -50,6 +53,9 @@ import com.winlator.core.NetDrives;
 import com.winlator.core.SevenZip;
 import com.winlator.core.StringUtils;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -58,10 +64,11 @@ import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -159,6 +166,16 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private View actDelete;
     private View actMore;
     private boolean selectionMenuShown;
+    private static final int MAX_RECENT = 8;
+    private FrameLayout panelDock;
+    private FrameLayout panelOverlay;
+    private View panelScrim;
+    private View sidePanel;
+    private LinearLayout panelItems;
+    private boolean panelDocked;
+    private boolean overlayOpen;
+    private List<File> panelRoots = new ArrayList<>();
+    private List<NetDrives.Server> panelServers = new ArrayList<>();
     private DownloadProgressDialog progressDialog;
     private NetDrives netDrives;
     private boolean showHidden;
@@ -211,7 +228,297 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         });
         actDelete = addAction(inflater, R.drawable.icon_popup_menu_remove, R.string.files_delete, (v) -> deleteEntries(getSelected()));
         actMore = addAction(inflater, R.drawable.icon_list_item_menu_white, R.string.files_more, this::showMoreMenu);
-        return root;
+
+        // [side panel | file list], plus an overlay slot for the panel on narrow screens.
+        Context context = inflater.getContext();
+        FrameLayout outer = new FrameLayout(context);
+        LinearLayout row = new LinearLayout(context);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        panelDock = new FrameLayout(context);
+        row.addView(panelDock, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        row.addView(root, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
+        outer.addView(row, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        panelScrim = new View(context);
+        panelScrim.setBackgroundColor(0x80000000);
+        panelScrim.setVisibility(View.GONE);
+        panelScrim.setOnClickListener((v) -> closeOverlay());
+        outer.addView(panelScrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        panelOverlay = new FrameLayout(context);
+        panelOverlay.setElevation(16 * getResources().getDisplayMetrics().density);
+        panelOverlay.setVisibility(View.GONE);
+        outer.addView(panelOverlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        sidePanel = inflater.inflate(R.layout.files_side_panel, outer, false);
+        panelItems = sidePanel.findViewById(R.id.LLPanelItems);
+        applyPanelMode();
+        return outer;
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (sidePanel != null) applyPanelMode();
+    }
+
+    // ---- side panel ----
+
+    /** Docked in landscape and on tablets, an overlay opened from the toolbar on portrait phones. */
+    private void applyPanelMode() {
+        Configuration config = getResources().getConfiguration();
+        panelDocked = config.orientation == Configuration.ORIENTATION_LANDSCAPE || config.smallestScreenWidthDp >= 600;
+        ViewGroup parent = (ViewGroup)sidePanel.getParent();
+        if (parent != null) parent.removeView(sidePanel);
+        overlayOpen = false;
+        panelScrim.setVisibility(View.GONE);
+        panelOverlay.setVisibility(View.GONE);
+        if (panelDocked) {
+            panelDock.addView(sidePanel);
+            panelDock.setVisibility(preferences.getBoolean("files_side_panel", true) ? View.VISIBLE : View.GONE);
+        }
+        else {
+            panelOverlay.addView(sidePanel);
+            panelDock.setVisibility(View.GONE);
+        }
+        updatePanel();
+    }
+
+    private void togglePanel() {
+        if (panelDocked) {
+            boolean show = panelDock.getVisibility() != View.VISIBLE;
+            preferences.edit().putBoolean("files_side_panel", show).apply();
+            panelDock.setVisibility(show ? View.VISIBLE : View.GONE);
+        }
+        else if (overlayOpen) closeOverlay();
+        else {
+            overlayOpen = true;
+            updatePanel();
+            panelScrim.setVisibility(View.VISIBLE);
+            panelOverlay.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void closeOverlay() {
+        if (!overlayOpen) return;
+        overlayOpen = false;
+        panelScrim.setVisibility(View.GONE);
+        panelOverlay.setVisibility(View.GONE);
+    }
+
+    private void setStack(List<Entry> stack) {
+        clearSelection();
+        folderStack.clear();
+        folderStack.addAll(stack);
+        closeOverlay();
+        refreshContent();
+    }
+
+    private void updatePanel() {
+        Context context = getContext();
+        if (panelItems == null || context == null) return;
+        panelItems.removeAllViews();
+        Entry c = current();
+        File currentRoot = null;
+        String currentServer = null;
+        for (Entry e : folderStack) {
+            if (e.kind == Entry.Kind.STORAGE_ROOT) currentRoot = e.file;
+            if (e.server != null) currentServer = e.server.name;
+        }
+
+        View home = addPanelItem(R.drawable.icon_action_bar_home, getString(R.string.home), null, c == null, (v) -> setStack(new ArrayList<>()));
+        ((ImageView)home.findViewById(R.id.ImageView)).setColorFilter(resolveAttr(context, R.attr.colorSecondaryText, true));
+        if (c != null && c.kind != Entry.Kind.STORAGE_ROOT && c.kind != Entry.Kind.NETWORK && c.kind != Entry.Kind.SERVER) {
+            addPanelItem(R.drawable.container_folder, getTitle(c), getFullPath(c), true, (v) -> closeOverlay());
+        }
+
+        addPanelHeader(R.string.files_storage);
+        for (File root : panelRoots) {
+            View item = addPanelItem(R.drawable.container_drive, getRootLabel(root),
+                getString(R.string.files_free_of, StringUtils.formatBytes(root.getFreeSpace()), StringUtils.formatBytes(root.getTotalSpace())),
+                root.equals(currentRoot), (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.root(root)))));
+            long total = root.getTotalSpace();
+            if (total > 0) {
+                int percent = (int)((total - root.getFreeSpace()) * 100 / total);
+                TextView percentView = item.findViewById(R.id.TVPercent);
+                percentView.setText(percent + "%");
+                percentView.setVisibility(View.VISIBLE);
+                ProgressBar usage = item.findViewById(R.id.PBUsage);
+                usage.setProgress(percent);
+                usage.setVisibility(View.VISIBLE);
+            }
+        }
+
+        addPanelHeader(R.string.files_network);
+        if (panelServers.isEmpty()) {
+            addPanelItem(R.drawable.icon_popup_menu_folder_list, getString(R.string.files_network), getString(R.string.files_network_subtitle),
+                c != null && c.kind == Entry.Kind.NETWORK, (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network()))));
+        }
+        for (NetDrives.Server server : panelServers) {
+            addPanelItem(R.drawable.container_drive, server.name, NetDrives.cleanHost(server.host), server.name.equals(currentServer),
+                (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network(), Entry.server(server)))));
+        }
+
+        String currentKey = c != null ? recentKey(c) : null;
+        boolean header = false;
+        for (String key : loadRecent()) {
+            if (key.equals(currentKey)) continue;
+            String label = recentLabel(key);
+            if (label == null) continue;
+            if (!header) {
+                addPanelHeader(R.string.files_recent);
+                header = true;
+            }
+            int slash = label.lastIndexOf('/');
+            addPanelItem(R.drawable.container_folder, slash >= 0 ? label.substring(slash + 1) : label, label, false, (v) -> openRecent(key));
+        }
+    }
+
+    private void addPanelHeader(int textResId) {
+        TextView header = (TextView)LayoutInflater.from(getContext()).inflate(R.layout.files_panel_header, panelItems, false);
+        header.setText(textResId);
+        panelItems.addView(header);
+    }
+
+    private View addPanelItem(int iconResId, String title, String subtitle, boolean selected, View.OnClickListener listener) {
+        View item = LayoutInflater.from(getContext()).inflate(R.layout.files_panel_item, panelItems, false);
+        ((ImageView)item.findViewById(R.id.ImageView)).setImageResource(iconResId);
+        ((TextView)item.findViewById(R.id.TVTitle)).setText(title);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView subtitleView = item.findViewById(R.id.TVSubtitle);
+            subtitleView.setText(subtitle);
+            subtitleView.setVisibility(View.VISIBLE);
+        }
+        item.setSelected(selected);
+        item.setOnClickListener(listener);
+        panelItems.addView(item);
+        return item;
+    }
+
+    /** "Internal storage/Download/x" or "server/share/dir". */
+    private String getFullPath(Entry entry) {
+        if (entry.server != null) return entry.server.name + (entry.path.isEmpty() ? "" : "/" + entry.path);
+        if (entry.file == null) return getTitle(entry);
+        File root = findRoot(entry.file);
+        if (root == null) return entry.file.getPath();
+        return getRootLabel(root) + entry.file.getPath().substring(root.getPath().length());
+    }
+
+    private File findRoot(File file) {
+        File best = null;
+        String path = file.getPath();
+        for (File root : panelRoots) {
+            String rootPath = root.getPath();
+            if ((path.equals(rootPath) || path.startsWith(rootPath + "/")) && (best == null || rootPath.length() > best.getPath().length())) best = root;
+        }
+        return best;
+    }
+
+    // ---- recent folders: "f:<path>" or "r:<server>\n<path>" ----
+
+    private static String recentKey(Entry entry) {
+        if (entry.kind == Entry.Kind.LOCAL) return "f:" + entry.file.getPath();
+        if ((entry.kind == Entry.Kind.REMOTE || entry.kind == Entry.Kind.SERVER) && !entry.path.isEmpty()) return "r:" + entry.server.name + "\n" + entry.path;
+        return null;
+    }
+
+    private ArrayList<String> loadRecent() {
+        ArrayList<String> keys = new ArrayList<>();
+        try {
+            JSONArray array = new JSONArray(preferences.getString("files_recent", "[]"));
+            for (int i = 0; i < array.length(); i++) keys.add(array.getString(i));
+        }
+        catch (JSONException e) {
+            keys.clear();
+        }
+        return keys;
+    }
+
+    private void saveRecent(List<String> keys) {
+        JSONArray array = new JSONArray();
+        for (String key : keys) array.put(key);
+        preferences.edit().putString("files_recent", array.toString()).apply();
+    }
+
+    private void addRecent(Entry entry) {
+        String key = recentKey(entry);
+        if (key == null) return;
+        ArrayList<String> keys = loadRecent();
+        keys.remove(key);
+        keys.add(0, key);
+        while (keys.size() > MAX_RECENT) keys.remove(keys.size() - 1);
+        saveRecent(keys);
+    }
+
+    private void removeRecent(String key) {
+        ArrayList<String> keys = loadRecent();
+        if (keys.remove(key)) saveRecent(keys);
+    }
+
+    private String recentLabel(String key) {
+        if (key.startsWith("f:")) {
+            File dir = new File(key.substring(2));
+            File root = findRoot(dir);
+            return root != null ? getRootLabel(root) + dir.getPath().substring(root.getPath().length()) : dir.getPath();
+        }
+        int newline = key.indexOf('\n');
+        return newline > 2 ? key.substring(2, newline) + "/" + key.substring(newline + 1) : null;
+    }
+
+    private void openRecent(String key) {
+        ArrayList<Entry> stack = new ArrayList<>();
+        if (key.startsWith("f:")) {
+            File dir = new File(key.substring(2));
+            File root = findRoot(dir);
+            if (!dir.isDirectory() || root == null) {
+                removeRecent(key);
+                AppUtils.showToast(getContext(), R.string.files_folder_missing);
+                updatePanel();
+                return;
+            }
+            stack.add(Entry.root(root));
+            String rel = dir.getPath().substring(root.getPath().length());
+            File folder = root;
+            for (String part : rel.split("/")) {
+                if (part.isEmpty()) continue;
+                folder = new File(folder, part);
+                stack.add(Entry.local(folder, true));
+            }
+        }
+        else {
+            int newline = key.indexOf('\n');
+            String name = key.substring(2, newline);
+            String path = key.substring(newline + 1);
+            NetDrives.Server server = null;
+            for (NetDrives.Server s : panelServers) {
+                if (s.name.equals(name)) server = s;
+            }
+            if (server == null) {
+                removeRecent(key);
+                AppUtils.showToast(getContext(), R.string.files_folder_missing);
+                updatePanel();
+                return;
+            }
+            Entry serverEntry = Entry.server(server);
+            stack.add(Entry.network());
+            stack.add(serverEntry);
+            String base = serverEntry.path;
+            if (!path.equals(base)) {
+                if (base.isEmpty() || path.startsWith(base + "/")) {
+                    String dir = base;
+                    for (String part : path.substring(base.isEmpty() ? 0 : base.length() + 1).split("/")) {
+                        if (part.isEmpty()) continue;
+                        dir = NetDrives.join(dir, part);
+                        stack.add(new Entry(Entry.Kind.REMOTE, null, server, dir, part, true, 0, 0));
+                    }
+                }
+                else {
+                    int slash = path.lastIndexOf('/');
+                    stack.add(new Entry(Entry.Kind.REMOTE, null, server, path, slash >= 0 ? path.substring(slash + 1) : path, true, 0, 0));
+                }
+            }
+        }
+        setStack(stack);
     }
 
     private View addAction(LayoutInflater inflater, int iconResId, int textResId, View.OnClickListener listener) {
@@ -265,7 +572,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
     // ---- listing ----
 
-    private final HashMap<String, String> rootLabels = new HashMap<>();
+    private final Map<String, String> rootLabels = new ConcurrentHashMap<>();
 
     /** Internal storage, SD cards and USB drives. getExternalFilesDirs() leaves USB OTG volumes out. */
     private ArrayList<File> getStorageRoots() {
@@ -340,12 +647,14 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         Executors.newSingleThreadExecutor().execute(() -> {
             ArrayList<Entry> list = new ArrayList<>();
             String error = null;
+            final ArrayList<File> roots = getStorageRoots();
+            final ArrayList<NetDrives.Server> servers = NetDrives.loadServers();
             if (location == null) {
-                for (File root : getStorageRoots()) list.add(Entry.root(root));
+                for (File root : roots) list.add(Entry.root(root));
                 list.add(Entry.network());
             }
             else if (location.kind == Entry.Kind.NETWORK) {
-                for (NetDrives.Server server : NetDrives.loadServers()) list.add(Entry.server(server));
+                for (NetDrives.Server server : servers) list.add(Entry.server(server));
             }
             else if (network) {
                 try {
@@ -388,6 +697,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 emptyTextView.setVisibility(entries.isEmpty() ? View.VISIBLE : View.GONE);
                 updateSelectionBar();
                 updatePathBar();
+                panelRoots = roots;
+                panelServers = servers;
+                if (location != null && loadError == null) addRecent(location);
+                updatePanel();
                 if (loadError != null) ContentDialog.alert(getContext(), getString(R.string.files_network_error, loadError), null);
             });
         });
@@ -502,6 +815,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
     @Override
     public boolean onBackPressed() {
+        if (overlayOpen) {
+            closeOverlay();
+            return true;
+        }
         if (!selectedKeys.isEmpty()) {
             clearSelection();
             return true;
@@ -538,7 +855,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem menuItem) {
         int itemId = menuItem.getItemId();
-        if (itemId == R.id.menu_item_select_all) {
+        if (itemId == R.id.menu_item_side_panel) {
+            togglePanel();
+            return true;
+        }
+        else if (itemId == R.id.menu_item_select_all) {
             for (Entry entry : entries) {
                 if (isSelectable(entry)) selectedKeys.add(entry.key());
             }

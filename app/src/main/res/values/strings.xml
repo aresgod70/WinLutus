@@ -548,6 +548,11 @@
     <string name="files_delete_many">Delete %1$d items?</string>
     <string name="files_no_app_to_open">No app can open this file</string>
     <string name="files_info_size">Size: %1$s</string>
+    <string name="files_side_panel">Side panel</string>
+    <string name="files_current_folder">Current folder</string>
+    <string name="files_storage">Storage</string>
+    <string name="files_recent">Recent</string>
+    <string name="files_folder_missing">This folder is no longer available</string>
     <string name="files_new">New</string>
     <string name="files_new_folder">New folder</string>
     <string name="files_new_file">New file</string>
