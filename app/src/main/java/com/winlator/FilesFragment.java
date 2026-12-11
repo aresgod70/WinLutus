@@ -369,7 +369,19 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         View home = addPanelItem(R.drawable.icon_action_bar_home, getString(R.string.home), null, c == null, (v) -> setStack(new ArrayList<>()));
         ((ImageView)home.findViewById(R.id.ImageView)).setColorFilter(resolveAttr(context, R.attr.colorSecondaryText, true));
         if (c != null && c.kind != Entry.Kind.STORAGE_ROOT && c.kind != Entry.Kind.NETWORK && c.kind != Entry.Kind.SERVER) {
-            addPanelItem(R.drawable.container_folder, getTitle(c), getFullPath(c), true, (v) -> closeOverlay());
+            View currentItem = addPanelItem(R.drawable.container_folder, getTitle(c), getFullPath(c), true, (v) -> closeOverlay());
+            if (recentKey(c) != null) {
+                currentItem.setOnLongClickListener((v) -> {
+                    PopupMenu popup = new PopupMenu(requireContext(), v);
+                    popup.getMenu().add(0, 1, 0, R.string.files_add_bookmark);
+                    popup.setOnMenuItemClickListener((menuItem) -> {
+                        addBookmark(c);
+                        return true;
+                    });
+                    popup.show();
+                    return true;
+                });
+            }
         }
 
         for (File root : addPanelHeader(R.string.files_storage, "storage") ? panelRoots : new ArrayList<File>()) {
@@ -400,6 +412,28 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             for (NetDrives.Server server : panelServers) {
                 addPanelItem(R.drawable.container_drive, server.name, NetDrives.cleanHost(server.host), server.name.equals(currentServer),
                     (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network(), Entry.server(server)))));
+            }
+        }
+
+        ArrayList<String> bookmarks = loadKeys(PREF_BOOKMARKS);
+        if (!bookmarks.isEmpty() && addPanelHeader(R.string.files_bookmarks, "bookmarks")) {
+            String here = c != null ? recentKey(c) : null;
+            for (final String key : bookmarks) {
+                String label = recentLabel(key);
+                if (label == null) continue;
+                int slash = label.lastIndexOf('/');
+                View item = addPanelItem(R.drawable.container_folder_favorites, slash >= 0 ? label.substring(slash + 1) : label, label,
+                    key.equals(here), (v) -> openLocation(key, false));
+                item.setOnLongClickListener((v) -> {
+                    PopupMenu popup = new PopupMenu(requireContext(), v);
+                    popup.getMenu().add(0, 1, 0, R.string.files_remove_bookmark);
+                    popup.setOnMenuItemClickListener((menuItem) -> {
+                        removeBookmark(key);
+                        return true;
+                    });
+                    popup.show();
+                    return true;
+                });
             }
         }
 
@@ -517,10 +551,21 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         return null;
     }
 
+    private static final String PREF_RECENT = "files_recent";
+    private static final String PREF_BOOKMARKS = "files_bookmarks";
+
     private ArrayList<String> loadRecent() {
+        return loadKeys(PREF_RECENT);
+    }
+
+    private void saveRecent(List<String> keys) {
+        saveKeys(PREF_RECENT, keys);
+    }
+
+    private ArrayList<String> loadKeys(String prefName) {
         ArrayList<String> keys = new ArrayList<>();
         try {
-            JSONArray array = new JSONArray(preferences.getString("files_recent", "[]"));
+            JSONArray array = new JSONArray(preferences.getString(prefName, "[]"));
             for (int i = 0; i < array.length(); i++) keys.add(array.getString(i));
         }
         catch (JSONException e) {
@@ -529,10 +574,28 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         return keys;
     }
 
-    private void saveRecent(List<String> keys) {
+    private void saveKeys(String prefName, List<String> keys) {
         JSONArray array = new JSONArray();
         for (String key : keys) array.put(key);
-        preferences.edit().putString("files_recent", array.toString()).apply();
+        preferences.edit().putString(prefName, array.toString()).apply();
+    }
+
+    private void addBookmark(Entry entry) {
+        String key = recentKey(entry);
+        if (key == null) return;
+        ArrayList<String> keys = loadKeys(PREF_BOOKMARKS);
+        if (!keys.contains(key)) {
+            keys.add(key);
+            saveKeys(PREF_BOOKMARKS, keys);
+        }
+        AppUtils.showToast(getContext(), R.string.files_bookmarked);
+        updatePanel();
+    }
+
+    private void removeBookmark(String key) {
+        ArrayList<String> keys = loadKeys(PREF_BOOKMARKS);
+        if (keys.remove(key)) saveKeys(PREF_BOOKMARKS, keys);
+        updatePanel();
     }
 
     private void addRecent(Entry entry) {
@@ -561,12 +624,17 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private void openRecent(String key) {
+        openLocation(key, true);
+    }
+
+    /** Opens a "f:"/"r:" location; a missing one is dropped from the recent list (bookmarks stay). */
+    private void openLocation(String key, boolean recent) {
         ArrayList<Entry> stack = new ArrayList<>();
         if (key.startsWith("f:")) {
             File dir = new File(key.substring(2));
             File root = findRoot(dir);
             if (!dir.isDirectory() || root == null) {
-                removeRecent(key);
+                if (recent) removeRecent(key);
                 AppUtils.showToast(getContext(), R.string.files_folder_missing);
                 updatePanel();
                 return;
@@ -589,7 +657,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 if (s.name.equals(name)) server = s;
             }
             if (server == null) {
-                removeRecent(key);
+                if (recent) removeRecent(key);
                 AppUtils.showToast(getContext(), R.string.files_folder_missing);
                 updatePanel();
                 return;
@@ -1138,6 +1206,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         boolean local = first.isLocal();
         if (single && !first.dir && SevenZip.isArchive(new File(first.name))) addExtractItems(menu, first);
         if (single && !first.dir && local) menu.add(0, MENU_OPEN_WITH, 0, R.string.files_open_with);
+        if (single && first.dir && recentKey(first) != null) menu.add(0, MENU_BOOKMARK, 0, R.string.files_add_bookmark);
         if (local) {
             menu.add(0, MENU_COMPRESS, 0, R.string.files_compress);
             menu.add(0, MENU_INFO, 0, R.string.information);
@@ -1158,6 +1227,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             else if (id == MENU_OPEN_WITH) openWith(first.file);
             else if (id == MENU_COMPRESS) showCompressDialog(targets);
             else if (id == MENU_INFO) showInfo(targets);
+            else if (id == MENU_BOOKMARK) {
+                addBookmark(first);
+                clearSelection();
+            }
             return true;
         });
         popup.show();
@@ -1218,6 +1291,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private static final int MENU_EXTRACT_DOWNLOADS = 11;
     private static final int MENU_EDIT_SERVER = 12;
     private static final int MENU_REMOVE_SERVER = 13;
+    private static final int MENU_BOOKMARK = 14;
 
     private void addExtractItems(Menu menu, Entry archive) {
         String base = SevenZip.getBaseName(new File(archive.name));
