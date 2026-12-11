@@ -918,22 +918,16 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         ActionBar actionBar = activity.getSupportActionBar();
         if (actionBar == null) return;
         Entry c = current();
+        actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_menu);
         if (!selectedKeys.isEmpty()) {
             int total = 0;
             for (Entry entry : entries) {
                 if (isSelectable(entry)) total++;
             }
-            actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_back);
             actionBar.setTitle(getString(R.string.files_selection_count, selectedKeys.size(), total));
         }
-        else if (c == null) {
-            actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_menu);
-            actionBar.setTitle(getHomeTitle());
-        }
-        else {
-            actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_back);
-            actionBar.setTitle(getTitle(c));
-        }
+        else if (c == null) actionBar.setTitle(getHomeTitle());
+        else actionBar.setTitle(getTitle(c));
     }
 
     /** Home › storage › folder … ; each part jumps to that folder. */
@@ -1019,18 +1013,16 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             return true;
         }
         // Going up keeps the clipboard, so copied files can be pasted in a parent folder.
-        if (!folderStack.isEmpty()) return onOptionsMenuClicked();
+        if (!folderStack.isEmpty()) return super.onOptionsMenuClicked();
         clearClipboard();
         return false;
     }
 
+    /** The toolbar button always opens the app menu; the path bar and side panel navigate folders. */
     @Override
     public boolean onOptionsMenuClicked() {
-        if (!selectedKeys.isEmpty()) {
-            clearSelection();
-            return true;
-        }
-        return super.onOptionsMenuClicked();
+        closeOverlay();
+        return false;
     }
 
     // ---- toolbar menu ----
