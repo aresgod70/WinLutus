@@ -11,6 +11,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.provider.DocumentsContract;
+import android.provider.Settings;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 import android.text.InputType;
@@ -44,6 +46,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
 import androidx.fragment.app.FragmentActivity;
 import androidx.recyclerview.widget.RecyclerView;
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.winlator.contentdialog.ContentDialog;
 import com.winlator.core.AppUtils;
@@ -167,6 +170,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private View actMore;
     private boolean selectionMenuShown;
     private static final int MAX_RECENT = 8;
+    private SwipeRefreshLayout swipeRefresh;
     private FrameLayout panelDock;
     private FrameLayout panelOverlay;
     private View panelScrim;
@@ -217,6 +221,15 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         pathScroll = (HorizontalScrollView)inflater.inflate(R.layout.files_path_bar, root, false);
         pathBar = pathScroll.findViewById(R.id.LLPath);
         root.addView(pathScroll, 1);
+
+        ViewGroup listParent = (ViewGroup)recyclerView.getParent();
+        int listIndex = listParent.indexOfChild(recyclerView);
+        ViewGroup.LayoutParams listParams = recyclerView.getLayoutParams();
+        listParent.removeView(recyclerView);
+        swipeRefresh = new SwipeRefreshLayout(inflater.getContext());
+        swipeRefresh.addView(recyclerView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        swipeRefresh.setOnRefreshListener(this::refreshContent);
+        listParent.addView(swipeRefresh, listIndex, listParams);
 
         actionBarView = (LinearLayout)inflater.inflate(R.layout.files_action_bar, root, false);
         root.addView(actionBarView);
@@ -359,8 +372,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             addPanelItem(R.drawable.container_folder, getTitle(c), getFullPath(c), true, (v) -> closeOverlay());
         }
 
-        addPanelHeader(R.string.files_storage);
-        for (File root : panelRoots) {
+        for (File root : addPanelHeader(R.string.files_storage, "storage") ? panelRoots : new ArrayList<File>()) {
             View item = addPanelItem(R.drawable.container_drive, getRootLabel(root),
                 getString(R.string.files_free_of, StringUtils.formatBytes(root.getFreeSpace()), StringUtils.formatBytes(root.getTotalSpace())),
                 root.equals(currentRoot), (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.root(root)))));
@@ -374,37 +386,93 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 usage.setProgress(percent);
                 usage.setVisibility(View.VISIBLE);
             }
+            item.setOnLongClickListener((v) -> {
+                showStorageMenu(v, root);
+                return true;
+            });
         }
 
-        addPanelHeader(R.string.files_network);
-        if (panelServers.isEmpty()) {
-            addPanelItem(R.drawable.icon_popup_menu_folder_list, getString(R.string.files_network), getString(R.string.files_network_subtitle),
-                c != null && c.kind == Entry.Kind.NETWORK, (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network()))));
-        }
-        for (NetDrives.Server server : panelServers) {
-            addPanelItem(R.drawable.container_drive, server.name, NetDrives.cleanHost(server.host), server.name.equals(currentServer),
-                (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network(), Entry.server(server)))));
+        if (addPanelHeader(R.string.files_network, "network")) {
+            if (panelServers.isEmpty()) {
+                addPanelItem(R.drawable.icon_popup_menu_folder_list, getString(R.string.files_network), getString(R.string.files_network_subtitle),
+                    c != null && c.kind == Entry.Kind.NETWORK, (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network()))));
+            }
+            for (NetDrives.Server server : panelServers) {
+                addPanelItem(R.drawable.container_drive, server.name, NetDrives.cleanHost(server.host), server.name.equals(currentServer),
+                    (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network(), Entry.server(server)))));
+            }
         }
 
         String currentKey = c != null ? recentKey(c) : null;
-        boolean header = false;
+        ArrayList<String> recentKeys = new ArrayList<>();
+        ArrayList<String> recentLabels = new ArrayList<>();
         for (String key : loadRecent()) {
-            if (key.equals(currentKey)) continue;
-            String label = recentLabel(key);
+            String label = key.equals(currentKey) ? null : recentLabel(key);
             if (label == null) continue;
-            if (!header) {
-                addPanelHeader(R.string.files_recent);
-                header = true;
+            recentKeys.add(key);
+            recentLabels.add(label);
+        }
+        if (!recentKeys.isEmpty() && addPanelHeader(R.string.files_recent, "recent")) {
+            for (int i = 0; i < recentKeys.size(); i++) {
+                final String key = recentKeys.get(i);
+                String label = recentLabels.get(i);
+                int slash = label.lastIndexOf('/');
+                addPanelItem(R.drawable.container_folder, slash >= 0 ? label.substring(slash + 1) : label, label, false, (v) -> openRecent(key));
             }
-            int slash = label.lastIndexOf('/');
-            addPanelItem(R.drawable.container_folder, slash >= 0 ? label.substring(slash + 1) : label, label, false, (v) -> openRecent(key));
         }
     }
 
-    private void addPanelHeader(int textResId) {
+    /** Adds a section header that collapses/expands the section; returns whether it is expanded. */
+    private boolean addPanelHeader(int textResId, String section) {
+        final String prefKey = "files_panel_collapsed_" + section;
+        boolean expanded = !preferences.getBoolean(prefKey, false);
         TextView header = (TextView)LayoutInflater.from(getContext()).inflate(R.layout.files_panel_header, panelItems, false);
-        header.setText(textResId);
+        header.setText((expanded ? "\u25BE  " : "\u25B8  ") + getString(textResId));
+        header.setBackgroundResource(resolveAttr(requireContext(), android.R.attr.selectableItemBackground, false));
+        header.setOnClickListener((v) -> {
+            preferences.edit().putBoolean(prefKey, expanded).apply();
+            updatePanel();
+        });
         panelItems.addView(header);
+        return expanded;
+    }
+
+    private void showStorageMenu(View anchor, final File root) {
+        final boolean primary = root.equals(Environment.getExternalStorageDirectory());
+        PopupMenu popup = new PopupMenu(requireContext(), anchor);
+        popup.getMenu().add(0, 1, 0, R.string.files_open);
+        popup.getMenu().add(0, 2, 0, primary ? R.string.files_storage_settings : R.string.files_eject);
+        popup.setOnMenuItemClickListener((menuItem) -> {
+            if (menuItem.getItemId() == 1) setStack(new ArrayList<>(Arrays.asList(Entry.root(root))));
+            else openStorageSettings(root, primary);
+            return true;
+        });
+        popup.show();
+    }
+
+    /** Apps cannot unmount volumes; the system page of the volume has Unmount. */
+    private void openStorageSettings(File root, boolean primary) {
+        closeOverlay();
+        if (!primary) {
+            Intent intent = new Intent("android.provider.action.DOCUMENT_ROOT_SETTINGS");
+            intent.setDataAndType(DocumentsContract.buildRootUri("com.android.externalstorage.documents", root.getName()), DocumentsContract.Root.MIME_TYPE_ITEM);
+            try {
+                startActivity(intent);
+                return;
+            }
+            catch (ActivityNotFoundException | SecurityException e) {
+                // fall back to the storage list
+            }
+        }
+        for (String action : new String[]{Settings.ACTION_INTERNAL_STORAGE_SETTINGS, Settings.ACTION_SETTINGS}) {
+            try {
+                startActivity(new Intent(action));
+                return;
+            }
+            catch (ActivityNotFoundException | SecurityException e) {
+                // try the next one
+            }
+        }
     }
 
     private View addPanelItem(int iconResId, String title, String subtitle, boolean selected, View.OnClickListener listener) {
@@ -714,6 +782,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             activity.runOnUiThread(() -> {
                 if (generation != loadGeneration || !isAdded()) return;
                 if (preloaderDialog.isShowing()) preloaderDialog.close();
+                if (swipeRefresh != null) swipeRefresh.setRefreshing(false);
                 entries = list;
                 HashSet<String> keys = new HashSet<>();
                 for (Entry entry : entries) keys.add(entry.key());
@@ -1192,7 +1261,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private void showItemMenu(View anchor, Entry item) {
-        if (item.kind == Entry.Kind.STORAGE_ROOT || item.kind == Entry.Kind.NETWORK) {
+        if (item.kind == Entry.Kind.STORAGE_ROOT) {
+            showStorageMenu(anchor, item.file);
+            return;
+        }
+        if (item.kind == Entry.Kind.NETWORK) {
             openFolder(item);
             return;
         }

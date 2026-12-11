@@ -553,6 +553,9 @@
     <string name="files_storage">Storage</string>
     <string name="files_recent">Recent</string>
     <string name="files_folder_missing">This folder is no longer available</string>
+    <string name="files_open">Open</string>
+    <string name="files_eject">Eject (storage settings)</string>
+    <string name="files_storage_settings">Storage settings</string>
     <string name="files_new">New</string>
     <string name="files_new_folder">New folder</string>
     <string name="files_new_file">New file</string>
