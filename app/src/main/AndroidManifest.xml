@@ -89,6 +89,12 @@
             android:name="com.winlator.services.FileTransferService"
             android:exported="false" />
 
+        <activity android:name="com.winlator.ImageViewerActivity"
+            android:theme="@style/AppThemeFullscreenDark"
+            android:exported="false"
+            android:screenOrientation="sensor"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|density|navigation" />
+
         <activity android:name="com.winlator.TextEditorActivity"
             android:theme="@style/AppThemeDark"
             android:exported="false"

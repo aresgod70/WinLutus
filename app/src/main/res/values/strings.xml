@@ -581,6 +581,7 @@
     <string name="files_transfer_to">To: %1$s</string>
     <string name="files_transfers_channel">File transfers</string>
     <string name="files_transfer_running">Another transfer is still running</string>
+    <string name="image_viewer_cannot_open">Cannot show this image</string>
     <string name="files_new">New</string>
     <string name="files_new_folder">New folder</string>
     <string name="files_new_file">New file</string>

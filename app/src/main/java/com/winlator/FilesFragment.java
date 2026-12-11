@@ -8,6 +8,8 @@ import android.content.res.Configuration;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.ImageDecoder;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -1326,6 +1328,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             menu.setOnMenuItemClickListener((item) -> onExtractItem(item.getItemId(), entry));
             menu.show();
         }
+        else if (ImageViewerActivity.isImage(entry.name)) {
+            Intent intent = new Intent(getActivity(), ImageViewerActivity.class);
+            intent.putExtra(ImageViewerActivity.EXTRA_PATH, entry.file.getPath());
+            startActivity(intent);
+        }
         else if (isTextFile(entry.file)) editText(entry.file);
         else openWith(entry.file);
     }
@@ -1382,6 +1389,35 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private static boolean isApk(Entry entry) {
         return !entry.dir && (entry.kind == Entry.Kind.LOCAL || entry.kind == Entry.Kind.REMOTE)
             && FileUtils.getExtension(entry.name).toLowerCase(Locale.ENGLISH).equals("apk");
+    }
+
+    /** A small copy of an image for the list, decoded at a reduced size. */
+    private static Bitmap loadThumbnail(File file, int size) {
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(file.getPath(), options);
+        if (options.outWidth > 0 && options.outHeight > 0) {
+            int sample = 1;
+            while (Math.min(options.outWidth, options.outHeight) / (sample * 2) >= size) sample *= 2;
+            options = new BitmapFactory.Options();
+            options.inSampleSize = sample;
+            Bitmap bitmap = BitmapFactory.decodeFile(file.getPath(), options);
+            if (bitmap != null) return bitmap;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            // HEIC/AVIF and others BitmapFactory can't read.
+            try {
+                return ImageDecoder.decodeBitmap(ImageDecoder.createSource(file), (decoder, info, source) -> {
+                    int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                    float scale = Math.min(1f, (float)size / Math.min(w, h));
+                    decoder.setTargetSize(Math.max(1, (int)(w * scale)), Math.max(1, (int)(h * scale)));
+                });
+            }
+            catch (IOException | RuntimeException e) {
+                return null;
+            }
+        }
+        return null;
     }
 
     /** The app icon inside an APK file, or null. */
@@ -2334,7 +2370,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         imageView.setTag(null);
         if (entry.kind != Entry.Kind.LOCAL || entry.dir) return;
         String ext = FileUtils.getExtension(entry.name).toLowerCase(Locale.ENGLISH);
-        if (!ext.equals("exe") && !ext.equals("ico") && !ext.equals("apk")) return;
+        final boolean image = !ext.equals("ico") && ImageViewerActivity.isImage(entry.name);
+        if (!ext.equals("exe") && !ext.equals("ico") && !ext.equals("apk") && !image) return;
         final String key = entry.file.getPath() + ":" + entry.modified;
         Bitmap cached = FILE_ICONS.get(key);
         if (cached != null) {
@@ -2352,7 +2389,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 if (!key.equals(imageView.getTag())) return;
                 Bitmap icon = null;
                 try {
-                    if (apk) icon = loadApkIcon(appContext, file);
+                    if (image) icon = loadThumbnail(file, 128);
+                    else if (apk) icon = loadApkIcon(appContext, file);
                     else icon = ico ? MSIcon.decodeFile(file) : PEParser.extractIcon(file);
                 }
                 catch (Throwable e) {
