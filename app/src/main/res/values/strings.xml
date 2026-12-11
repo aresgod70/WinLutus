@@ -502,7 +502,7 @@
     <string name="games_scan_wine">Scan Wine games</string>
     <string name="games_scan_native">Scan native games</string>
     <string name="games_export_only_wine">Only Wine shortcuts can be exported</string>
-    <string name="files">Files</string>
+    <string name="files">File Manager</string>
     <string name="files_internal_storage">Internal storage</string>
     <string name="files_sd_card">SD card</string>
     <string name="files_free_of">%1$s free of %2$s</string>
