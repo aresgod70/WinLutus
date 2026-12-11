@@ -225,6 +225,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             itemId == R.id.menu_item_filter_engine ||
             itemId == R.id.menu_item_show_missing ||
             itemId == R.id.menu_item_new_folder ||
+            itemId == R.id.menu_item_show_hidden ||
             itemId == R.id.menu_item_export ||
             itemId == R.id.menu_item_import ||
             itemId == R.id.menu_item_copy ||
@@ -259,6 +260,8 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         if (itemId == R.id.menu_item_shortcuts) {
             preferences.edit().putBoolean("show_shortcuts_first", true).apply();
             showFragment(new GamesFragment());
+        } else if (itemId == R.id.menu_item_files) {
+            showFragment(new FilesFragment());
         } else if (itemId == R.id.menu_item_containers) {
             preferences.edit().putBoolean("show_shortcuts_first", false).apply();
             showFragment(new ContainersFragment());

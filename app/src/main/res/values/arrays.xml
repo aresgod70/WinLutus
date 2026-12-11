@@ -186,4 +186,12 @@
         <item>WGL</item>
         <item>EGL</item>
     </string-array>
+    <string-array name="files_compression_levels">
+        <item>Store</item>
+        <item>Fastest</item>
+        <item>Fast</item>
+        <item>Normal</item>
+        <item>Maximum</item>
+        <item>Ultra</item>
+    </string-array>
 </resources>

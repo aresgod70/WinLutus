@@ -1,0 +1,61 @@
+--- a/CPP/Common/StringConvert.cpp
++++ b/CPP/Common/StringConvert.cpp
+@@ -259,12 +259,58 @@
+ 
+ bool g_ForceToUTF8 = true; // false;
+ 
++#include "Cp932Table.h"
++
++/* Archive names in the OEM code page (zip without the UTF-8 flag, lzh) are often Shift-JIS,
++   which mbstowcs() cannot decode on Android. Returns false if src is not valid CP932. */
++static bool Cp932ToUnicode(const AString &src, UString &dest)
++{
++  const Byte *s = (const Byte *)src.Ptr();
++  const unsigned len = src.Len();
++  wchar_t *d = dest.GetBuf(len);
++  unsigned n = 0;
++  for (unsigned i = 0; i < len;)
++  {
++    const unsigned c = s[i++];
++    unsigned w;
++    if (c < 0x80)
++      w = c;
++    else if (c >= 0xA1 && c <= 0xDF)
++      w = 0xFF61 + (c - 0xA1);
++    else if ((c >= 0x81 && c <= 0x9F) || (c >= 0xE0 && c <= 0xFC))
++    {
++      if (i == len)
++        return false;
++      const unsigned t = s[i++];
++      if (t < 0x40 || t == 0x7F || t > 0xFC)
++        return false;
++      const unsigned row = c <= 0x9F ? c - 0x81 : c - 0xE0 + 0x1F;
++      const unsigned col = t < 0x7F ? t - 0x40 : t - 0x41;
++      w = g_Cp932Table[row][col];
++      if (w == 0)
++        return false;
++    }
++    else
++      return false;
++    d[n++] = (wchar_t)w;
++  }
++  dest.ReleaseBuf_SetEnd(n);
++  return true;
++}
++
+ void MultiByteToUnicodeString2(UString &dest, const AString &src, UINT codePage)
+ {
+   dest.Empty();
+   if (src.IsEmpty())
+     return;
+ 
++  if (codePage == 932 || (codePage == CP_OEMCP && !CheckUTF8_AString(src)))
++  {
++    if (Cp932ToUnicode(src, dest))
++      return;
++    dest.Empty();
++  }
++
+   if (codePage == CP_UTF8 || g_ForceToUTF8)
+   {
+ #if 1
