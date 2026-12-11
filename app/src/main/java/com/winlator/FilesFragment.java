@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Environment;
+import android.text.InputType;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuInflater;
@@ -35,6 +36,7 @@ import com.winlator.contentdialog.ContentDialog;
 import com.winlator.core.AppUtils;
 import com.winlator.core.DownloadProgressDialog;
 import com.winlator.core.FileUtils;
+import com.winlator.core.NetDrives;
 import com.winlator.core.SevenZip;
 import com.winlator.core.StringUtils;
 
@@ -53,24 +55,105 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Files tab: a general file manager for the device storage. Archives are extracted and created by
- * 7-Zip ({@link SevenZip}, a native multi-threaded process), so extraction runs at native speed.
+ * Files tab: a file manager for the device storage and for network shares (SMB, through the bundled
+ * rclone, with the same server list as WFM). Archives are extracted and created by 7-Zip
+ * ({@link SevenZip}, a native multi-threaded process), so extraction runs at native speed; archives
+ * on a share are downloaded next to the destination first and removed after extraction.
  */
-public class FilesFragment extends BaseFileManagerFragment<File> {
+public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> {
     private static final String PAYLOAD_SELECTION = "selection";
     private static final int[] LEVELS = {0, 1, 3, 5, 7, 9};
 
+    /** One row: a storage root, the Network folder, a server, a local file or a file on a share. */
+    public static final class Entry {
+        enum Kind { STORAGE_ROOT, NETWORK, SERVER, LOCAL, REMOTE }
+
+        final Kind kind;
+        final File file;
+        final NetDrives.Server server;
+        /** REMOTE: "share/dir/name"; SERVER: the folder to open first ("" = the share list) */
+        final String path;
+        final String name;
+        final boolean dir;
+        final long size;
+        final long modified;
+
+        private Entry(Kind kind, File file, NetDrives.Server server, String path, String name, boolean dir, long size, long modified) {
+            this.kind = kind;
+            this.file = file;
+            this.server = server;
+            this.path = path;
+            this.name = name;
+            this.dir = dir;
+            this.size = size;
+            this.modified = modified;
+        }
+
+        static Entry root(File file) {
+            return new Entry(Kind.STORAGE_ROOT, file, null, "", file.getName(), true, 0, 0);
+        }
+
+        static Entry network() {
+            return new Entry(Kind.NETWORK, null, null, "", "", true, 0, 0);
+        }
+
+        static Entry server(NetDrives.Server server) {
+            return new Entry(Kind.SERVER, null, server, NetDrives.getHostPath(server.host), server.name, true, 0, 0);
+        }
+
+        static Entry local(File file, boolean dir) {
+            return new Entry(Kind.LOCAL, file, null, "", file.getName(), dir, dir ? 0 : file.length(), file.lastModified());
+        }
+
+        static Entry remote(NetDrives.Server server, String dirPath, NetDrives.Item item) {
+            return new Entry(Kind.REMOTE, null, server, NetDrives.join(dirPath, item.name), item.name, item.isDir, item.size, item.modified);
+        }
+
+        boolean isLocal() {
+            return kind == Kind.LOCAL || kind == Kind.STORAGE_ROOT;
+        }
+
+        boolean isRemote() {
+            return kind == Kind.REMOTE;
+        }
+
+        /** Folder of a REMOTE entry on its server. */
+        String remoteParent() {
+            int slash = path.lastIndexOf('/');
+            return slash >= 0 ? path.substring(0, slash) : "";
+        }
+
+        String key() {
+            switch (kind) {
+                case NETWORK: return "net";
+                case SERVER: return "s:" + server.name;
+                case REMOTE: return "r:" + server.name + "/" + path;
+                default: return "f:" + file.getPath();
+            }
+        }
+    }
+
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private final HashSet<String> selectedPaths = new HashSet<>();
-    private List<File> files = new ArrayList<>();
+    private final HashSet<String> selectedKeys = new HashSet<>();
+    private List<Entry> entries = new ArrayList<>();
+    private final ArrayList<Entry> clip = new ArrayList<>();
+    private boolean clipMove;
     private View selectionOptions;
     private DownloadProgressDialog progressDialog;
+    private NetDrives netDrives;
     private boolean showHidden;
     private int loadGeneration;
 
     /** Cancels a running copy/move/delete. */
     private static final class CopyTask {
         volatile boolean canceled;
+        NetDrives.Job job;
+
+        void cancel() {
+            canceled = true;
+            NetDrives.Job j = job;
+            if (j != null) j.cancel();
+        }
     }
 
     @Override
@@ -78,12 +161,16 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
         super.onCreate(savedInstanceState);
         viewStyle = ViewStyle.valueOf(preferences.getString("files_view_style", "LIST"));
         showHidden = preferences.getBoolean("files_show_hidden", false);
+        netDrives = new NetDrives(requireContext());
     }
 
     @Override
     public void onDestroy() {
         super.onDestroy();
         worker.shutdown();
+        // rclone only runs while the tab is open (stopped off the UI thread: it may still be busy).
+        final NetDrives net = netDrives;
+        Executors.newSingleThreadExecutor().execute(net::stop);
     }
 
     @Override
@@ -95,31 +182,54 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
 
         view.findViewById(R.id.BTCancelSelection).setOnClickListener((v) -> clearSelection());
         view.findViewById(R.id.BTSelectAll).setOnClickListener((v) -> {
-            boolean all = !files.isEmpty();
-            for (File file : files) {
-                if (!selectedPaths.contains(file.getPath())) all = false;
+            boolean all = !entries.isEmpty();
+            for (Entry entry : entries) {
+                if (!selectedKeys.contains(entry.key())) all = false;
             }
-            for (File file : files) {
-                if (all) selectedPaths.remove(file.getPath());
-                else selectedPaths.add(file.getPath());
+            for (Entry entry : entries) {
+                if (all) selectedKeys.remove(entry.key());
+                else selectedKeys.add(entry.key());
             }
             updateSelection();
         });
         Button compress = view.findViewById(R.id.BTExportAll);
         if (compress != null) {
             compress.setText(R.string.files_compress);
-            compress.setOnClickListener((v) -> showCompressDialog(getSelectedFiles()));
+            compress.setOnClickListener((v) -> showCompressDialog(getSelected()));
         }
-        view.findViewById(R.id.BTRemoveSelected).setOnClickListener((v) -> deleteFiles(getSelectedFiles()));
+        view.findViewById(R.id.BTRemoveSelected).setOnClickListener((v) -> deleteEntries(getSelected()));
         super.onViewCreated(view, savedInstanceState);
         updateSelectionBar();
     }
 
-    // ---- listing ----
+    // ---- location ----
 
-    private boolean isRootList() {
-        return folderStack.isEmpty();
+    private Entry current() {
+        return !folderStack.isEmpty() ? folderStack.peek() : null;
     }
+
+    /** The local folder shown, or null. */
+    private File currentLocalDir() {
+        Entry c = current();
+        return c != null && c.isLocal() ? c.file : null;
+    }
+
+    /** The server folder shown ("" = share list), or null when not on a share. */
+    private String currentRemotePath() {
+        Entry c = current();
+        if (c == null) return null;
+        if (c.kind == Entry.Kind.SERVER || c.kind == Entry.Kind.REMOTE) return c.path;
+        return null;
+    }
+
+    /** Whether files can be created/pasted here. */
+    private boolean isWritableLocation() {
+        if (currentLocalDir() != null) return true;
+        String remote = currentRemotePath();
+        return remote != null && !remote.isEmpty();
+    }
+
+    // ---- listing ----
 
     private ArrayList<File> getStorageRoots() {
         ArrayList<File> roots = new ArrayList<>();
@@ -138,42 +248,60 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
         super.refreshContent();
         final Activity activity = getActivity();
         if (activity == null) return;
-        final File dir = !folderStack.isEmpty() ? folderStack.peek() : null;
+        final Entry location = current();
         final int generation = ++loadGeneration;
         final boolean hidden = showHidden;
+        final boolean network = location != null && (location.kind == Entry.Kind.SERVER || location.kind == Entry.Kind.REMOTE);
+        if (network) preloaderDialog.show(R.string.files_connecting);
 
         Executors.newSingleThreadExecutor().execute(() -> {
-            ArrayList<File> list = new ArrayList<>();
-            if (dir == null) {
-                list.addAll(getStorageRoots());
+            ArrayList<Entry> list = new ArrayList<>();
+            String error = null;
+            if (location == null) {
+                for (File root : getStorageRoots()) list.add(Entry.root(root));
+                list.add(Entry.network());
             }
-            else {
-                File[] children = dir.listFiles();
-                if (children != null) {
-                    for (File child : children) {
-                        if (hidden || !child.getName().startsWith(".")) list.add(child);
+            else if (location.kind == Entry.Kind.NETWORK) {
+                for (NetDrives.Server server : NetDrives.loadServers()) list.add(Entry.server(server));
+            }
+            else if (network) {
+                try {
+                    for (NetDrives.Item item : netDrives.list(location.server, location.path)) {
+                        if (hidden || !item.name.startsWith(".")) list.add(Entry.remote(location.server, location.path, item));
                     }
                 }
-                final HashSet<String> dirs = new HashSet<>();
-                for (File file : list) {
-                    if (file.isDirectory()) dirs.add(file.getPath());
+                catch (NetDrives.NetException e) {
+                    error = e.getMessage();
+                }
+            }
+            else {
+                File[] children = location.file.listFiles();
+                if (children != null) {
+                    for (File child : children) {
+                        if (hidden || !child.getName().startsWith(".")) list.add(Entry.local(child, child.isDirectory()));
+                    }
                 }
                 list.sort((a, b) -> {
-                    int value = Boolean.compare(dirs.contains(b.getPath()), dirs.contains(a.getPath()));
-                    return value != 0 ? value : a.getName().compareToIgnoreCase(b.getName());
+                    int value = Boolean.compare(b.dir, a.dir);
+                    return value != 0 ? value : a.name.compareToIgnoreCase(b.name);
                 });
             }
 
+            final String loadError = error;
             activity.runOnUiThread(() -> {
                 if (generation != loadGeneration || !isAdded()) return;
-                files = list;
-                HashSet<String> paths = new HashSet<>();
-                for (File file : files) paths.add(file.getPath());
-                selectedPaths.retainAll(paths);
-                recyclerView.setAdapter(new FilesAdapter(files));
-                emptyTextView.setVisibility(files.isEmpty() ? View.VISIBLE : View.GONE);
+                if (preloaderDialog.isShowing()) preloaderDialog.close();
+                entries = list;
+                HashSet<String> keys = new HashSet<>();
+                for (Entry entry : entries) keys.add(entry.key());
+                selectedKeys.retainAll(keys);
+                recyclerView.setAdapter(new FilesAdapter(entries));
+                emptyTextView.setText(location != null && location.kind == Entry.Kind.NETWORK
+                    ? R.string.files_no_servers : R.string.no_items_to_display);
+                emptyTextView.setVisibility(entries.isEmpty() ? View.VISIBLE : View.GONE);
                 updateSelectionBar();
                 updateTitle();
+                if (loadError != null) ContentDialog.alert(getContext(), getString(R.string.files_network_error, loadError), null);
             });
         });
     }
@@ -183,15 +311,25 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
         if (activity == null) return;
         ActionBar actionBar = activity.getSupportActionBar();
         if (actionBar == null) return;
-        if (isRootList()) {
+        Entry c = current();
+        if (c == null) {
             actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_menu);
             actionBar.setTitle(getHomeTitle());
             return;
         }
-        File root = folderStack.firstElement();
-        File dir = folderStack.peek();
         actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_back);
-        actionBar.setTitle(getRootLabel(root) + dir.getPath().substring(root.getPath().length()));
+        if (c.kind == Entry.Kind.NETWORK) actionBar.setTitle(R.string.files_network);
+        else if (c.kind == Entry.Kind.SERVER || c.kind == Entry.Kind.REMOTE) {
+            actionBar.setTitle(c.server.name + (c.path.isEmpty() ? "" : "/" + c.path));
+        }
+        else {
+            File root = null;
+            for (Entry e : folderStack) {
+                if (e.kind == Entry.Kind.STORAGE_ROOT) root = e.file;
+            }
+            String path = c.file.getPath();
+            actionBar.setTitle(root != null ? getRootLabel(root) + path.substring(root.getPath().length()) : path);
+        }
     }
 
     @Override
@@ -199,7 +337,7 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
         return getString(R.string.files);
     }
 
-    private void openFolder(File dir) {
+    private void openFolder(Entry dir) {
         clearSelection();
         folderStack.push(dir);
         refreshContent();
@@ -207,13 +345,14 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
 
     @Override
     public boolean onBackPressed() {
-        if (!selectedPaths.isEmpty()) {
+        if (!selectedKeys.isEmpty()) {
             clearSelection();
             return true;
         }
         // Going up keeps the clipboard, so copied files can be pasted in a parent folder.
         if (!folderStack.isEmpty()) return onOptionsMenuClicked();
-        return super.onBackPressed();
+        clearClipboard();
+        return false;
     }
 
     @Override
@@ -258,67 +397,99 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
             refreshContent();
             return true;
         }
+        else if (itemId == R.id.menu_item_add) {
+            showServerDialog(null);
+            return true;
+        }
         return super.onOptionsItemSelected(menuItem);
     }
 
     private void createFolder() {
-        if (isRootList()) {
+        if (!isWritableLocation()) {
             AppUtils.showToast(getContext(), R.string.you_cannot_paste_files_here);
             return;
         }
-        final File dir = folderStack.peek();
+        final File dir = currentLocalDir();
+        final Entry location = current();
         ContentDialog.prompt(getContext(), R.string.new_folder, null, (name) -> {
-            File folder = new File(dir, name.trim());
-            if (folder.exists()) AppUtils.showToast(getContext(), R.string.there_already_file_with_that_name);
-            else if (!folder.mkdirs()) AppUtils.showToast(getContext(), R.string.files_operation_failed);
-            refreshContent();
+            if (dir != null) {
+                File folder = new File(dir, name.trim());
+                if (folder.exists()) AppUtils.showToast(getContext(), R.string.there_already_file_with_that_name);
+                else if (!folder.mkdirs()) AppUtils.showToast(getContext(), R.string.files_operation_failed);
+                refreshContent();
+            }
+            else runNetwork(() -> netDrives.mkdir(location.server, NetDrives.join(location.path, name.trim())));
         });
     }
 
     // ---- selection ----
 
-    private List<File> getSelectedFiles() {
-        ArrayList<File> result = new ArrayList<>();
-        for (File file : files) {
-            if (selectedPaths.contains(file.getPath())) result.add(file);
+    private List<Entry> getSelected() {
+        ArrayList<Entry> result = new ArrayList<>();
+        for (Entry entry : entries) {
+            if (selectedKeys.contains(entry.key())) result.add(entry);
         }
         return result;
     }
 
-    /** The files an item menu acts on: the whole selection if the item is part of it. */
-    private List<File> getTargets(File item) {
-        if (selectedPaths.contains(item.getPath())) return getSelectedFiles();
+    /** The entries an item menu acts on: the whole selection if the item is part of it. */
+    private List<Entry> getTargets(Entry item) {
+        if (selectedKeys.contains(item.key())) return getSelected();
         return new ArrayList<>(Arrays.asList(item));
     }
 
-    private void toggleSelection(File file) {
-        if (isRootList()) return;
-        if (!selectedPaths.remove(file.getPath())) selectedPaths.add(file.getPath());
+    private boolean isSelectable(Entry entry) {
+        return entry.kind == Entry.Kind.LOCAL || entry.kind == Entry.Kind.REMOTE;
+    }
+
+    private void toggleSelection(Entry entry) {
+        if (!isSelectable(entry)) return;
+        if (!selectedKeys.remove(entry.key())) selectedKeys.add(entry.key());
         updateSelection();
     }
 
     private void clearSelection() {
-        if (selectedPaths.isEmpty()) return;
-        selectedPaths.clear();
+        if (selectedKeys.isEmpty()) return;
+        selectedKeys.clear();
         updateSelection();
     }
 
     private void updateSelection() {
         RecyclerView.Adapter<?> adapter = recyclerView != null ? recyclerView.getAdapter() : null;
-        if (adapter != null) adapter.notifyItemRangeChanged(0, files.size(), PAYLOAD_SELECTION);
+        if (adapter != null) adapter.notifyItemRangeChanged(0, entries.size(), PAYLOAD_SELECTION);
         updateSelectionBar();
     }
 
     private void updateSelectionBar() {
-        if (selectionOptions != null) selectionOptions.setVisibility(selectedPaths.isEmpty() ? View.GONE : View.VISIBLE);
+        if (selectionOptions == null) return;
+        selectionOptions.setVisibility(selectedKeys.isEmpty() ? View.GONE : View.VISIBLE);
+        View compress = selectionOptions.findViewById(R.id.BTExportAll);
+        if (compress != null) compress.setVisibility(currentLocalDir() != null ? View.VISIBLE : View.GONE);
     }
 
     // ---- opening ----
 
-    private void open(File file) {
-        if (file.isDirectory()) openFolder(file);
-        else if (SevenZip.isArchive(file)) showExtractMenu(file);
-        else openWith(file);
+    private void open(Entry entry) {
+        if (entry.dir) {
+            openFolder(entry);
+        }
+        else if (entry.isRemote()) {
+            showItemMenu(findAnchor(entry), entry);
+        }
+        else if (SevenZip.isArchive(entry.file)) {
+            PopupMenu menu = new PopupMenu(getContext(), findAnchor(entry));
+            addExtractItems(menu.getMenu(), entry);
+            menu.setOnMenuItemClickListener((item) -> onExtractItem(item.getItemId(), entry));
+            menu.show();
+        }
+        else openWith(entry.file);
+    }
+
+    private View findAnchor(Entry entry) {
+        int index = entries.indexOf(entry);
+        RecyclerView.ViewHolder holder = index >= 0 ? recyclerView.findViewHolderForAdapterPosition(index) : null;
+        View anchor = holder != null ? holder.itemView.findViewById(R.id.BTMenu) : null;
+        return anchor != null ? anchor : recyclerView;
     }
 
     private void openWith(File file) {
@@ -338,18 +509,6 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
         }
     }
 
-    private void showExtractMenu(File archive) {
-        View anchor = null;
-        int index = files.indexOf(archive);
-        RecyclerView.ViewHolder holder = index >= 0 ? recyclerView.findViewHolderForAdapterPosition(index) : null;
-        if (holder != null) anchor = holder.itemView.findViewById(R.id.BTMenu);
-        if (anchor == null) anchor = recyclerView;
-        PopupMenu menu = new PopupMenu(getContext(), anchor);
-        addExtractItems(menu.getMenu(), archive);
-        menu.setOnMenuItemClickListener((item) -> onExtractItem(item.getItemId(), archive));
-        menu.show();
-    }
-
     private static final int MENU_EXTRACT_HERE = 1;
     private static final int MENU_EXTRACT_FOLDER = 2;
     private static final int MENU_EXTRACT_TO = 3;
@@ -360,20 +519,31 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
     private static final int MENU_RENAME = 8;
     private static final int MENU_DELETE = 9;
     private static final int MENU_INFO = 10;
+    private static final int MENU_EXTRACT_DOWNLOADS = 11;
+    private static final int MENU_EDIT_SERVER = 12;
+    private static final int MENU_REMOVE_SERVER = 13;
 
-    private void addExtractItems(Menu menu, File archive) {
-        menu.add(0, MENU_EXTRACT_HERE, 0, R.string.files_extract_here);
-        menu.add(0, MENU_EXTRACT_FOLDER, 0, getString(R.string.files_extract_to_folder, SevenZip.getBaseName(archive)));
+    private void addExtractItems(Menu menu, Entry archive) {
+        String base = SevenZip.getBaseName(new File(archive.name));
+        if (archive.isRemote()) {
+            menu.add(0, MENU_EXTRACT_DOWNLOADS, 0, getString(R.string.files_extract_to_downloads, base));
+        }
+        else {
+            menu.add(0, MENU_EXTRACT_HERE, 0, R.string.files_extract_here);
+            menu.add(0, MENU_EXTRACT_FOLDER, 0, getString(R.string.files_extract_to_folder, base));
+        }
         menu.add(0, MENU_EXTRACT_TO, 0, R.string.files_extract_to);
     }
 
-    private boolean onExtractItem(int itemId, File archive) {
-        File parent = archive.getParentFile();
+    private boolean onExtractItem(int itemId, Entry archive) {
         if (itemId == MENU_EXTRACT_HERE) {
-            extract(archive, parent, false);
+            extract(archive.file, archive.file.getParentFile(), false, null);
         }
         else if (itemId == MENU_EXTRACT_FOLDER) {
-            extract(archive, new File(parent, SevenZip.getBaseName(archive)), true);
+            extract(archive.file, new File(archive.file.getParentFile(), SevenZip.getBaseName(archive.file)), true, null);
+        }
+        else if (itemId == MENU_EXTRACT_DOWNLOADS) {
+            extractRemote(archive, Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
         }
         else if (itemId == MENU_EXTRACT_TO) {
             MainActivity activity = (MainActivity) getActivity();
@@ -385,7 +555,8 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
                     AppUtils.showToast(getContext(), R.string.files_operation_failed);
                     return;
                 }
-                extract(archive, new File(path), false);
+                if (archive.isRemote()) extractRemote(archive, new File(path));
+                else extract(archive.file, new File(path), false, null);
             });
             activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), MainActivity.OPEN_FILE_REQUEST_CODE);
         }
@@ -393,64 +564,111 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
         return true;
     }
 
-    private void showItemMenu(View anchor, File item) {
-        if (isRootList()) {
+    private void showItemMenu(View anchor, Entry item) {
+        if (item.kind == Entry.Kind.STORAGE_ROOT || item.kind == Entry.Kind.NETWORK) {
             openFolder(item);
             return;
         }
-        final List<File> targets = getTargets(item);
-        final boolean single = targets.size() == 1;
         PopupMenu popup = new PopupMenu(getContext(), anchor);
         Menu menu = popup.getMenu();
-        if (single && !item.isDirectory() && SevenZip.isArchive(item)) addExtractItems(menu, item);
-        if (single && !item.isDirectory()) menu.add(0, MENU_OPEN_WITH, 0, R.string.files_open_with);
+        if (item.kind == Entry.Kind.SERVER) {
+            menu.add(0, MENU_EDIT_SERVER, 0, R.string.files_edit_server);
+            menu.add(0, MENU_REMOVE_SERVER, 0, R.string.remove);
+            popup.setOnMenuItemClickListener((menuItem) -> {
+                if (menuItem.getItemId() == MENU_EDIT_SERVER) showServerDialog(item.server);
+                else removeServer(item.server);
+                return true;
+            });
+            popup.show();
+            return;
+        }
+
+        final List<Entry> targets = getTargets(item);
+        final boolean single = targets.size() == 1;
+        final boolean local = item.isLocal();
+        final boolean shareList = item.isRemote() && item.remoteParent().isEmpty();
+        if (single && !item.dir && SevenZip.isArchive(new File(item.name))) addExtractItems(menu, item);
+        if (single && !item.dir && local) menu.add(0, MENU_OPEN_WITH, 0, R.string.files_open_with);
         menu.add(0, MENU_COPY, 0, R.string.copy);
-        menu.add(0, MENU_CUT, 0, R.string.cut);
-        menu.add(0, MENU_COMPRESS, 0, R.string.files_compress);
-        if (single) menu.add(0, MENU_RENAME, 0, R.string.rename);
-        menu.add(0, MENU_DELETE, 0, R.string.remove);
-        menu.add(0, MENU_INFO, 0, R.string.information);
+        if (!shareList) {
+            menu.add(0, MENU_CUT, 0, R.string.cut);
+            if (local) menu.add(0, MENU_COMPRESS, 0, R.string.files_compress);
+            if (single) menu.add(0, MENU_RENAME, 0, R.string.rename);
+            menu.add(0, MENU_DELETE, 0, R.string.remove);
+        }
+        if (local) menu.add(0, MENU_INFO, 0, R.string.information);
 
         popup.setOnMenuItemClickListener((menuItem) -> {
             int id = menuItem.getItemId();
             if (onExtractItem(id, item)) return true;
-            if (id == MENU_OPEN_WITH) openWith(item);
-            else if (id == MENU_COPY || id == MENU_CUT) {
-                clearClipboard();
-                clipboard = new Clipboard(targets.toArray(new File[0]), id == MENU_CUT);
-                pasteButton.setVisibility(View.VISIBLE);
-                clearSelection();
-            }
+            if (id == MENU_OPEN_WITH) openWith(item.file);
+            else if (id == MENU_COPY || id == MENU_CUT) setClip(targets, id == MENU_CUT);
             else if (id == MENU_COMPRESS) showCompressDialog(targets);
             else if (id == MENU_RENAME) rename(item);
-            else if (id == MENU_DELETE) deleteFiles(targets);
+            else if (id == MENU_DELETE) deleteEntries(targets);
             else if (id == MENU_INFO) showInfo(targets);
             return true;
         });
         popup.show();
     }
 
-    private void rename(File file) {
-        ContentDialog.prompt(getContext(), R.string.rename, file.getName(), (name) -> {
-            name = name.trim();
-            if (name.isEmpty() || name.equals(file.getName())) return;
-            File target = new File(file.getParentFile(), name);
-            if (target.exists()) AppUtils.showToast(getContext(), R.string.there_already_file_with_that_name);
-            else if (!file.renameTo(target)) AppUtils.showToast(getContext(), R.string.files_operation_failed);
-            refreshContent();
+    private void rename(Entry entry) {
+        ContentDialog.prompt(getContext(), R.string.rename, entry.name, (name) -> {
+            final String newName = name.trim();
+            if (newName.isEmpty() || newName.equals(entry.name)) return;
+            for (Entry e : entries) {
+                if (e.name.equals(newName)) {
+                    AppUtils.showToast(getContext(), R.string.there_already_file_with_that_name);
+                    return;
+                }
+            }
+            if (entry.isRemote()) {
+                runNetwork(() -> netDrives.rename(entry.server, entry.path, NetDrives.join(entry.remoteParent(), newName), entry.dir, null));
+            }
+            else {
+                if (!entry.file.renameTo(new File(entry.file.getParentFile(), newName)))
+                    AppUtils.showToast(getContext(), R.string.files_operation_failed);
+                refreshContent();
+            }
         });
     }
 
-    private void showInfo(List<File> targets) {
+    private interface NetAction {
+        void run() throws NetDrives.NetException;
+    }
+
+    /** Runs a quick network call (mkdir, rename, delete) and refreshes. */
+    private void runNetwork(NetAction action) {
+        final Context context = getContext();
+        preloaderDialog.show(R.string.loading);
+        worker.execute(() -> {
+            String error = null;
+            try {
+                action.run();
+            }
+            catch (NetDrives.NetException e) {
+                error = e.getMessage();
+            }
+            final String message = error;
+            runOnUi(() -> {
+                preloaderDialog.close();
+                if (message != null) ContentDialog.alert(context, getString(R.string.files_network_error, message), null);
+                refreshContent();
+            });
+        });
+    }
+
+    private void showInfo(List<Entry> targets) {
         final Context context = getContext();
         preloaderDialog.show(R.string.loading);
         worker.execute(() -> {
             long[] totals = new long[3];
-            for (File file : targets) measure(file, totals);
-            String text = (targets.size() == 1 ? targets.get(0).getPath() + "\n\n" : "")
+            for (Entry entry : targets) measure(entry.file, totals);
+            File first = targets.get(0).file;
+            String text = (targets.size() == 1 ? first.getPath() + "\n\n" : "")
                 + context.getString(R.string.files_info_size, StringUtils.formatBytes(totals[0]))
                 + "\n" + context.getString(R.string.files_info_count, totals[1], totals[2])
-                + (targets.size() == 1 ? "\n" + DateFormat.getDateTimeInstance().format(new Date(targets.get(0).lastModified())) : "");
+                + (targets.size() == 1 ? "\n" + DateFormat.getDateTimeInstance().format(new Date(first.lastModified())) : "");
             runOnUi(() -> {
                 preloaderDialog.close();
                 ContentDialog.alert(context, text, null);
@@ -471,30 +689,107 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
         }
     }
 
+    // ---- network servers ----
+
+    private void showServerDialog(final NetDrives.Server existing) {
+        final Context context = getContext();
+        final ContentDialog dialog = new ContentDialog(context, R.layout.net_server_dialog);
+        dialog.setTitle(existing == null ? R.string.files_add_server : R.string.files_edit_server);
+        final EditText etName = dialog.findViewById(R.id.ETName);
+        final EditText etHost = dialog.findViewById(R.id.ETHost);
+        final EditText etUser = dialog.findViewById(R.id.ETUser);
+        final EditText etPassword = dialog.findViewById(R.id.ETPassword);
+        final EditText etDomain = dialog.findViewById(R.id.ETDomain);
+        if (existing != null) {
+            etName.setText(existing.name);
+            etHost.setText(existing.host);
+            etUser.setText(existing.user);
+            etDomain.setText(existing.domain);
+            etPassword.setHint(R.string.files_password_unchanged);
+        }
+
+        dialog.setOnConfirmCallback(() -> {
+            final NetDrives.Server server = new NetDrives.Server();
+            server.host = etHost.getText().toString().trim();
+            server.name = etName.getText().toString().trim().replace("[", "(").replace("]", ")");
+            if (server.name.isEmpty()) server.name = NetDrives.cleanHost(server.host);
+            server.user = etUser.getText().toString().trim();
+            server.domain = etDomain.getText().toString().trim();
+            final String password = etPassword.getText().toString();
+            if (server.host.isEmpty()) return;
+
+            preloaderDialog.show(R.string.files_connecting);
+            worker.execute(() -> {
+                String error = null;
+                try {
+                    if (!password.isEmpty()) server.pass = netDrives.obscure(password);
+                    else if (existing != null) server.pass = existing.pass;
+                    ArrayList<NetDrives.Server> servers = NetDrives.loadServers();
+                    servers.removeIf((s) -> s.name.equalsIgnoreCase(server.name)
+                        || (existing != null && s.name.equalsIgnoreCase(existing.name)));
+                    servers.add(server);
+                    if (!NetDrives.saveServers(servers)) error = getString(R.string.files_operation_failed);
+                }
+                catch (NetDrives.NetException e) {
+                    error = e.getMessage();
+                }
+                final String message = error;
+                runOnUi(() -> {
+                    preloaderDialog.close();
+                    if (message != null) ContentDialog.alert(context, getString(R.string.files_network_error, message), null);
+                    refreshContent();
+                });
+            });
+        });
+        dialog.show();
+    }
+
+    private void removeServer(NetDrives.Server server) {
+        ContentDialog.confirm(getContext(), getString(R.string.files_delete_one, server.name), () -> {
+            ArrayList<NetDrives.Server> servers = NetDrives.loadServers();
+            servers.removeIf((s) -> s.name.equalsIgnoreCase(server.name));
+            if (!NetDrives.saveServers(servers)) AppUtils.showToast(getContext(), R.string.files_operation_failed);
+            refreshContent();
+        });
+    }
+
     // ---- 7-Zip: extract / compress ----
 
-    private void extract(final File archive, final File outDir, final boolean toNewFolder) {
+    private void extract(final File archive, final File outDir, final boolean toNewFolder, final Runnable afterwards) {
         final Context context = getContext();
         preloaderDialog.show(R.string.loading);
         worker.execute(() -> {
             boolean needsPassword = SevenZip.needsPassword(context, archive);
             runOnUi(() -> {
                 preloaderDialog.close();
-                if (needsPassword) askPasswordAndExtract(archive, outDir, toNewFolder);
-                else runExtract(archive, outDir, toNewFolder, null);
+                if (needsPassword) askPasswordAndExtract(archive, outDir, toNewFolder, afterwards);
+                else runExtract(archive, outDir, toNewFolder, null, afterwards);
             });
         });
     }
 
-    private void askPasswordAndExtract(File archive, File outDir, boolean toNewFolder) {
-        ContentDialog.prompt(getContext(), R.string.files_password, "", (password) ->
-            runExtract(archive, outDir, toNewFolder, password));
+    private void askPasswordAndExtract(File archive, File outDir, boolean toNewFolder, Runnable afterwards) {
+        final ContentDialog dialog = new ContentDialog(getContext());
+        dialog.setTitle(R.string.files_password);
+        final EditText editText = dialog.findViewById(R.id.EditText);
+        editText.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        editText.setVisibility(View.VISIBLE);
+        final boolean[] confirmed = {false};
+        dialog.setOnConfirmCallback(() -> {
+            confirmed[0] = true;
+            runExtract(archive, outDir, toNewFolder, editText.getText().toString(), afterwards);
+        });
+        dialog.setOnDismissListener((d) -> {
+            if (!confirmed[0] && afterwards != null) afterwards.run();
+        });
+        dialog.show();
     }
 
-    private void runExtract(final File archive, final File outDir, final boolean toNewFolder, final String password) {
+    private void runExtract(final File archive, final File outDir, final boolean toNewFolder, final String password, final Runnable afterwards) {
         final Context context = getContext();
         if (!outDir.isDirectory() && !outDir.mkdirs()) {
             AppUtils.showToast(context, R.string.files_operation_failed);
+            if (afterwards != null) afterwards.run();
             return;
         }
         final SevenZip.Task task = new SevenZip.Task();
@@ -504,34 +799,104 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
                 (percent) -> runOnUi(() -> progressDialog.setProgress(percent)));
             runOnUi(() -> {
                 endLongOperation();
-                if (result.canceled) {
-                    AppUtils.showToast(context, R.string.files_canceled);
-                }
-                else if (result.isWrongPassword()) {
+                if (result.isWrongPassword() && !result.canceled) {
                     AppUtils.showToast(context, R.string.files_wrong_password);
-                    askPasswordAndExtract(archive, outDir, toNewFolder);
+                    askPasswordAndExtract(archive, outDir, toNewFolder, afterwards);
+                    return;
                 }
-                else if (result.isSuccess()) {
-                    AppUtils.showToast(context, R.string.files_extracted);
-                }
-                else {
-                    showErrors(result);
-                }
+                if (afterwards != null) afterwards.run();
+                if (result.canceled) AppUtils.showToast(context, R.string.files_canceled);
+                else if (result.isSuccess()) AppUtils.showToast(context, getString(R.string.files_extracted_to, outDir.getPath()));
+                else showErrors(result);
                 refreshContent();
             });
         });
     }
 
-    private void showCompressDialog(final List<File> targets) {
-        if (targets.isEmpty() || isRootList()) return;
+    /** All volumes of a multi-volume archive listed next to it (or just the archive). */
+    private List<Entry> getVolumes(Entry archive) {
+        ArrayList<Entry> volumes = new ArrayList<>();
+        String name = archive.name;
+        String prefix = null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)^(.*\\.(?:7z|zip|rar|tar))\\.\\d{3}$").matcher(name);
+        if (m.matches()) prefix = m.group(1) + ".";
+        else {
+            m = java.util.regex.Pattern.compile("(?i)^(.*)\\.part\\d+\\.rar$").matcher(name);
+            if (m.matches()) prefix = m.group(1) + ".part";
+            else if (name.toLowerCase(Locale.ENGLISH).endsWith(".rar")) {
+                // old style volumes: name.rar, name.r00, name.r01...
+                String stem = name.substring(0, name.length() - 4);
+                for (Entry e : entries) {
+                    if (!e.dir && e.name.regionMatches(true, 0, stem + ".r", 0, stem.length() + 2)
+                        && e.name.length() == stem.length() + 4 && Character.isDigit(e.name.charAt(e.name.length() - 1))) volumes.add(e);
+                }
+            }
+        }
+        if (prefix != null) {
+            for (Entry e : entries) {
+                if (!e.dir && e.name.regionMatches(true, 0, prefix, 0, prefix.length())) volumes.add(e);
+            }
+        }
+        if (!volumes.contains(archive)) volumes.add(0, archive);
+        return volumes;
+    }
+
+    /** Downloads an archive (and its volumes) next to the destination, extracts it into <dest>/<name>/, then removes the download. */
+    private void extractRemote(final Entry archive, final File destParent) {
         final Context context = getContext();
-        final File dir = folderStack.peek();
+        final List<Entry> volumes = getVolumes(archive);
+        final File tmp = new File(destParent, ".winlutus-download-" + System.currentTimeMillis());
+        final CopyTask task = new CopyTask();
+        beginLongOperation(R.string.files_downloading, task::cancel);
+        worker.execute(() -> {
+            String error = null;
+            if (!tmp.isDirectory() && !tmp.mkdirs()) error = getString(R.string.files_operation_failed);
+            long total = 0;
+            for (Entry v : volumes) total += v.size;
+            final long totalBytes = total;
+            long done = 0;
+            for (int i = 0; i < volumes.size() && error == null && !task.canceled; i++) {
+                Entry v = volumes.get(i);
+                final long before = done;
+                task.job = new NetDrives.Job();
+                try {
+                    netDrives.copy(NetDrives.serverFs(v.server, v.remoteParent()), NetDrives.localFs(tmp), v.name, false, false, task.job,
+                        (bytes, all) -> {
+                            int percent = totalBytes > 0 ? (int) ((before + bytes) * 100 / totalBytes) : 0;
+                            runOnUi(() -> progressDialog.setProgress(percent));
+                        });
+                }
+                catch (NetDrives.NetException e) {
+                    if (!task.canceled) error = e.getMessage();
+                }
+                done += v.size;
+            }
+            final String message = error;
+            runOnUi(() -> {
+                endLongOperation();
+                Runnable cleanup = () -> Executors.newSingleThreadExecutor().execute(() -> FileUtils.delete(tmp));
+                if (task.canceled || message != null) {
+                    cleanup.run();
+                    if (task.canceled) AppUtils.showToast(context, R.string.files_canceled);
+                    else ContentDialog.alert(context, getString(R.string.files_network_error, message), null);
+                    return;
+                }
+                File local = new File(tmp, archive.name);
+                extract(local, new File(destParent, SevenZip.getBaseName(local)), true, cleanup);
+            });
+        });
+    }
+
+    private void showCompressDialog(final List<Entry> targets) {
+        final File dir = currentLocalDir();
+        if (targets.isEmpty() || dir == null) return;
+        final Context context = getContext();
         final ContentDialog dialog = new ContentDialog(context, R.layout.compress_dialog);
         dialog.setTitle(R.string.files_compress);
 
         final EditText etName = dialog.findViewById(R.id.ETName);
-        String defaultName = targets.size() == 1 ? targets.get(0).getName() : dir.getName();
-        if (targets.size() == 1 && targets.get(0).isFile()) {
+        String defaultName = targets.size() == 1 ? targets.get(0).name : dir.getName();
+        if (targets.size() == 1 && !targets.get(0).dir) {
             int dot = defaultName.lastIndexOf('.');
             if (dot > 0) defaultName = defaultName.substring(0, dot);
         }
@@ -557,24 +922,26 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
             final File archive = new File(dir, name);
             final SevenZip.Format fmt = format == 0 ? SevenZip.Format.SEVEN_ZIP : SevenZip.Format.ZIP;
             final int mx = LEVELS[Math.max(0, Math.min(LEVELS.length - 1, level))];
+            final ArrayList<File> files = new ArrayList<>();
+            for (Entry entry : targets) files.add(entry.file);
             if (archive.exists()) {
                 ContentDialog.confirm(context, getString(R.string.files_archive_exists, archive.getName()), () -> {
-                    if (archive.delete()) runCompress(archive, targets, fmt, mx);
+                    if (archive.delete()) runCompress(archive, files, fmt, mx);
                     else AppUtils.showToast(context, R.string.files_operation_failed);
                 });
             }
-            else runCompress(archive, targets, fmt, mx);
+            else runCompress(archive, files, fmt, mx);
         });
         dialog.show();
     }
 
-    private void runCompress(final File archive, final List<File> targets, final SevenZip.Format format, final int level) {
+    private void runCompress(final File archive, final List<File> files, final SevenZip.Format format, final int level) {
         final Context context = getContext();
         final SevenZip.Task task = new SevenZip.Task();
         clearSelection();
         beginLongOperation(R.string.files_compressing, task::cancel);
         worker.execute(() -> {
-            SevenZip.Result result = SevenZip.compress(context, archive, targets, format, level, task,
+            SevenZip.Result result = SevenZip.compress(context, archive, files, format, level, task,
                 (percent) -> runOnUi(() -> progressDialog.setProgress(percent)));
             if (result.canceled) archive.delete();
             runOnUi(() -> {
@@ -596,66 +963,125 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
 
     // ---- copy / move / delete ----
 
+    private void setClip(List<Entry> targets, boolean move) {
+        clip.clear();
+        clip.addAll(targets);
+        clipMove = move;
+        pasteButton.setVisibility(View.VISIBLE);
+        clearSelection();
+    }
+
+    @Override
+    public void clearClipboard() {
+        super.clearClipboard();
+        clip.clear();
+        if (pasteButton != null) pasteButton.setVisibility(View.GONE);
+    }
+
     @Override
     protected void pasteFiles() {
-        if (clipboard == null) return;
-        if (isRootList()) {
+        if (clip.isEmpty()) return;
+        if (!isWritableLocation()) {
             AppUtils.showToast(getContext(), R.string.you_cannot_paste_files_here);
             return;
         }
-        final File targetDir = folderStack.peek();
-        final File[] sources = clipboard.files;
-        final boolean move = clipboard.cutMode;
+        final Entry location = current();
+        final File localDir = currentLocalDir();
+        final ArrayList<Entry> sources = new ArrayList<>(clip);
+        final boolean move = clipMove;
 
+        HashSet<String> names = new HashSet<>();
+        for (Entry e : entries) names.add(e.name);
         int existing = 0;
-        for (File source : sources) {
-            File parent = source.getParentFile();
-            if (source.isDirectory() && (targetDir.getPath() + "/").startsWith(source.getPath() + "/")) {
-                AppUtils.showToast(getContext(), R.string.files_cannot_paste_into_itself);
-                return;
+        for (Entry source : sources) {
+            if (localDir != null && source.isLocal()) {
+                if (source.dir && (localDir.getPath() + "/").startsWith(source.file.getPath() + "/")) {
+                    AppUtils.showToast(getContext(), R.string.files_cannot_paste_into_itself);
+                    return;
+                }
+                File parent = source.file.getParentFile();
+                if (move && localDir.equals(parent)) {
+                    clearClipboard();
+                    return;
+                }
             }
-            if (move && parent != null && parent.equals(targetDir)) {
-                clearClipboard();
-                return;
+            if (localDir == null && source.isRemote() && source.server.name.equals(location.server.name)) {
+                if (source.dir && (location.path + "/").startsWith(source.path + "/")) {
+                    AppUtils.showToast(getContext(), R.string.files_cannot_paste_into_itself);
+                    return;
+                }
+                if (move && source.remoteParent().equals(location.path)) {
+                    clearClipboard();
+                    return;
+                }
             }
-            if (new File(targetDir, source.getName()).exists()) existing++;
+            if (names.contains(source.name)) existing++;
         }
 
         if (existing > 0) {
             ContentDialog.confirm(getContext(), getString(R.string.files_overwrite_existing, existing),
-                () -> runPaste(sources, targetDir, move));
+                () -> runPaste(sources, location, move));
         }
-        else runPaste(sources, targetDir, move);
+        else runPaste(sources, location, move);
     }
 
-    private void runPaste(final File[] sources, final File targetDir, final boolean move) {
+    private void runPaste(final List<Entry> sources, final Entry location, final boolean move) {
         final Context context = getContext();
         final CopyTask task = new CopyTask();
+        final File localDir = location.isLocal() ? location.file : null;
         clearClipboard();
-        beginLongOperation(move ? R.string.files_moving : R.string.files_copying, () -> task.canceled = true);
+        beginLongOperation(move ? R.string.files_moving : R.string.files_copying, task::cancel);
         worker.execute(() -> {
-            boolean ok = true;
-            ArrayList<File> toCopy = new ArrayList<>();
-            // A move inside the same storage is a rename: instant, whatever the size.
-            for (File source : sources) {
-                File target = new File(targetDir, source.getName());
-                if (move && !target.exists() && source.renameTo(target)) continue;
-                toCopy.add(source);
+            String error = null;
+            ArrayList<Entry> localCopies = new ArrayList<>();
+            ArrayList<Entry> netCopies = new ArrayList<>();
+            for (Entry source : sources) {
+                if (source.isLocal() && localDir != null) {
+                    // A move inside the same storage is a rename: instant, whatever the size.
+                    File target = new File(localDir, source.name);
+                    if (move && !target.exists() && source.file.renameTo(target)) continue;
+                    localCopies.add(source);
+                }
+                else netCopies.add(source);
             }
+
             long[] totals = new long[3];
-            for (File source : toCopy) measure(source, totals);
+            for (Entry source : localCopies) measure(source.file, totals);
             long[] done = {0, totals[0], -1};
             byte[] buffer = new byte[1 << 20];
-            for (File source : toCopy) {
+            for (Entry source : localCopies) {
                 if (task.canceled) break;
-                ok &= copyRecursive(source, new File(targetDir, source.getName()), buffer, done, task);
-                if (ok && move && !task.canceled) FileUtils.delete(source);
+                if (!copyRecursive(source.file, new File(localDir, source.name), buffer, done, task)) {
+                    if (!task.canceled) error = getString(R.string.files_operation_failed) + ": " + source.name;
+                    break;
+                }
+                if (move) FileUtils.delete(source.file);
             }
-            final boolean success = ok;
+
+            String dstFs = localDir != null ? NetDrives.localFs(localDir) : NetDrives.serverFs(location.server, location.path);
+            for (int i = 0; i < netCopies.size() && error == null && !task.canceled; i++) {
+                Entry source = netCopies.get(i);
+                String srcFs = source.isLocal() ? NetDrives.localFs(source.file.getParentFile())
+                    : NetDrives.serverFs(source.server, source.remoteParent());
+                final int index = i, count = netCopies.size();
+                task.job = new NetDrives.Job();
+                try {
+                    netDrives.copy(srcFs, dstFs, source.name, source.dir, move, task.job, (bytes, all) -> {
+                        int item = all > 0 ? (int) (bytes * 100 / all) : 0;
+                        int percent = (index * 100 + item) / count;
+                        runOnUi(() -> progressDialog.setProgress(percent));
+                    });
+                }
+                catch (NetDrives.NetException e) {
+                    if (!task.canceled) error = getString(R.string.files_network_error, source.name + ": " + e.getMessage());
+                }
+            }
+
+            final String message = error;
             runOnUi(() -> {
                 endLongOperation();
                 if (task.canceled) AppUtils.showToast(context, R.string.files_canceled);
-                else if (!success) AppUtils.showToast(context, R.string.files_operation_failed);
+                else if (message != null) ContentDialog.alert(context, message, null);
                 refreshContent();
             });
         });
@@ -693,22 +1119,35 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
         return true;
     }
 
-    private void deleteFiles(final List<File> targets) {
-        if (targets.isEmpty() || isRootList()) return;
+    private void deleteEntries(final List<Entry> targets) {
+        targets.removeIf((e) -> !isSelectable(e) || (e.isRemote() && e.remoteParent().isEmpty()));
+        if (targets.isEmpty()) return;
         final Context context = getContext();
         String message = targets.size() == 1
-            ? getString(R.string.files_delete_one, targets.get(0).getName())
+            ? getString(R.string.files_delete_one, targets.get(0).name)
             : getString(R.string.files_delete_many, targets.size());
         ContentDialog.confirm(context, message, () -> {
             clearSelection();
             preloaderDialog.show(R.string.removing_files);
             worker.execute(() -> {
-                boolean ok = true;
-                for (File file : targets) ok &= FileUtils.delete(file) || !file.exists();
-                final boolean success = ok;
+                String error = null;
+                for (Entry entry : targets) {
+                    if (entry.isRemote()) {
+                        try {
+                            netDrives.delete(entry.server, entry.path, entry.dir);
+                        }
+                        catch (NetDrives.NetException e) {
+                            error = getString(R.string.files_network_error, entry.name + ": " + e.getMessage());
+                        }
+                    }
+                    else if (!FileUtils.delete(entry.file) && entry.file.exists()) {
+                        error = getString(R.string.files_operation_failed) + ": " + entry.name;
+                    }
+                }
+                final String text = error;
                 runOnUi(() -> {
                     preloaderDialog.close();
-                    if (!success) AppUtils.showToast(context, R.string.files_operation_failed);
+                    if (text != null) ContentDialog.alert(context, text, null);
                     refreshContent();
                 });
             });
@@ -736,26 +1175,48 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
         });
     }
 
-    private int getIconFor(File file) {
-        if (isRootList()) return R.drawable.container_drive;
-        if (file.isDirectory()) return R.drawable.container_folder;
-        String ext = FileUtils.getExtension(file.getName()).toLowerCase(Locale.ENGLISH);
+    private int getIconFor(Entry entry) {
+        switch (entry.kind) {
+            case STORAGE_ROOT: return R.drawable.container_drive;
+            case NETWORK: return R.drawable.icon_popup_menu_folder_list;
+            case SERVER: return R.drawable.container_drive;
+            default: break;
+        }
+        if (entry.dir) return R.drawable.container_folder;
+        String ext = FileUtils.getExtension(entry.name).toLowerCase(Locale.ENGLISH);
         if (ext.equals("exe") || ext.equals("bat") || ext.equals("msi")) return R.drawable.container_file_window;
         if (ext.equals("dll")) return R.drawable.container_file_library;
         if (ext.equals("lnk")) return R.drawable.container_file_link;
         return R.drawable.container_file;
     }
 
-    private String getSubtitle(File file) {
-        if (isRootList()) {
-            return getString(R.string.files_free_of, StringUtils.formatBytes(file.getFreeSpace()), StringUtils.formatBytes(file.getTotalSpace()));
+    private String getTitle(Entry entry) {
+        switch (entry.kind) {
+            case STORAGE_ROOT: return getRootLabel(entry.file);
+            case NETWORK: return getString(R.string.files_network);
+            default: return entry.name;
         }
-        String date = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(file.lastModified()));
-        return file.isDirectory() ? date : StringUtils.formatBytes(file.length()) + " · " + date;
+    }
+
+    private String getSubtitle(Entry entry) {
+        switch (entry.kind) {
+            case STORAGE_ROOT:
+                return getString(R.string.files_free_of, StringUtils.formatBytes(entry.file.getFreeSpace()), StringUtils.formatBytes(entry.file.getTotalSpace()));
+            case NETWORK:
+                return getString(R.string.files_network_subtitle);
+            case SERVER:
+                return NetDrives.cleanHost(entry.server.host);
+            default:
+                break;
+        }
+        String date = entry.modified > 0 ? DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(entry.modified)) : "";
+        if (entry.dir) return date;
+        String size = StringUtils.formatBytes(entry.size);
+        return date.isEmpty() ? size : size + " · " + date;
     }
 
     private class FilesAdapter extends RecyclerView.Adapter<FilesAdapter.ViewHolder> {
-        private final List<File> data;
+        private final List<Entry> data;
 
         private class ViewHolder extends RecyclerView.ViewHolder {
             private final View item;
@@ -778,7 +1239,7 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
             }
         }
 
-        FilesAdapter(List<File> data) {
+        FilesAdapter(List<Entry> data) {
             this.data = data;
         }
 
@@ -803,30 +1264,33 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
             onBindViewHolder(holder, position);
         }
 
-        private void bindSelection(ViewHolder holder, File file) {
-            if (holder.item != null) holder.item.setSelected(selectedPaths.contains(file.getPath()));
+        private void bindSelection(ViewHolder holder, Entry entry) {
+            if (holder.item != null) holder.item.setSelected(selectedKeys.contains(entry.key()));
         }
 
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
-            final File file = data.get(position);
-            holder.imageView.setImageResource(getIconFor(file));
-            holder.title.setText(isRootList() ? getRootLabel(file) : file.getName());
-            holder.subtitle.setText(getSubtitle(file));
-            holder.subtitle.setVisibility(View.VISIBLE);
+            final Entry entry = data.get(position);
+            holder.imageView.setImageResource(getIconFor(entry));
+            holder.title.setText(getTitle(entry));
+            String subtitle = getSubtitle(entry);
+            holder.subtitle.setText(subtitle);
+            holder.subtitle.setVisibility(subtitle.isEmpty() ? View.GONE : View.VISIBLE);
             holder.runButton.setImageResource(R.drawable.icon_open);
 
             View.OnClickListener click = (v) -> {
                 int pos = holder.getBindingAdapterPosition();
                 if (pos == RecyclerView.NO_POSITION) return;
-                File f = data.get(pos);
-                if (!selectedPaths.isEmpty()) toggleSelection(f);
-                else if (isRootList()) openFolder(f);
-                else open(f);
+                Entry e = data.get(pos);
+                if (!selectedKeys.isEmpty() && isSelectable(e)) toggleSelection(e);
+                else open(e);
             };
             View.OnLongClickListener longClick = (v) -> {
                 int pos = holder.getBindingAdapterPosition();
-                if (pos != RecyclerView.NO_POSITION) toggleSelection(data.get(pos));
+                if (pos == RecyclerView.NO_POSITION) return true;
+                Entry e = data.get(pos);
+                if (isSelectable(e)) toggleSelection(e);
+                else showItemMenu(holder.menuButton, e);
                 return true;
             };
             View target = holder.item != null ? holder.item : holder.itemView;
@@ -839,7 +1303,7 @@ public class FilesFragment extends BaseFileManagerFragment<File> {
                 int pos = holder.getBindingAdapterPosition();
                 if (pos != RecyclerView.NO_POSITION) showItemMenu(v, data.get(pos));
             });
-            bindSelection(holder, file);
+            bindSelection(holder, entry);
         }
 
         @Override

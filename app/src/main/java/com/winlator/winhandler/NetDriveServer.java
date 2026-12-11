@@ -15,9 +15,9 @@ import java.net.Socket;
 import java.security.SecureRandom;
 
 /* Runs the bundled rclone as a local remote control server ("rclone rcd") for the
- * network drives of the file manager (WFM). WFM asks for it through WinHandler and
- * then talks to it over HTTP on 127.0.0.1; it browses and copies files on SMB shares. */
-class NetDriveServer {
+ * network drives of the file manager (WFM) and of the Files tab. WFM asks for it through
+ * WinHandler and then talks to it over HTTP on 127.0.0.1; it browses and copies files on SMB shares. */
+public class NetDriveServer {
     private static final String TAG = "NetDriveServer";
     private static final String ASSET_NAME = "rclone.tzst";
     /* bump with a new rclone so the binary is unpacked again */
@@ -29,7 +29,7 @@ class NetDriveServer {
     private String password;
     private String lastError = "";
 
-    NetDriveServer(Context context) {
+    public NetDriveServer(Context context) {
         this.context = context;
     }
 
@@ -78,7 +78,7 @@ class NetDriveServer {
     }
 
     /* why the last start failed, shown by WFM */
-    synchronized String getLastError() {
+    public synchronized String getLastError() {
         return lastError;
     }
 
@@ -96,7 +96,7 @@ class NetDriveServer {
 
     /* Starts rclone if needed and returns "127.0.0.1:<port> <user> <password>",
      * or an empty string when it can't be started (see getLastError()). */
-    synchronized String start() {
+    public synchronized String start() {
         if (process != null && process.isAlive() && isListening(port))
             return "127.0.0.1:" + port + " " + user + " " + password;
         stop();
@@ -147,7 +147,7 @@ class NetDriveServer {
         return "";
     }
 
-    synchronized void stop() {
+    public synchronized void stop() {
         if (process != null) {
             process.destroy();
             process = null;

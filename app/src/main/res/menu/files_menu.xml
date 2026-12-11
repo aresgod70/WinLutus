@@ -21,6 +21,11 @@
         app:showAsAction="ifRoom" />
 
     <item
+        android:id="@+id/menu_item_add"
+        android:title="@string/files_add_server"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/menu_item_show_hidden"
         android:title="@string/files_show_hidden"
         app:showAsAction="never" />
