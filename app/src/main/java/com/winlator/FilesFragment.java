@@ -368,21 +368,6 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
         View home = addPanelItem(R.drawable.icon_action_bar_home, getString(R.string.home), null, c == null, (v) -> setStack(new ArrayList<>()));
         ((ImageView)home.findViewById(R.id.ImageView)).setColorFilter(resolveAttr(context, R.attr.colorSecondaryText, true));
-        if (c != null && c.kind != Entry.Kind.STORAGE_ROOT && c.kind != Entry.Kind.NETWORK && c.kind != Entry.Kind.SERVER) {
-            View currentItem = addPanelItem(R.drawable.container_folder, getTitle(c), getFullPath(c), true, (v) -> closeOverlay());
-            if (recentKey(c) != null) {
-                currentItem.setOnLongClickListener((v) -> {
-                    PopupMenu popup = new PopupMenu(requireContext(), v);
-                    popup.getMenu().add(0, 1, 0, R.string.files_add_bookmark);
-                    popup.setOnMenuItemClickListener((menuItem) -> {
-                        addBookmark(c);
-                        return true;
-                    });
-                    popup.show();
-                    return true;
-                });
-            }
-        }
 
         for (File root : addPanelHeader(R.string.files_storage, "storage") ? panelRoots : new ArrayList<File>()) {
             View item = addPanelItem(R.drawable.container_drive, getRootLabel(root),
@@ -522,15 +507,6 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         item.setOnClickListener(listener);
         panelItems.addView(item);
         return item;
-    }
-
-    /** "Internal storage/Download/x" or "server/share/dir". */
-    private String getFullPath(Entry entry) {
-        if (entry.server != null) return entry.server.name + (entry.path.isEmpty() ? "" : "/" + entry.path);
-        if (entry.file == null) return getTitle(entry);
-        File root = findRoot(entry.file);
-        if (root == null) return entry.file.getPath();
-        return getRootLabel(root) + entry.file.getPath().substring(root.getPath().length());
     }
 
     private File findRoot(File file) {
