@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -11,6 +13,9 @@ import android.os.Environment;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 import android.text.InputType;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuInflater;
@@ -22,7 +27,9 @@ import android.webkit.MimeTypeMap;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.Spinner;
 import android.widget.TextView;
@@ -81,6 +88,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         final boolean dir;
         final long size;
         final long modified;
+        /** Local folders: number of children shown, or -1 if not counted. */
+        int childCount = -1;
 
         private Entry(Kind kind, File file, NetDrives.Server server, String path, String name, boolean dir, long size, long modified) {
             this.kind = kind;
@@ -142,7 +151,14 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private List<Entry> entries = new ArrayList<>();
     private final ArrayList<Entry> clip = new ArrayList<>();
     private boolean clipMove;
-    private View selectionOptions;
+    private HorizontalScrollView pathScroll;
+    private LinearLayout pathBar;
+    private LinearLayout actionBarView;
+    private View actMove;
+    private View actRename;
+    private View actDelete;
+    private View actMore;
+    private boolean selectionMenuShown;
     private DownloadProgressDialog progressDialog;
     private NetDrives netDrives;
     private boolean showHidden;
@@ -177,31 +193,45 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         Executors.newSingleThreadExecutor().execute(net::stop);
     }
 
+    @Nullable
+    @Override
+    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
+        LinearLayout root = (LinearLayout)super.onCreateView(inflater, container, savedInstanceState);
+        pathScroll = (HorizontalScrollView)inflater.inflate(R.layout.files_path_bar, root, false);
+        pathBar = pathScroll.findViewById(R.id.LLPath);
+        root.addView(pathScroll, 1);
+
+        actionBarView = (LinearLayout)inflater.inflate(R.layout.files_action_bar, root, false);
+        root.addView(actionBarView);
+        addAction(inflater, R.drawable.icon_popup_menu_copy, R.string.copy, (v) -> setClip(getSelected(), false));
+        actMove = addAction(inflater, R.drawable.icon_popup_menu_cut, R.string.files_move, (v) -> setClip(getSelected(), true));
+        actRename = addAction(inflater, R.drawable.icon_popup_menu_edit, R.string.rename, (v) -> {
+            List<Entry> targets = getSelected();
+            if (targets.size() == 1) rename(targets.get(0));
+        });
+        actDelete = addAction(inflater, R.drawable.icon_popup_menu_remove, R.string.files_delete, (v) -> deleteEntries(getSelected()));
+        actMore = addAction(inflater, R.drawable.icon_list_item_menu_white, R.string.files_more, this::showMoreMenu);
+        return root;
+    }
+
+    private View addAction(LayoutInflater inflater, int iconResId, int textResId, View.OnClickListener listener) {
+        View view = inflater.inflate(R.layout.files_action_item, actionBarView, false);
+        ImageView icon = view.findViewById(R.id.ImageView);
+        icon.setImageResource(iconResId);
+        icon.setColorFilter(Color.WHITE);
+        ((TextView)view.findViewById(R.id.TVTitle)).setText(textResId);
+        view.setOnClickListener(listener);
+        actionBarView.addView(view);
+        return view;
+    }
+
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         progressDialog = new DownloadProgressDialog(requireActivity());
-        selectionOptions = view.findViewById(R.id.LLSelectionOptions);
+        View selectionOptions = view.findViewById(R.id.LLSelectionOptions);
+        if (selectionOptions != null) selectionOptions.setVisibility(View.GONE);
         View filter = view.findViewById(R.id.LLFilter);
         if (filter != null) filter.setVisibility(View.GONE);
-
-        view.findViewById(R.id.BTCancelSelection).setOnClickListener((v) -> clearSelection());
-        view.findViewById(R.id.BTSelectAll).setOnClickListener((v) -> {
-            boolean all = !entries.isEmpty();
-            for (Entry entry : entries) {
-                if (!selectedKeys.contains(entry.key())) all = false;
-            }
-            for (Entry entry : entries) {
-                if (all) selectedKeys.remove(entry.key());
-                else selectedKeys.add(entry.key());
-            }
-            updateSelection();
-        });
-        Button compress = view.findViewById(R.id.BTExportAll);
-        if (compress != null) {
-            compress.setText(R.string.files_compress);
-            compress.setOnClickListener((v) -> showCompressDialog(getSelected()));
-        }
-        view.findViewById(R.id.BTRemoveSelected).setOnClickListener((v) -> deleteEntries(getSelected()));
         super.onViewCreated(view, savedInstanceState);
         updateSelectionBar();
     }
@@ -331,7 +361,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 File[] children = location.file.listFiles();
                 if (children != null) {
                     for (File child : children) {
-                        if (hidden || !child.getName().startsWith(".")) list.add(Entry.local(child, child.isDirectory()));
+                        if (!hidden && child.getName().startsWith(".")) continue;
+                        boolean dir = child.isDirectory();
+                        Entry entry = Entry.local(child, dir);
+                        if (dir) entry.childCount = countChildren(child, hidden);
+                        list.add(entry);
                     }
                 }
                 list.sort((a, b) -> {
@@ -353,10 +387,21 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                     ? R.string.files_no_servers : R.string.no_items_to_display);
                 emptyTextView.setVisibility(entries.isEmpty() ? View.VISIBLE : View.GONE);
                 updateSelectionBar();
-                updateTitle();
+                updatePathBar();
                 if (loadError != null) ContentDialog.alert(getContext(), getString(R.string.files_network_error, loadError), null);
             });
         });
+    }
+
+    private static int countChildren(File dir, boolean hidden) {
+        String[] names = dir.list();
+        if (names == null) return -1;
+        if (hidden) return names.length;
+        int count = 0;
+        for (String name : names) {
+            if (!name.startsWith(".")) count++;
+        }
+        return count;
     }
 
     private void updateTitle() {
@@ -365,24 +410,83 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         ActionBar actionBar = activity.getSupportActionBar();
         if (actionBar == null) return;
         Entry c = current();
-        if (c == null) {
+        if (!selectedKeys.isEmpty()) {
+            int total = 0;
+            for (Entry entry : entries) {
+                if (isSelectable(entry)) total++;
+            }
+            actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_back);
+            actionBar.setTitle(getString(R.string.files_selection_count, selectedKeys.size(), total));
+        }
+        else if (c == null) {
             actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_menu);
             actionBar.setTitle(getHomeTitle());
-            return;
-        }
-        actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_back);
-        if (c.kind == Entry.Kind.NETWORK) actionBar.setTitle(R.string.files_network);
-        else if (c.kind == Entry.Kind.SERVER || c.kind == Entry.Kind.REMOTE) {
-            actionBar.setTitle(c.server.name + (c.path.isEmpty() ? "" : "/" + c.path));
         }
         else {
-            File root = null;
-            for (Entry e : folderStack) {
-                if (e.kind == Entry.Kind.STORAGE_ROOT) root = e.file;
-            }
-            String path = c.file.getPath();
-            actionBar.setTitle(root != null ? getRootLabel(root) + path.substring(root.getPath().length()) : path);
+            actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_back);
+            actionBar.setTitle(getTitle(c));
         }
+    }
+
+    /** Home › storage › folder … ; each part jumps to that folder. */
+    private void updatePathBar() {
+        Context context = getContext();
+        if (pathBar == null || context == null) return;
+        pathScroll.setVisibility(folderStack.isEmpty() ? View.GONE : View.VISIBLE);
+        pathBar.removeAllViews();
+        if (folderStack.isEmpty()) return;
+
+        int primary = resolveAttr(context, R.attr.colorPrimaryText, true);
+        int secondary = resolveAttr(context, R.attr.colorSecondaryText, true);
+        int ripple = resolveAttr(context, android.R.attr.selectableItemBackground, false);
+        float density = getResources().getDisplayMetrics().density;
+        int pad = (int)(8 * density);
+
+        ImageView home = new ImageView(context);
+        home.setImageResource(R.drawable.icon_action_bar_home);
+        home.setColorFilter(secondary);
+        home.setPadding(pad, pad, pad, pad);
+        home.setBackgroundResource(ripple);
+        home.setContentDescription(getString(R.string.home));
+        home.setOnClickListener((v) -> goToDepth(0));
+        pathBar.addView(home, new LinearLayout.LayoutParams((int)(36 * density), (int)(36 * density)));
+
+        for (int i = 0; i < folderStack.size(); i++) {
+            TextView separator = new TextView(context);
+            separator.setText("\u203A");
+            separator.setTextColor(secondary);
+            separator.setTextSize(18);
+            pathBar.addView(separator);
+
+            boolean last = i == folderStack.size() - 1;
+            TextView part = new TextView(context);
+            part.setText(getTitle(folderStack.get(i)));
+            part.setSingleLine(true);
+            part.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            part.setMaxWidth((int)(200 * density));
+            part.setGravity(Gravity.CENTER_VERTICAL);
+            part.setPadding(pad, 0, pad, 0);
+            part.setTextColor(last ? primary : secondary);
+            if (last) part.setTypeface(Typeface.DEFAULT_BOLD);
+            part.setBackgroundResource(ripple);
+            final int depth = i + 1;
+            part.setOnClickListener((v) -> goToDepth(depth));
+            pathBar.addView(part, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        pathScroll.post(() -> pathScroll.fullScroll(View.FOCUS_RIGHT));
+    }
+
+    private static int resolveAttr(Context context, int attr, boolean color) {
+        TypedValue value = new TypedValue();
+        context.getTheme().resolveAttribute(attr, value, true);
+        return color ? value.data : value.resourceId;
+    }
+
+    private void goToDepth(int depth) {
+        if (depth >= folderStack.size()) return;
+        clearSelection();
+        while (folderStack.size() > depth) folderStack.pop();
+        refreshContent();
     }
 
     @Override
@@ -410,7 +514,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
     @Override
     public boolean onOptionsMenuClicked() {
-        clearSelection();
+        if (!selectedKeys.isEmpty()) {
+            clearSelection();
+            return true;
+        }
         return super.onOptionsMenuClicked();
     }
 
@@ -418,6 +525,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
     @Override
     public void onCreateOptionsMenu(@NonNull Menu menu, @NonNull MenuInflater menuInflater) {
+        if (!selectedKeys.isEmpty()) {
+            menuInflater.inflate(R.menu.files_selection_menu, menu);
+            return;
+        }
         menuInflater.inflate(R.menu.files_menu, menu);
         refreshViewStyleMenuItem(menu.findItem(R.id.menu_item_view_style));
         MenuItem hidden = menu.findItem(R.id.menu_item_show_hidden);
@@ -427,10 +538,18 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem menuItem) {
         int itemId = menuItem.getItemId();
-        if (itemId == R.id.menu_item_home) {
-            clearSelection();
-            folderStack.clear();
-            refreshContent();
+        if (itemId == R.id.menu_item_select_all) {
+            for (Entry entry : entries) {
+                if (isSelectable(entry)) selectedKeys.add(entry.key());
+            }
+            updateSelection();
+            return true;
+        }
+        else if (itemId == R.id.menu_item_invert_selection) {
+            for (Entry entry : entries) {
+                if (isSelectable(entry) && !selectedKeys.remove(entry.key())) selectedKeys.add(entry.key());
+            }
+            updateSelection();
             return true;
         }
         else if (itemId == R.id.menu_item_new_folder) {
@@ -514,10 +633,66 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private void updateSelectionBar() {
-        if (selectionOptions == null) return;
-        selectionOptions.setVisibility(selectedKeys.isEmpty() ? View.GONE : View.VISIBLE);
-        View compress = selectionOptions.findViewById(R.id.BTExportAll);
-        if (compress != null) compress.setVisibility(currentLocalDir() != null ? View.VISIBLE : View.GONE);
+        boolean selecting = !selectedKeys.isEmpty();
+        if (actionBarView != null) {
+            actionBarView.setVisibility(selecting ? View.VISIBLE : View.GONE);
+            if (selecting) {
+                List<Entry> targets = getSelected();
+                boolean shareList = false;
+                for (Entry entry : targets) {
+                    if (entry.isRemote() && entry.remoteParent().isEmpty()) shareList = true;
+                }
+                setActionEnabled(actMove, !shareList);
+                setActionEnabled(actRename, targets.size() == 1 && !shareList);
+                setActionEnabled(actDelete, !shareList);
+                setActionEnabled(actMore, !buildMoreMenu(new PopupMenu(requireContext(), actionBarView).getMenu(), targets).isEmpty());
+            }
+        }
+        if (selecting != selectionMenuShown) {
+            selectionMenuShown = selecting;
+            Activity activity = getActivity();
+            if (activity != null) activity.invalidateOptionsMenu();
+        }
+        updateTitle();
+    }
+
+    private static void setActionEnabled(View view, boolean enabled) {
+        view.setEnabled(enabled);
+        view.setAlpha(enabled ? 1.0f : 0.35f);
+    }
+
+    /** Adds the "More" items for the selection; returns their ids. */
+    private List<Integer> buildMoreMenu(Menu menu, List<Entry> targets) {
+        ArrayList<Integer> ids = new ArrayList<>();
+        if (targets.isEmpty()) return ids;
+        Entry first = targets.get(0);
+        boolean single = targets.size() == 1;
+        boolean local = first.isLocal();
+        if (single && !first.dir && SevenZip.isArchive(new File(first.name))) addExtractItems(menu, first);
+        if (single && !first.dir && local) menu.add(0, MENU_OPEN_WITH, 0, R.string.files_open_with);
+        if (local) {
+            menu.add(0, MENU_COMPRESS, 0, R.string.files_compress);
+            menu.add(0, MENU_INFO, 0, R.string.information);
+        }
+        for (int i = 0; i < menu.size(); i++) ids.add(menu.getItem(i).getItemId());
+        return ids;
+    }
+
+    private void showMoreMenu(View anchor) {
+        final List<Entry> targets = getSelected();
+        if (targets.isEmpty()) return;
+        final Entry first = targets.get(0);
+        PopupMenu popup = new PopupMenu(requireContext(), anchor);
+        if (buildMoreMenu(popup.getMenu(), targets).isEmpty()) return;
+        popup.setOnMenuItemClickListener((menuItem) -> {
+            int id = menuItem.getItemId();
+            if (onExtractItem(id, first)) clearSelection();
+            else if (id == MENU_OPEN_WITH) openWith(first.file);
+            else if (id == MENU_COMPRESS) showCompressDialog(targets);
+            else if (id == MENU_INFO) showInfo(targets);
+            return true;
+        });
+        popup.show();
     }
 
     // ---- opening ----
@@ -541,7 +716,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private View findAnchor(Entry entry) {
         int index = entries.indexOf(entry);
         RecyclerView.ViewHolder holder = index >= 0 ? recyclerView.findViewHolderForAdapterPosition(index) : null;
-        View anchor = holder != null ? holder.itemView.findViewById(R.id.BTMenu) : null;
+        View anchor = holder != null ? holder.itemView.findViewById(R.id.TVTitle) : null;
         return anchor != null ? anchor : recyclerView;
     }
 
@@ -1251,7 +1426,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         }
     }
 
-    private String getSubtitle(Entry entry) {
+    /** Left part of the second line: free space, host, item count or size. */
+    private String getInfo(Entry entry) {
         switch (entry.kind) {
             case STORAGE_ROOT:
                 return getString(R.string.files_free_of, StringUtils.formatBytes(entry.file.getFreeSpace()), StringUtils.formatBytes(entry.file.getTotalSpace()));
@@ -1262,10 +1438,13 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             default:
                 break;
         }
-        String date = entry.modified > 0 ? DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(entry.modified)) : "";
-        if (entry.dir) return date;
-        String size = StringUtils.formatBytes(entry.size);
-        return date.isEmpty() ? size : size + " · " + date;
+        if (entry.dir) return entry.childCount >= 0 ? getResources().getQuantityString(R.plurals.files_item_count, entry.childCount, entry.childCount) : "";
+        return StringUtils.formatBytes(entry.size);
+    }
+
+    private String getDate(Entry entry) {
+        if ((entry.kind != Entry.Kind.LOCAL && entry.kind != Entry.Kind.REMOTE) || entry.modified <= 0) return "";
+        return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(entry.modified));
     }
 
     private class FilesAdapter extends RecyclerView.Adapter<FilesAdapter.ViewHolder> {
@@ -1276,8 +1455,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             private final ImageView imageView;
             private final TextView title;
             private final TextView subtitle;
-            private final ImageView runButton;
-            private final ImageView menuButton;
+            private final TextView date;
+            private final ImageView check;
 
             private ViewHolder(View view) {
                 super(view);
@@ -1285,10 +1464,12 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 imageView = view.findViewById(R.id.ImageView);
                 title = view.findViewById(R.id.TVTitle);
                 subtitle = view.findViewById(R.id.TVSubtitle);
-                runButton = view.findViewById(R.id.BTRun);
-                menuButton = view.findViewById(R.id.BTMenu);
-                View wineVersion = view.findViewById(R.id.TVWineVersion);
-                if (wineVersion != null) wineVersion.setVisibility(View.GONE);
+                date = view.findViewById(R.id.TVDate);
+                check = view.findViewById(R.id.IVCheck);
+                for (int id : new int[]{R.id.TVWineVersion, R.id.BTRun, R.id.BTMenu}) {
+                    View unused = view.findViewById(id);
+                    if (unused != null) unused.setVisibility(View.GONE);
+                }
             }
         }
 
@@ -1304,7 +1485,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         @NonNull
         @Override
         public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-            int resource = viewType == ViewStyle.LIST.ordinal() ? R.layout.file_list_item : R.layout.file_grid_item;
+            int resource = viewType == ViewStyle.LIST.ordinal() ? R.layout.files_list_item : R.layout.file_grid_item;
             return new ViewHolder(LayoutInflater.from(parent.getContext()).inflate(resource, parent, false));
         }
 
@@ -1318,7 +1499,9 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         }
 
         private void bindSelection(ViewHolder holder, Entry entry) {
-            if (holder.item != null) holder.item.setSelected(selectedKeys.contains(entry.key()));
+            boolean selected = selectedKeys.contains(entry.key());
+            if (holder.item != null) holder.item.setSelected(selected);
+            if (holder.check != null) holder.check.setVisibility(selected ? View.VISIBLE : View.GONE);
         }
 
         @Override
@@ -1326,10 +1509,13 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             final Entry entry = data.get(position);
             holder.imageView.setImageResource(getIconFor(entry));
             holder.title.setText(getTitle(entry));
-            String subtitle = getSubtitle(entry);
-            holder.subtitle.setText(subtitle);
-            holder.subtitle.setVisibility(subtitle.isEmpty() ? View.GONE : View.VISIBLE);
-            holder.runButton.setImageResource(R.drawable.icon_open);
+            String info = getInfo(entry);
+            holder.subtitle.setText(info);
+            if (holder.date != null) {
+                holder.date.setText(getDate(entry));
+                holder.subtitle.setVisibility(View.VISIBLE);
+            }
+            else holder.subtitle.setVisibility(info.isEmpty() ? View.GONE : View.VISIBLE);
 
             View.OnClickListener click = (v) -> {
                 int pos = holder.getBindingAdapterPosition();
@@ -1343,19 +1529,12 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 if (pos == RecyclerView.NO_POSITION) return true;
                 Entry e = data.get(pos);
                 if (isSelectable(e)) toggleSelection(e);
-                else showItemMenu(holder.menuButton, e);
+                else showItemMenu(holder.title, e);
                 return true;
             };
             View target = holder.item != null ? holder.item : holder.itemView;
             target.setOnClickListener(click);
             target.setOnLongClickListener(longClick);
-            holder.imageView.setOnClickListener(click);
-            holder.imageView.setOnLongClickListener(longClick);
-            holder.runButton.setOnClickListener(click);
-            holder.menuButton.setOnClickListener((v) -> {
-                int pos = holder.getBindingAdapterPosition();
-                if (pos != RecyclerView.NO_POSITION) showItemMenu(v, data.get(pos));
-            });
             bindSelection(holder, entry);
         }
 

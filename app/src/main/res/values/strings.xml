@@ -548,6 +548,15 @@
     <string name="files_delete_many">Delete %1$d items?</string>
     <string name="files_no_app_to_open">No app can open this file</string>
     <string name="files_info_size">Size: %1$s</string>
+    <string name="files_selection_count">%1$d/%2$d</string>
+    <string name="files_invert_selection">Invert selection</string>
+    <string name="files_move">Move</string>
+    <string name="files_delete">Delete</string>
+    <string name="files_more">More</string>
+    <plurals name="files_item_count">
+        <item quantity="one">%1$d item</item>
+        <item quantity="other">%1$d items</item>
+    </plurals>
     <string name="files_info_count">%1$d files, %2$d folders</string>
     <string name="native_games_view_list">View as List</string>
     <string name="native_games_view_grid">View as Grid</string>
