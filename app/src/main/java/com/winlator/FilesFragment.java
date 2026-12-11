@@ -1232,7 +1232,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             menu.add(0, MENU_RUN_IN_CONTAINER, 0, R.string.files_run_in_container);
             menu.add(0, MENU_CREATE_SHORTCUT, 0, R.string.files_create_shortcut);
         }
-        if (single && !first.dir && local) menu.add(0, MENU_OPEN_WITH, 0, R.string.files_open_with);
+        if (single && !first.dir && local) {
+            menu.add(0, MENU_EDIT_TEXT, 0, R.string.files_edit_as_text);
+            menu.add(0, MENU_OPEN_WITH, 0, R.string.files_open_with);
+        }
         if (single && first.dir && recentKey(first) != null) menu.add(0, MENU_BOOKMARK, 0, R.string.files_add_bookmark);
         if (single && first.dir && first.kind == Entry.Kind.LOCAL) {
             menu.add(0, MENU_SCAN_WINE, 0, R.string.games_scan_wine);
@@ -1264,6 +1267,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 if (id == MENU_SCAN_NATIVE) showGamesScan(path, 0);
                 else pickContainer(R.string.games_scan_wine, (container) -> showGamesScan(path, container.id));
             }
+            else if (id == MENU_EDIT_TEXT) {
+                clearSelection();
+                editText(first.file);
+            }
             else if (id == MENU_BOOKMARK) {
                 addBookmark(first);
                 clearSelection();
@@ -1286,7 +1293,12 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             PopupMenu menu = new PopupMenu(getContext(), findAnchor(entry));
             menu.getMenu().add(0, MENU_RUN_IN_CONTAINER, 0, R.string.files_run_in_container);
             menu.getMenu().add(0, MENU_CREATE_SHORTCUT, 0, R.string.files_create_shortcut);
-            menu.setOnMenuItemClickListener((item) -> onWineItem(item.getItemId(), entry.file));
+            if (isTextFile(entry.file)) menu.getMenu().add(0, MENU_EDIT_TEXT, 0, R.string.files_edit_as_text);
+            menu.setOnMenuItemClickListener((item) -> {
+                if (item.getItemId() == MENU_EDIT_TEXT) editText(entry.file);
+                else onWineItem(item.getItemId(), entry.file);
+                return true;
+            });
             menu.show();
         }
         else if (SevenZip.isArchive(entry.file)) {
@@ -1295,6 +1307,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             menu.setOnMenuItemClickListener((item) -> onExtractItem(item.getItemId(), entry));
             menu.show();
         }
+        else if (isTextFile(entry.file)) editText(entry.file);
         else openWith(entry.file);
     }
 
@@ -1340,6 +1353,43 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private static final int MENU_CREATE_SHORTCUT = 16;
     private static final int MENU_SCAN_WINE = 17;
     private static final int MENU_SCAN_NATIVE = 18;
+    private static final int MENU_EDIT_TEXT = 19;
+
+    private static final Set<String> TEXT_EXTENSIONS = new HashSet<>(Arrays.asList(
+        "txt", "text", "log", "ini", "cfg", "conf", "config", "inf", "info", "nfo", "diz", "md", "readme",
+        "json", "xml", "html", "htm", "xhtml", "css", "js", "mjs", "ts", "csv", "tsv", "yml", "yaml", "toml",
+        "properties", "reg", "bat", "cmd", "sh", "py", "lua", "rb", "pl", "php", "sql", "java", "c", "h", "cpp",
+        "ks", "tjs", "rpy", "gd", "tscn", "tres", "srt", "ass", "ssa", "vtt", "lst", "desktop", "url", "svg", "manifest"));
+
+    /** Known text extensions; other files count as text when small and free of zero bytes at the start. */
+    private static boolean isTextFile(File file) {
+        String ext = FileUtils.getExtension(file.getName()).toLowerCase(Locale.ENGLISH);
+        if (TEXT_EXTENSIONS.contains(ext)) return true;
+        if (ext.equals("exe") || ext.equals("dll") || ext.equals("msi") || ext.equals("lnk")) return false;
+        long length = file.length();
+        if (length == 0 || length > TextEditorActivity.MAX_SIZE) return length == 0;
+        byte[] head = new byte[(int)Math.min(length, 8192)];
+        try (FileInputStream in = new FileInputStream(file)) {
+            int read = in.read(head);
+            for (int i = 0; i < read; i++) {
+                if (head[i] == 0) return false;
+            }
+            return read > 0;
+        }
+        catch (IOException e) {
+            return false;
+        }
+    }
+
+    private void editText(File file) {
+        if (file.length() > TextEditorActivity.MAX_SIZE) {
+            AppUtils.showToast(getContext(), R.string.text_editor_cannot_open);
+            return;
+        }
+        Intent intent = new Intent(getActivity(), TextEditorActivity.class);
+        intent.putExtra(TextEditorActivity.EXTRA_PATH, file.getPath());
+        startActivity(intent);
+    }
 
     private void showGamesScan(String path, int containerId) {
         MainActivity activity = (MainActivity)getActivity();

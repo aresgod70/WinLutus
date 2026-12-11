@@ -565,6 +565,13 @@
     <string name="files_shortcut_name">Shortcut name</string>
     <string name="files_shortcut_created">Shortcut created in Games. Run it now?</string>
     <string name="files_no_containers">Create a container first</string>
+    <string name="files_edit_as_text">Edit as text</string>
+    <string name="text_editor_cannot_open">Cannot open this file as text</string>
+    <string name="text_editor_word_wrap">Word wrap</string>
+    <string name="text_editor_saved">Saved</string>
+    <string name="text_editor_save_failed">Could not save the file</string>
+    <string name="text_editor_unsaved">Discard unsaved changes?</string>
+    <string name="text_editor_save_as_utf8">Some characters cannot be saved as %1$s. Save as UTF-8?</string>
     <string name="files_new">New</string>
     <string name="files_new_folder">New folder</string>
     <string name="files_new_file">New file</string>

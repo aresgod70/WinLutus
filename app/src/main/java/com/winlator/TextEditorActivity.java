@@ -1,0 +1,247 @@
+package com.winlator;
+
+import android.graphics.Typeface;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.Menu;
+import android.view.MenuItem;
+import android.widget.EditText;
+
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.ActionBar;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.appcompat.widget.Toolbar;
+
+import com.winlator.contentdialog.ContentDialog;
+import com.winlator.core.AppUtils;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.concurrent.Executors;
+
+/** A plain text editor for the File Manager: keeps the file's encoding, byte order mark and line endings. */
+public class TextEditorActivity extends AppCompatActivity {
+    public static final String EXTRA_PATH = "path";
+    public static final long MAX_SIZE = 4 * 1024 * 1024;
+    private static final int MENU_SAVE = 1;
+    private static final int MENU_WRAP = 2;
+
+    private File file;
+    private EditText editText;
+    private Charset charset = StandardCharsets.UTF_8;
+    private byte[] bom = new byte[0];
+    private boolean crlf;
+    private boolean loaded;
+    private boolean modified;
+    private boolean wrap;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.text_editor_activity);
+        String path = getIntent().getStringExtra(EXTRA_PATH);
+        if (path == null) {
+            finish();
+            return;
+        }
+        file = new File(path);
+
+        Toolbar toolbar = findViewById(R.id.Toolbar);
+        toolbar.setTitle(file.getName());
+        setSupportActionBar(toolbar);
+        ActionBar actionBar = getSupportActionBar();
+        if (actionBar != null) {
+            actionBar.setDisplayHomeAsUpEnabled(true);
+            actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_back);
+        }
+
+        wrap = getPreferences(MODE_PRIVATE).getBoolean("wrap", true);
+        editText = findViewById(R.id.ETText);
+        editText.setTypeface(Typeface.MONOSPACE);
+        editText.setEnabled(false);
+        applyWrap();
+        editText.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (loaded && !modified) {
+                    modified = true;
+                    updateTitle();
+                }
+            }
+        });
+        load();
+    }
+
+    private void load() {
+        Executors.newSingleThreadExecutor().execute(() -> {
+            String text = null;
+            try {
+                if (file.length() > MAX_SIZE) throw new IOException("too large");
+                text = decode(Files.readAllBytes(file.toPath()));
+            }
+            catch (IOException | RuntimeException e) {
+                text = null;
+            }
+            final String result = text;
+            runOnUiThread(() -> {
+                if (result == null) {
+                    AppUtils.showToast(this, R.string.text_editor_cannot_open);
+                    finish();
+                    return;
+                }
+                editText.setText(result);
+                editText.setEnabled(true);
+                loaded = true;
+                updateTitle();
+            });
+        });
+    }
+
+    /** Picks the encoding: BOM, else strict UTF-8, else Shift-JIS, else Windows-1252. */
+    private String decode(byte[] data) {
+        int offset = 0;
+        if (data.length >= 3 && (data[0] & 0xff) == 0xef && (data[1] & 0xff) == 0xbb && (data[2] & 0xff) == 0xbf) {
+            charset = StandardCharsets.UTF_8;
+            offset = 3;
+        }
+        else if (data.length >= 2 && (data[0] & 0xff) == 0xff && (data[1] & 0xff) == 0xfe) {
+            charset = StandardCharsets.UTF_16LE;
+            offset = 2;
+        }
+        else if (data.length >= 2 && (data[0] & 0xff) == 0xfe && (data[1] & 0xff) == 0xff) {
+            charset = StandardCharsets.UTF_16BE;
+            offset = 2;
+        }
+        bom = new byte[offset];
+        System.arraycopy(data, 0, bom, 0, offset);
+
+        String text;
+        if (offset > 0) text = new String(data, offset, data.length - offset, charset);
+        else {
+            text = tryDecode(data, StandardCharsets.UTF_8);
+            if (text == null && Charset.isSupported("Shift_JIS")) text = tryDecode(data, Charset.forName("Shift_JIS"));
+            if (text == null) {
+                charset = Charset.forName("windows-1252");
+                text = new String(data, charset);
+            }
+        }
+        crlf = text.contains("\r\n");
+        return crlf ? text.replace("\r\n", "\n") : text;
+    }
+
+    private String tryDecode(byte[] data, Charset candidate) {
+        CharsetDecoder decoder = candidate.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT);
+        try {
+            CharBuffer chars = decoder.decode(ByteBuffer.wrap(data));
+            charset = candidate;
+            return chars.toString();
+        }
+        catch (CharacterCodingException e) {
+            return null;
+        }
+    }
+
+    private void updateTitle() {
+        ActionBar actionBar = getSupportActionBar();
+        if (actionBar == null) return;
+        actionBar.setTitle((modified ? "* " : "") + file.getName());
+        actionBar.setSubtitle(charset.displayName() + (bom.length > 0 ? " BOM" : "") + " · " + (crlf ? "CRLF" : "LF"));
+    }
+
+    private void applyWrap() {
+        editText.setHorizontallyScrolling(!wrap);
+    }
+
+    private void save(Runnable afterwards) {
+        if (!loaded) return;
+        String text = editText.getText().toString();
+        if (!charset.newEncoder().canEncode(text)) {
+            // e.g. emoji in a Shift-JIS file: offer UTF-8 rather than losing characters.
+            ContentDialog.confirm(this, getString(R.string.text_editor_save_as_utf8, charset.displayName()), () -> {
+                charset = StandardCharsets.UTF_8;
+                bom = new byte[0];
+                save(afterwards);
+            });
+            return;
+        }
+        final byte[] data = (crlf ? text.replace("\n", "\r\n") : text).getBytes(charset);
+        final byte[] prefix = bom;
+        Executors.newSingleThreadExecutor().execute(() -> {
+            boolean ok;
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                out.write(prefix);
+                out.write(data);
+                ok = true;
+            }
+            catch (IOException e) {
+                ok = false;
+            }
+            final boolean success = ok;
+            runOnUiThread(() -> {
+                if (!success) {
+                    AppUtils.showToast(this, R.string.text_editor_save_failed);
+                    return;
+                }
+                modified = false;
+                updateTitle();
+                AppUtils.showToast(this, R.string.text_editor_saved);
+                if (afterwards != null) afterwards.run();
+            });
+        });
+    }
+
+    @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        menu.add(0, MENU_SAVE, 0, R.string.save).setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS | MenuItem.SHOW_AS_ACTION_WITH_TEXT);
+        menu.add(0, MENU_WRAP, 0, R.string.text_editor_word_wrap).setCheckable(true).setChecked(wrap);
+        return true;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(@NonNull MenuItem item) {
+        int id = item.getItemId();
+        if (id == android.R.id.home) {
+            onBackPressed();
+            return true;
+        }
+        if (id == MENU_SAVE) {
+            save(null);
+            return true;
+        }
+        if (id == MENU_WRAP) {
+            wrap = !wrap;
+            item.setChecked(wrap);
+            getPreferences(MODE_PRIVATE).edit().putBoolean("wrap", wrap).apply();
+            applyWrap();
+            return true;
+        }
+        return super.onOptionsItemSelected(item);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (!modified) {
+            super.onBackPressed();
+            return;
+        }
+        ContentDialog.confirm(this, R.string.text_editor_unsaved, this::finish);
+    }
+}
