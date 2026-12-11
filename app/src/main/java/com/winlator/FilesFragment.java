@@ -425,8 +425,12 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                     c != null && c.kind == Entry.Kind.NETWORK, (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network()))));
             }
             for (NetDrives.Server server : panelServers) {
-                addPanelItem(R.drawable.container_drive, server.name, NetDrives.cleanHost(server.host), server.name.equals(currentServer),
+                View serverItem = addPanelItem(R.drawable.container_drive, server.name, NetDrives.cleanHost(server.host), server.name.equals(currentServer),
                     (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network(), Entry.server(server)))));
+                serverItem.setOnLongClickListener((v) -> {
+                    showItemMenu(v, Entry.server(server));
+                    return true;
+                });
             }
         }
 
@@ -816,7 +820,17 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         final int generation = ++loadGeneration;
         final boolean hidden = showHidden;
         final boolean network = location != null && (location.kind == Entry.Kind.SERVER || location.kind == Entry.Kind.REMOTE);
-        if (network) preloaderDialog.show(R.string.files_connecting);
+        if (network) {
+            // An unreachable server can take a while to fail: let the user give up and go back.
+            preloaderDialog.setOnCancelListener(() -> {
+                preloaderDialog.setOnCancelListener(null);
+                if (generation != loadGeneration) return;
+                loadGeneration++;
+                if (!folderStack.isEmpty() && folderStack.peek() == location) folderStack.pop();
+                refreshContent();
+            });
+            preloaderDialog.show(R.string.files_connecting);
+        }
 
         Executors.newSingleThreadExecutor().execute(() -> {
             ArrayList<Entry> list = new ArrayList<>();
@@ -861,6 +875,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             activity.runOnUiThread(() -> {
                 if (generation != loadGeneration || !isAdded()) return;
                 if (preloaderDialog.isShowing()) preloaderDialog.close();
+                preloaderDialog.setOnCancelListener(null);
                 if (swipeRefresh != null) swipeRefresh.setRefreshing(false);
                 entries = list;
                 HashSet<String> keys = new HashSet<>();

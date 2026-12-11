@@ -298,12 +298,23 @@ public final class NetDrives {
         return dir.isEmpty() ? name : dir + "/" + name;
     }
 
+    /** Browsing gives up on an unreachable server after ~10 s instead of rclone's 1 min x retries. */
+    private static final JSONObject BROWSE_CONFIG = new JSONObject();
+    static {
+        try {
+            // nanoseconds: accepted by both time.Duration and fs.Duration
+            BROWSE_CONFIG.put("ConnectTimeout", 10_000_000_000L).put("LowLevelRetries", 1);
+        }
+        catch (JSONException ignored) {}
+    }
+
     /** Lists a folder on the server; path "" lists the shares. */
     public ArrayList<Item> list(Server server, String path) throws NetException {
         try {
             JSONObject result = call("operations/list", new JSONObject()
                 .put("fs", serverFs(server, ""))
-                .put("remote", path));
+                .put("remote", path)
+                .put("_config", BROWSE_CONFIG));
             JSONArray list = result.optJSONArray("list");
             ArrayList<Item> items = new ArrayList<>();
             if (list == null) return items;
