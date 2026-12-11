@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -17,6 +18,7 @@ import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.LayoutInflater;
@@ -58,6 +60,8 @@ import com.winlator.core.NetDrives;
 import com.winlator.core.SevenZip;
 import com.winlator.core.StringUtils;
 import com.winlator.core.WineShortcuts;
+import com.winlator.win32.MSIcon;
+import com.winlator.win32.PEParser;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -69,12 +73,15 @@ import java.io.IOException;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -160,6 +167,9 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService iconLoader = Executors.newSingleThreadExecutor();
+    private static final LruCache<String, Bitmap> FILE_ICONS = new LruCache<>(256);
+    private static final Set<String> FILES_WITHOUT_ICON = Collections.synchronizedSet(new HashSet<>());
     private final HashSet<String> selectedKeys = new HashSet<>();
     private List<Entry> entries = new ArrayList<>();
     private final ArrayList<Entry> clip = new ArrayList<>();
@@ -212,6 +222,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     public void onDestroy() {
         super.onDestroy();
         worker.shutdown();
+        iconLoader.shutdownNow();
         // rclone only runs while the tab is open (stopped off the UI thread: it may still be busy).
         final NetDrives net = netDrives;
         Executors.newSingleThreadExecutor().execute(net::stop);
@@ -2073,6 +2084,48 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(entry.modified));
     }
 
+    /** .exe files show their own icon and .ico files their image, loaded in the background. */
+    private void bindFileIcon(ImageView imageView, Entry entry) {
+        imageView.setTag(null);
+        if (entry.kind != Entry.Kind.LOCAL || entry.dir) return;
+        String ext = FileUtils.getExtension(entry.name).toLowerCase(Locale.ENGLISH);
+        if (!ext.equals("exe") && !ext.equals("ico")) return;
+        final String key = entry.file.getPath() + ":" + entry.modified;
+        Bitmap cached = FILE_ICONS.get(key);
+        if (cached != null) {
+            imageView.setImageBitmap(cached);
+            return;
+        }
+        if (FILES_WITHOUT_ICON.contains(key)) return;
+        imageView.setTag(key);
+        final File file = entry.file;
+        final boolean ico = ext.equals("ico");
+        try {
+            iconLoader.execute(() -> {
+                if (!key.equals(imageView.getTag())) return;
+                Bitmap icon = null;
+                try {
+                    icon = ico ? MSIcon.decodeFile(file) : PEParser.extractIcon(file);
+                }
+                catch (Throwable e) {
+                    icon = null;
+                }
+                if (icon == null) {
+                    FILES_WITHOUT_ICON.add(key);
+                    return;
+                }
+                FILE_ICONS.put(key, icon);
+                final Bitmap result = icon;
+                imageView.post(() -> {
+                    if (key.equals(imageView.getTag())) imageView.setImageBitmap(result);
+                });
+            });
+        }
+        catch (RejectedExecutionException e) {
+            // the tab is closing
+        }
+    }
+
     private class FilesAdapter extends RecyclerView.Adapter<FilesAdapter.ViewHolder> {
         private final List<Entry> data;
 
@@ -2134,6 +2187,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
             final Entry entry = data.get(position);
             holder.imageView.setImageResource(getIconFor(entry));
+            bindFileIcon(holder.imageView, entry);
             holder.title.setText(getTitle(entry));
             String info = getInfo(entry);
             holder.subtitle.setText(info);
