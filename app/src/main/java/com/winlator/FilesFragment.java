@@ -2317,6 +2317,15 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             View target = holder.item != null ? holder.item : holder.itemView;
             target.setOnClickListener(click);
             target.setOnLongClickListener(longClick);
+            // Tapping the icon selects (and so starts selection mode) instead of opening.
+            holder.imageView.setOnClickListener((v) -> {
+                int pos = holder.getBindingAdapterPosition();
+                if (pos == RecyclerView.NO_POSITION) return;
+                Entry e = data.get(pos);
+                if (isSelectable(e)) toggleSelection(e);
+                else open(e);
+            });
+            holder.imageView.setOnLongClickListener(longClick);
             bindSelection(holder, entry);
         }
 
