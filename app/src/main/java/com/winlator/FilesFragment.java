@@ -393,20 +393,13 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         if (panelItems == null || context == null) return;
         panelItems.removeAllViews();
         Entry c = current();
-        File currentRoot = null;
-        String currentServer = null;
-        for (Entry e : folderStack) {
-            if (e.kind == Entry.Kind.STORAGE_ROOT) currentRoot = e.file;
-            if (e.server != null) currentServer = e.server.name;
-        }
 
-        View home = addPanelItem(R.drawable.icon_action_bar_home, getString(R.string.home), null, c == null, (v) -> setStack(new ArrayList<>()));
+        View home = addPanelItem(R.drawable.icon_action_bar_home, getString(R.string.home), null, (v) -> setStack(new ArrayList<>()));
         ((ImageView)home.findViewById(R.id.ImageView)).setColorFilter(resolveAttr(context, R.attr.colorSecondaryText, true));
 
         for (File root : addPanelHeader(R.string.files_storage, "storage") ? panelRoots : new ArrayList<File>()) {
             View item = addPanelItem(R.drawable.container_drive, getRootLabel(root),
-                getString(R.string.files_free_of, StringUtils.formatBytes(root.getFreeSpace()), StringUtils.formatBytes(root.getTotalSpace())),
-                root.equals(currentRoot), (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.root(root)))));
+                getString(R.string.files_free_of, StringUtils.formatBytes(root.getFreeSpace()), StringUtils.formatBytes(root.getTotalSpace())), (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.root(root)))));
             long total = root.getTotalSpace();
             if (total > 0) {
                 int percent = (int)((total - root.getFreeSpace()) * 100 / total);
@@ -425,11 +418,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
         if (addPanelHeader(R.string.files_network, "network")) {
             if (panelServers.isEmpty()) {
-                addPanelItem(R.drawable.icon_popup_menu_folder_list, getString(R.string.files_network), getString(R.string.files_network_subtitle),
-                    c != null && c.kind == Entry.Kind.NETWORK, (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network()))));
+                addPanelItem(R.drawable.icon_popup_menu_folder_list, getString(R.string.files_network), getString(R.string.files_network_subtitle), (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network()))));
             }
             for (NetDrives.Server server : panelServers) {
-                View serverItem = addPanelItem(R.drawable.container_drive, server.name, NetDrives.cleanHost(server.host), server.name.equals(currentServer),
+                View serverItem = addPanelItem(R.drawable.container_drive, server.name, NetDrives.cleanHost(server.host),
                     (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network(), Entry.server(server)))));
                 serverItem.setOnLongClickListener((v) -> {
                     showItemMenu(v, Entry.server(server));
@@ -440,13 +432,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
         ArrayList<String> bookmarks = loadKeys(PREF_BOOKMARKS);
         if (!bookmarks.isEmpty() && addPanelHeader(R.string.files_bookmarks, "bookmarks")) {
-            String here = c != null ? recentKey(c) : null;
             for (final String key : bookmarks) {
                 String label = recentLabel(key);
                 if (label == null) continue;
                 int slash = label.lastIndexOf('/');
-                View item = addPanelItem(R.drawable.container_folder_favorites, slash >= 0 ? label.substring(slash + 1) : label, label,
-                    key.equals(here), (v) -> openLocation(key, false));
+                View item = addPanelItem(R.drawable.container_folder_favorites, slash >= 0 ? label.substring(slash + 1) : label, label, (v) -> openLocation(key, false));
                 item.setOnLongClickListener((v) -> {
                     PopupMenu popup = new PopupMenu(requireContext(), v);
                     popup.getMenu().add(0, 1, 0, R.string.files_remove_bookmark);
@@ -476,7 +466,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 final String key = recentKeys.get(i);
                 String label = recentLabels.get(i);
                 int slash = label.lastIndexOf('/');
-                addPanelItem(R.drawable.container_folder, slash >= 0 ? label.substring(slash + 1) : label, label, key.equals(currentKey), (v) -> {
+                addPanelItem(R.drawable.container_folder, slash >= 0 ? label.substring(slash + 1) : label, label, (v) -> {
                     if (key.equals(currentKey)) closeOverlay();
                     else openRecent(key);
                 });
@@ -537,7 +527,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         }
     }
 
-    private View addPanelItem(int iconResId, String title, String subtitle, boolean selected, View.OnClickListener listener) {
+    private View addPanelItem(int iconResId, String title, String subtitle, View.OnClickListener listener) {
         View item = LayoutInflater.from(getContext()).inflate(R.layout.files_panel_item, panelItems, false);
         ((ImageView)item.findViewById(R.id.ImageView)).setImageResource(iconResId);
         ((TextView)item.findViewById(R.id.TVTitle)).setText(title);
@@ -546,7 +536,6 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             subtitleView.setText(subtitle);
             subtitleView.setVisibility(View.VISIBLE);
         }
-        item.setSelected(selected);
         item.setOnClickListener(listener);
         panelItems.addView(item);
         return item;
