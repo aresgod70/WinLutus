@@ -685,14 +685,16 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         listView.setAdapter(new ArrayAdapter<>(context, R.layout.simple_list_item_single_choice, labels));
         listView.setItemChecked(selectedIndex, true);
         listView.setVisibility(View.VISIBLE);
-        dialog.setOnConfirmCallback(() -> {
-            int pos = listView.getCheckedItemPosition();
+        // A tap applies the engine and closes; Back or tapping outside keeps the current filter.
+        dialog.findViewById(R.id.LLBottomBar).setVisibility(View.GONE);
+        listView.setOnItemClickListener((parent, itemView, pos, id) -> {
             if (pos >= 0 && pos < keys.size()) {
                 selectedEngineFilter = keys.get(pos);
                 preferences.edit().putString("html5_games_engine_filter", selectedEngineFilter).apply();
                 updateEngineFilterMenuTitle(menuItem);
                 applyFilter();
             }
+            dialog.dismiss();
         });
         dialog.show();
     }
