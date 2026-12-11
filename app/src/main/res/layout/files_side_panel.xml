@@ -6,6 +6,7 @@
     android:orientation="horizontal">
 
     <ScrollView
+        android:id="@+id/SVPanel"
         android:layout_width="260dp"
         android:layout_height="match_parent"
         android:scrollbars="vertical">
@@ -19,6 +20,7 @@
     </ScrollView>
 
     <View
+        android:id="@+id/VPanelDivider"
         android:layout_width="1dp"
         android:layout_height="match_parent"
         android:background="?attr/colorSecondaryVariant" />

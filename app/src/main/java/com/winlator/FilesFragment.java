@@ -264,7 +264,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
     // ---- side panel ----
 
-    /** Docked in landscape and on tablets, an overlay opened from the toolbar on portrait phones. */
+    /** Docked on the left in landscape and on tablets; on portrait phones it drops down from the top. */
     private void applyPanelMode() {
         Configuration config = getResources().getConfiguration();
         panelDocked = config.orientation == Configuration.ORIENTATION_LANDSCAPE || config.smallestScreenWidthDp >= 600;
@@ -273,12 +273,21 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         overlayOpen = false;
         panelScrim.setVisibility(View.GONE);
         panelOverlay.setVisibility(View.GONE);
+        float density = getResources().getDisplayMetrics().density;
+        View scroll = sidePanel.findViewById(R.id.SVPanel);
+        ViewGroup.LayoutParams scrollParams = scroll.getLayoutParams();
+        scrollParams.width = panelDocked ? (int)(260 * density) : ViewGroup.LayoutParams.MATCH_PARENT;
+        scrollParams.height = panelDocked ? ViewGroup.LayoutParams.MATCH_PARENT : ViewGroup.LayoutParams.WRAP_CONTENT;
+        scroll.setLayoutParams(scrollParams);
+        sidePanel.findViewById(R.id.VPanelDivider).setVisibility(panelDocked ? View.VISIBLE : View.GONE);
+
         if (panelDocked) {
-            panelDock.addView(sidePanel);
+            panelDock.addView(sidePanel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
             panelDock.setVisibility(preferences.getBoolean("files_side_panel", true) ? View.VISIBLE : View.GONE);
         }
         else {
-            panelOverlay.addView(sidePanel);
+            panelOverlay.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP));
+            panelOverlay.addView(sidePanel, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             panelDock.setVisibility(View.GONE);
         }
         updatePanel();
@@ -296,7 +305,25 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             updatePanel();
             panelScrim.setVisibility(View.VISIBLE);
             panelOverlay.setVisibility(View.VISIBLE);
+            limitDropdownHeight();
         }
+    }
+
+    /** The dropdown covers at most 65% of the screen; the rest scrolls. */
+    private void limitDropdownHeight() {
+        View scroll = sidePanel.findViewById(R.id.SVPanel);
+        ViewGroup.LayoutParams params = scroll.getLayoutParams();
+        params.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+        scroll.setLayoutParams(params);
+        scroll.post(() -> {
+            View parent = getView();
+            int max = parent != null ? (int)(parent.getHeight() * 0.65f) : 0;
+            if (max > 0 && !panelDocked && scroll.getHeight() > max) {
+                ViewGroup.LayoutParams limited = scroll.getLayoutParams();
+                limited.height = max;
+                scroll.setLayoutParams(limited);
+            }
+        });
     }
 
     private void closeOverlay() {
