@@ -1455,7 +1455,9 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".FileProvider", apk);
             Intent intent = new Intent(Intent.ACTION_VIEW);
             intent.setDataAndType(uri, "application/vnd.android.package-archive");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            // Own task: updating WinLutus itself kills our task, and an installer inside it could then
+            // not open the new version.
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(intent);
         }
         catch (IllegalArgumentException | ActivityNotFoundException e) {
