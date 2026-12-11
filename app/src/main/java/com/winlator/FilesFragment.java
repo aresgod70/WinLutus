@@ -210,9 +210,25 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         }
     }
 
+    private static final String ARG_START_PATH = "start_path";
+    private String pendingStartPath;
+
+    /** startPath: a folder to open once the storages are known (null = the storage list). */
+    public static FilesFragment newInstance(String startPath) {
+        FilesFragment fragment = new FilesFragment();
+        if (startPath != null) {
+            Bundle args = new Bundle();
+            args.putString(ARG_START_PATH, startPath);
+            fragment.setArguments(args);
+        }
+        return fragment;
+    }
+
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Bundle args = getArguments();
+        if (args != null && savedInstanceState == null) pendingStartPath = args.getString(ARG_START_PATH);
         viewStyle = ViewStyle.valueOf(preferences.getString("files_view_style", "LIST"));
         showHidden = preferences.getBoolean("files_show_hidden", false);
         netDrives = new NetDrives(requireContext());
@@ -860,6 +876,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 panelServers = servers;
                 if (location != null && loadError == null) addRecent(location);
                 updatePanel();
+                if (pendingStartPath != null) {
+                    String startPath = pendingStartPath;
+                    pendingStartPath = null;
+                    if (new File(startPath).isDirectory() && findRoot(new File(startPath)) != null) openLocation("f:" + startPath, false);
+                }
                 if (loadError != null) ContentDialog.alert(getContext(), getString(R.string.files_network_error, loadError), null);
             });
         });
@@ -1358,6 +1379,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         Intent intent = new Intent(activity, XServerDisplayActivity.class);
         intent.putExtra("container_id", container.id);
         intent.putExtra("exec_path", exe.getAbsolutePath());
+        intent.putExtra("files_return_path", exe.getParent());
         activity.startActivity(intent);
     }
 
@@ -1379,6 +1401,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 Intent intent = new Intent(activity, XServerDisplayActivity.class);
                 intent.putExtra("container_id", container.id);
                 intent.putExtra("shortcut_path", shortcut.getPath());
+                intent.putExtra("files_return_path", exe.getParent());
                 activity.startActivity(intent);
             });
         });

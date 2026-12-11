@@ -49,6 +49,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     public static final byte CREATE_FILE_REQUEST_CODE = 6;
     private DrawerLayout drawerLayout;
     public final PreloaderDialog preloaderDialog = new PreloaderDialog(this);
+    private String filesStartPath;
     private boolean editInputControls = false;
     private int selectedProfileId;
     private Callback<Uri> openFileCallback;
@@ -98,6 +99,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             boolean showShortcutsFirst = preferences.getBoolean("show_shortcuts_first", false);
             int selectedMenuItemId = intent.getIntExtra("selected_menu_item_id", 0);
             int menuItemId = selectedMenuItemId > 0 ? selectedMenuItemId : (showShortcutsFirst ? R.id.menu_item_shortcuts : R.id.menu_item_containers);
+            if (menuItemId == R.id.menu_item_files) filesStartPath = intent.getStringExtra("start_path");
 
             actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_menu);
             onNavigationItemSelected(navigationView.getMenu().findItem(menuItemId));
@@ -266,7 +268,8 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             preferences.edit().putBoolean("show_shortcuts_first", true).apply();
             showFragment(new GamesFragment());
         } else if (itemId == R.id.menu_item_files) {
-            showFragment(new FilesFragment());
+            showFragment(FilesFragment.newInstance(filesStartPath));
+            filesStartPath = null;
         } else if (itemId == R.id.menu_item_containers) {
             preferences.edit().putBoolean("show_shortcuts_first", false).apply();
             showFragment(new ContainersFragment());

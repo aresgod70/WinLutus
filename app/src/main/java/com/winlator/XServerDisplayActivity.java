@@ -1024,7 +1024,14 @@ public class XServerDisplayActivity extends AppCompatActivity {
         if (environment != null) environment.stopEnvironmentComponents();
 
         Intent intent = getIntent();
-        if (intent.hasExtra("exec_path")) {
+        if (intent.hasExtra("files_return_path")) {
+            // Started from the File Manager tab: go back there, in the game's folder.
+            AppUtils.RestartApplicationOptions options = new AppUtils.RestartApplicationOptions();
+            options.selectedMenuItemId = R.id.menu_item_files;
+            options.startPath = intent.getStringExtra("files_return_path");
+            AppUtils.restartApplication(this, options);
+        }
+        else if (intent.hasExtra("exec_path")) {
             AppUtils.RestartApplicationOptions options = new AppUtils.RestartApplicationOptions();
             options.containerId = container.id;
             options.startPath = FileUtils.getDirname(intent.getStringExtra("exec_path"));
