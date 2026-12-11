@@ -425,8 +425,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         String currentKey = c != null ? recentKey(c) : null;
         ArrayList<String> recentKeys = new ArrayList<>();
         ArrayList<String> recentLabels = new ArrayList<>();
-        for (String key : loadRecent()) {
-            String label = key.equals(currentKey) ? null : recentLabel(key);
+        ArrayList<String> recent = loadRecent();
+        if (currentKey != null && recent.remove(currentKey)) recent.add(0, currentKey);
+        for (String key : recent) {
+            String label = recentLabel(key);
             if (label == null) continue;
             recentKeys.add(key);
             recentLabels.add(label);
@@ -436,7 +438,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 final String key = recentKeys.get(i);
                 String label = recentLabels.get(i);
                 int slash = label.lastIndexOf('/');
-                addPanelItem(R.drawable.container_folder, slash >= 0 ? label.substring(slash + 1) : label, label, false, (v) -> openRecent(key));
+                addPanelItem(R.drawable.container_folder, slash >= 0 ? label.substring(slash + 1) : label, label, key.equals(currentKey), (v) -> {
+                    if (key.equals(currentKey)) closeOverlay();
+                    else openRecent(key);
+                });
             }
         }
     }
