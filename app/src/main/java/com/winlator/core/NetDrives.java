@@ -288,6 +288,9 @@ public final class NetDrives {
         addParam(sb, "user", server.user);
         addParam(sb, "pass", server.pass);
         addParam(sb, "domain", server.domain);
+        // Each folder path is its own cached rclone backend with its own connection pool; close idle
+        // connections soon so old pools don't use up the server's connection limit.
+        addParam(sb, "idle_timeout", "10s");
         return sb.append(':').append(path).toString();
     }
 

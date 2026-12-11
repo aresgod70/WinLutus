@@ -119,11 +119,14 @@ public class NetDriveServer {
                 "--config=" + new File(dir, "rclone.conf").getPath(),
                 "--cache-dir=" + cacheDir.getPath(),
                 "--copy-links",
-                // Faster LAN copies: parallel ranged reads from 16 MB on (default 256 MB), more files at once.
+                // Faster LAN copies: parallel ranged reads from 16 MB on (default 256 MB).
                 "--multi-thread-cutoff=16M",
                 "--multi-thread-streams=4",
-                "--transfers=8",
-                "--checkers=16",
+                // Windows desktop editions accept about 20 SMB connections per client; past that every
+                // new one fails ("maximum number of connections") and copies stall in retries.
+                "--transfers=4",
+                "--checkers=4",
+                "--max-connections=10",
                 "--buffer-size=32M",
                 "--log-level=NOTICE",
                 "--log-file=" + new File(dir, "rclone.log").getPath());
