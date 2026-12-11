@@ -56,9 +56,9 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.winlator.container.Container;
 import com.winlator.contentdialog.ContentDialog;
+import com.winlator.contentdialog.TransferProgressDialog;
 import com.winlator.core.AppUtils;
 import com.winlator.core.Callback;
-import com.winlator.core.DownloadProgressDialog;
 import com.winlator.core.FileUtils;
 import com.winlator.core.NetDrives;
 import com.winlator.core.SevenZip;
@@ -197,7 +197,9 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private boolean overlayOpen;
     private List<File> panelRoots = new ArrayList<>();
     private List<NetDrives.Server> panelServers = new ArrayList<>();
-    private DownloadProgressDialog progressDialog;
+    private static TransferProgressDialog sharedTransfer;
+    private TransferProgressDialog transfer;
+    private View transferBar;
     private NetDrives netDrives;
     private boolean showHidden;
     private int loadGeneration;
@@ -243,9 +245,12 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         super.onDestroy();
         worker.shutdown();
         iconLoader.shutdownNow();
-        // rclone only runs while the tab is open (stopped off the UI thread: it may still be busy).
+        // rclone only runs while the tab is open (stopped off the UI thread: it may still be busy),
+        // or until a transfer started here ends.
         final NetDrives net = netDrives;
-        Executors.newSingleThreadExecutor().execute(net::stop);
+        Runnable stopNet = () -> Executors.newSingleThreadExecutor().execute(net::stop);
+        if (transfer != null && transfer.isActive()) transfer.addOnFinished(stopNet);
+        else stopNet.run();
     }
 
     @Nullable
@@ -264,6 +269,9 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         swipeRefresh.addView(recyclerView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         swipeRefresh.setOnRefreshListener(this::refreshContent);
         listParent.addView(swipeRefresh, listIndex, listParams);
+
+        transferBar = inflater.inflate(R.layout.files_transfer_bar, root, false);
+        root.addView(transferBar);
 
         actionBarView = (LinearLayout)inflater.inflate(R.layout.files_action_bar, root, false);
         root.addView(actionBarView);
@@ -705,7 +713,15 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
-        progressDialog = new DownloadProgressDialog(requireActivity());
+        // A transfer started in an earlier File Manager view keeps going: take it over.
+        if (sharedTransfer != null && sharedTransfer.isActive() && sharedTransfer.getActivity() == requireActivity()) {
+            transfer = sharedTransfer;
+            transfer.setBar(transferBar);
+        }
+        else {
+            transfer = new TransferProgressDialog(requireActivity(), transferBar);
+            sharedTransfer = transfer;
+        }
         View selectionOptions = view.findViewById(R.id.LLSelectionOptions);
         if (selectionOptions != null) selectionOptions.setVisibility(View.GONE);
         View filter = view.findViewById(R.id.LLFilter);
@@ -1429,7 +1445,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         if (context == null) return;
         final File dir = new File(context.getCacheDir(), "apk-install");
         final CopyTask task = new CopyTask();
-        beginLongOperation(R.string.files_downloading, task::cancel);
+        if (!beginLongOperation(R.string.files_downloading, task::cancel)) return;
         worker.execute(() -> {
             String error = null;
             FileUtils.delete(dir);
@@ -1437,19 +1453,17 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             if (error == null) {
                 task.job = new NetDrives.Job();
                 try {
+                    transfer.setPaths(displayPath(apk), dir.getPath() + "/" + apk.name);
                     netDrives.copy(NetDrives.serverFs(apk.server, apk.remoteParent()), NetDrives.localFs(dir), apk.name, false, false, task.job,
-                        (bytes, all) -> {
-                            int percent = all > 0 ? (int)(bytes * 100 / all) : 0;
-                            runOnUi(() -> progressDialog.setProgress(percent));
-                        });
+                        (bytes, all) -> transfer.setBytes(bytes, all));
                 }
                 catch (NetDrives.NetException e) {
                     if (!task.canceled) error = e.getMessage();
                 }
             }
             final String message = error;
+            endLongOperation();
             runOnUi(() -> {
-                endLongOperation();
                 File local = new File(dir, apk.name);
                 if (task.canceled) AppUtils.showToast(context, R.string.files_canceled);
                 else if (message != null) ContentDialog.alert(context, getString(R.string.files_network_error, message), null);
@@ -1859,12 +1873,13 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             return;
         }
         final SevenZip.Task task = new SevenZip.Task();
-        beginLongOperation(R.string.files_extracting, task::cancel);
+        if (!beginLongOperation(R.string.files_extracting, task::cancel)) return;
         worker.execute(() -> {
+            transfer.setPaths(displayPath(archive), displayPath(outDir));
             SevenZip.Result result = SevenZip.extract(context, archive, outDir, password, toNewFolder, task,
-                (percent) -> runOnUi(() -> progressDialog.setProgress(percent)));
+                (percent) -> transfer.setPercent(percent));
+            endLongOperation();
             runOnUi(() -> {
-                endLongOperation();
                 if (result.isWrongPassword() && !result.canceled) {
                     AppUtils.showToast(context, R.string.files_wrong_password);
                     askPasswordAndExtract(archive, outDir, toNewFolder, afterwards);
@@ -1913,7 +1928,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         final List<Entry> volumes = getVolumes(archive);
         final File tmp = new File(destParent, ".winlutus-download-" + System.currentTimeMillis());
         final CopyTask task = new CopyTask();
-        beginLongOperation(R.string.files_downloading, task::cancel);
+        if (!beginLongOperation(R.string.files_downloading, task::cancel)) return;
         worker.execute(() -> {
             String error = null;
             if (!tmp.isDirectory() && !tmp.mkdirs()) error = getString(R.string.files_operation_failed);
@@ -1926,11 +1941,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 final long before = done;
                 task.job = new NetDrives.Job();
                 try {
+                    transfer.setPaths(displayPath(v), displayPath(destParent) + "/" + v.name);
+                    transfer.setItems(i + 1, volumes.size());
                     netDrives.copy(NetDrives.serverFs(v.server, v.remoteParent()), NetDrives.localFs(tmp), v.name, false, false, task.job,
-                        (bytes, all) -> {
-                            int percent = totalBytes > 0 ? (int) ((before + bytes) * 100 / totalBytes) : 0;
-                            runOnUi(() -> progressDialog.setProgress(percent));
-                        });
+                        (bytes, all) -> transfer.setBytes(before + bytes, totalBytes));
                 }
                 catch (NetDrives.NetException e) {
                     if (!task.canceled) error = e.getMessage();
@@ -1938,8 +1952,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 done += v.size;
             }
             final String message = error;
+            endLongOperation();
             runOnUi(() -> {
-                endLongOperation();
                 Runnable cleanup = () -> Executors.newSingleThreadExecutor().execute(() -> FileUtils.delete(tmp));
                 if (task.canceled || message != null) {
                     cleanup.run();
@@ -2005,13 +2019,15 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         final Context context = getContext();
         final SevenZip.Task task = new SevenZip.Task();
         clearSelection();
-        beginLongOperation(R.string.files_compressing, task::cancel);
+        if (!beginLongOperation(R.string.files_compressing, task::cancel)) return;
         worker.execute(() -> {
+            transfer.setPaths(files.size() == 1 ? displayPath(files.get(0)) : getResources().getQuantityString(R.plurals.files_item_count, files.size(), files.size()),
+                displayPath(archive));
             SevenZip.Result result = SevenZip.compress(context, archive, files, format, level, task,
-                (percent) -> runOnUi(() -> progressDialog.setProgress(percent)));
+                (percent) -> transfer.setPercent(percent));
             if (result.canceled) archive.delete();
+            endLongOperation();
             runOnUi(() -> {
-                endLongOperation();
                 if (result.canceled) AppUtils.showToast(context, R.string.files_canceled);
                 else if (result.isSuccess()) AppUtils.showToast(context, R.string.files_compressed);
                 else showErrors(result);
@@ -2095,8 +2111,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         final Context context = getContext();
         final CopyTask task = new CopyTask();
         final File localDir = location.isLocal() ? location.file : null;
+        if (!beginLongOperation(move ? R.string.files_moving : R.string.files_copying, task::cancel)) return;
         clearClipboard();
-        beginLongOperation(move ? R.string.files_moving : R.string.files_copying, task::cancel);
         worker.execute(() -> {
             String error = null;
             ArrayList<Entry> localCopies = new ArrayList<>();
@@ -2113,11 +2129,12 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
             long[] totals = new long[3];
             for (Entry source : localCopies) measure(source.file, totals);
-            long[] done = {0, totals[0], -1};
+            long[] done = {0, totals[0], 0, totals[1]};
+            final String targetDir = localDir != null ? displayPath(localDir) : "";
             byte[] buffer = new byte[1 << 20];
             for (Entry source : localCopies) {
                 if (task.canceled) break;
-                if (!copyRecursive(source.file, new File(localDir, source.name), buffer, done, task)) {
+                if (!copyRecursive(source.file, new File(localDir, source.name), buffer, done, task, targetDir + "/" + source.name)) {
                     if (!task.canceled) error = getString(R.string.files_operation_failed) + ": " + source.name;
                     break;
                 }
@@ -2132,11 +2149,9 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 final int index = i, count = netCopies.size();
                 task.job = new NetDrives.Job();
                 try {
-                    netDrives.copy(srcFs, dstFs, source.name, source.dir, move, task.job, (bytes, all) -> {
-                        int item = all > 0 ? (int) (bytes * 100 / all) : 0;
-                        int percent = (index * 100 + item) / count;
-                        runOnUi(() -> progressDialog.setProgress(percent));
-                    });
+                    transfer.setPaths(displayPath(source), displayPath(location) + "/" + source.name);
+                    transfer.setItems(index + 1, count);
+                    netDrives.copy(srcFs, dstFs, source.name, source.dir, move, task.job, (bytes, all) -> transfer.setBytes(bytes, all));
                 }
                 catch (NetDrives.NetException e) {
                     if (!task.canceled) error = getString(R.string.files_network_error, source.name + ": " + e.getMessage());
@@ -2144,8 +2159,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             }
 
             final String message = error;
+            endLongOperation();
             runOnUi(() -> {
-                endLongOperation();
                 if (task.canceled) AppUtils.showToast(context, R.string.files_canceled);
                 else if (message != null) ContentDialog.alert(context, message, null);
                 refreshContent();
@@ -2153,35 +2168,40 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         });
     }
 
-    /** done: [0] bytes copied, [1] total bytes, [2] last percent shown. */
-    private boolean copyRecursive(File source, File target, byte[] buffer, long[] done, CopyTask task) {
+    /** done: [0] bytes copied, [1] total bytes, [2] files copied, [3] total files. */
+    private boolean copyRecursive(File source, File target, byte[] buffer, long[] done, CopyTask task, String targetLabel) {
         if (task.canceled) return false;
         if (source.isDirectory()) {
             if (!target.isDirectory() && !target.mkdirs()) return false;
             File[] children = source.listFiles();
             boolean ok = true;
             if (children != null) {
-                for (File child : children) ok &= copyRecursive(child, new File(target, child.getName()), buffer, done, task);
+                for (File child : children) ok &= copyRecursive(child, new File(target, child.getName()), buffer, done, task, targetLabel + "/" + child.getName());
             }
             return ok;
         }
+        transfer.setPaths(displayPath(source), targetLabel);
+        transfer.setItems((int)done[2] + 1, (int)done[3]);
         try (FileInputStream in = new FileInputStream(source); FileOutputStream out = new FileOutputStream(target)) {
             int n;
+            long lastReport = 0;
             while ((n = in.read(buffer)) > 0) {
                 if (task.canceled) return false;
                 out.write(buffer, 0, n);
                 done[0] += n;
-                int percent = done[1] > 0 ? (int) (done[0] * 100 / done[1]) : 100;
-                if (percent != done[2]) {
-                    done[2] = percent;
-                    runOnUi(() -> progressDialog.setProgress(percent));
+                long now = System.currentTimeMillis();
+                if (now - lastReport >= 200) {
+                    lastReport = now;
+                    transfer.setBytes(done[0], done[1]);
                 }
             }
+            transfer.setBytes(done[0], done[1]);
         }
         catch (IOException e) {
             return false;
         }
         target.setLastModified(source.lastModified());
+        done[2]++;
         return true;
     }
 
@@ -2222,16 +2242,34 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
     // ---- helpers ----
 
-    private void beginLongOperation(int textResId, Runnable onCancel) {
+    /** Starts the transfer dialog; false (with a message) while another transfer runs. */
+    private boolean beginLongOperation(int textResId, Runnable onCancel) {
+        if (transfer.isActive()) {
+            AppUtils.showToast(getContext(), R.string.files_transfer_running);
+            return false;
+        }
         FragmentActivity activity = getActivity();
         if (activity != null) activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        progressDialog.show(textResId, onCancel);
+        transfer.start(getString(textResId), onCancel);
+        return true;
     }
 
+    /** Ends the transfer dialog; may be called from the worker thread, even after the view is gone. */
     private void endLongOperation() {
-        FragmentActivity activity = getActivity();
-        if (activity != null) activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        progressDialog.close();
+        final TransferProgressDialog current = transfer;
+        current.finish();
+        current.addOnFinished(() -> current.getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
+    }
+
+    /** "Internal storage/Download/x" for local files, "server/share/dir" for shares. */
+    private String displayPath(File file) {
+        File root = findRoot(file);
+        return root != null ? getRootLabel(root) + file.getPath().substring(root.getPath().length()) : file.getPath();
+    }
+
+    private String displayPath(Entry entry) {
+        if (entry.server != null) return entry.server.name + (entry.path.isEmpty() ? "" : "/" + entry.path);
+        return entry.file != null ? displayPath(entry.file) : getTitle(entry);
     }
 
     private void runOnUi(Runnable runnable) {
