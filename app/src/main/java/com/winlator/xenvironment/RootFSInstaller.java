@@ -31,7 +31,7 @@ public abstract class RootFSInstaller {
     public static final String FILENAME = "rootfs.tzst";
     /* The built-in Wine (/opt/x86_64-wine) comes apart from the rootfs (tools/pack_wine.py makes
      * wine.tzst), so a new Wine is installed without reinstalling the rootfs. */
-    public static final byte WINE_VERSION = 1; // TODO increment it on wine.tzst update
+    public static final byte WINE_VERSION = 2; // TODO increment it on wine.tzst update
     public static final String WINE_FILENAME = "wine.tzst";
 
     private static void resetContainerRFSVersions(Context context) {
