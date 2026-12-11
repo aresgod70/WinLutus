@@ -119,6 +119,12 @@ public class NetDriveServer {
                 "--config=" + new File(dir, "rclone.conf").getPath(),
                 "--cache-dir=" + cacheDir.getPath(),
                 "--copy-links",
+                // Faster LAN copies: parallel ranged reads from 16 MB on (default 256 MB), more files at once.
+                "--multi-thread-cutoff=16M",
+                "--multi-thread-streams=4",
+                "--transfers=8",
+                "--checkers=16",
+                "--buffer-size=32M",
                 "--log-level=NOTICE",
                 "--log-file=" + new File(dir, "rclone.log").getPath());
             builder.environment().put("HOME", dir.getPath());
