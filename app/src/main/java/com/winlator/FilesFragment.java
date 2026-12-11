@@ -556,6 +556,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             createFolder();
             return true;
         }
+        else if (itemId == R.id.menu_item_new_file) {
+            createFile();
+            return true;
+        }
         else if (itemId == R.id.menu_item_view_style) {
             setViewStyle(viewStyle == ViewStyle.GRID ? ViewStyle.LIST : ViewStyle.GRID);
             preferences.edit().putString("files_view_style", viewStyle.name()).apply();
@@ -591,6 +595,53 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 refreshContent();
             }
             else runNetwork(() -> netDrives.mkdir(location.server, NetDrives.join(location.path, name.trim())));
+        });
+    }
+
+    /** Creates an empty file; a name without an extension gets ".txt". */
+    private void createFile() {
+        if (!isWritableLocation()) {
+            AppUtils.showToast(getContext(), R.string.you_cannot_paste_files_here);
+            return;
+        }
+        final File dir = currentLocalDir();
+        final Entry location = current();
+        final File cacheDir = requireContext().getCacheDir();
+        ContentDialog.prompt(getContext(), R.string.files_new_file, null, (input) -> {
+            String trimmed = input.trim();
+            if (trimmed.isEmpty() || trimmed.contains("/")) {
+                AppUtils.showToast(getContext(), R.string.files_operation_failed);
+                return;
+            }
+            final String name = trimmed.lastIndexOf('.') > 0 ? trimmed : trimmed + ".txt";
+            for (Entry entry : entries) {
+                if (entry.name.equals(name)) {
+                    AppUtils.showToast(getContext(), R.string.there_already_file_with_that_name);
+                    return;
+                }
+            }
+            if (dir != null) {
+                try {
+                    if (!new File(dir, name).createNewFile()) AppUtils.showToast(getContext(), R.string.there_already_file_with_that_name);
+                }
+                catch (IOException e) {
+                    AppUtils.showToast(getContext(), R.string.files_operation_failed);
+                }
+                refreshContent();
+            }
+            else runNetwork(() -> {
+                File tmpDir = new File(cacheDir, "new-file-" + System.currentTimeMillis());
+                try {
+                    if (!tmpDir.mkdirs() || !new File(tmpDir, name).createNewFile()) throw new NetDrives.NetException("cannot create a temporary file");
+                    netDrives.copy(NetDrives.localFs(tmpDir), NetDrives.serverFs(location.server, location.path), name, false, false, new NetDrives.Job(), null);
+                }
+                catch (IOException e) {
+                    throw new NetDrives.NetException(e.getMessage());
+                }
+                finally {
+                    FileUtils.delete(tmpDir);
+                }
+            });
         });
     }
 
