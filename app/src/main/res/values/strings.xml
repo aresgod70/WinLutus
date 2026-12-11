@@ -572,6 +572,8 @@
     <string name="text_editor_save_failed">Could not save the file</string>
     <string name="text_editor_unsaved">Discard unsaved changes?</string>
     <string name="text_editor_save_as_utf8">Some characters cannot be saved as %1$s. Save as UTF-8?</string>
+    <string name="files_install">Install</string>
+    <string name="files_allow_install">Allow WinLutus to install apps; the install continues when you come back.</string>
     <string name="files_new">New</string>
     <string name="files_new_folder">New folder</string>
     <string name="files_new_file">New file</string>

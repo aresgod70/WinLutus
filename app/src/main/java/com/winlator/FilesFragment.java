@@ -5,9 +5,13 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -1228,6 +1232,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         boolean single = targets.size() == 1;
         boolean local = first.isLocal();
         if (single && !first.dir && SevenZip.isArchive(new File(first.name))) addExtractItems(menu, first);
+        if (single && isApk(first)) menu.add(0, MENU_INSTALL, 0, R.string.files_install);
         if (single && isWineExecutable(first)) {
             menu.add(0, MENU_RUN_IN_CONTAINER, 0, R.string.files_run_in_container);
             menu.add(0, MENU_CREATE_SHORTCUT, 0, R.string.files_create_shortcut);
@@ -1267,6 +1272,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 if (id == MENU_SCAN_NATIVE) showGamesScan(path, 0);
                 else pickContainer(R.string.games_scan_wine, (container) -> showGamesScan(path, container.id));
             }
+            else if (id == MENU_INSTALL) {
+                clearSelection();
+                if (first.isRemote()) downloadAndInstall(first);
+                else installApk(first.file);
+            }
             else if (id == MENU_EDIT_TEXT) {
                 clearSelection();
                 editText(first.file);
@@ -1285,6 +1295,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private void open(Entry entry) {
         if (entry.dir) {
             openFolder(entry);
+        }
+        else if (isApk(entry)) {
+            if (entry.isRemote()) downloadAndInstall(entry);
+            else installApk(entry.file);
         }
         else if (entry.isRemote()) {
             showItemMenu(findAnchor(entry), entry);
@@ -1354,6 +1368,107 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private static final int MENU_SCAN_WINE = 17;
     private static final int MENU_SCAN_NATIVE = 18;
     private static final int MENU_EDIT_TEXT = 19;
+    private static final int MENU_INSTALL = 20;
+
+    // ---- APKs ----
+
+    private File pendingInstall;
+
+    private static boolean isApk(Entry entry) {
+        return !entry.dir && (entry.kind == Entry.Kind.LOCAL || entry.kind == Entry.Kind.REMOTE)
+            && FileUtils.getExtension(entry.name).toLowerCase(Locale.ENGLISH).equals("apk");
+    }
+
+    /** The app icon inside an APK file, or null. */
+    private static Bitmap loadApkIcon(Context context, File apk) {
+        PackageManager pm = context.getPackageManager();
+        PackageInfo info = pm.getPackageArchiveInfo(apk.getPath(), 0);
+        if (info == null || info.applicationInfo == null) return null;
+        info.applicationInfo.sourceDir = apk.getPath();
+        info.applicationInfo.publicSourceDir = apk.getPath();
+        Drawable drawable = info.applicationInfo.loadIcon(pm);
+        if (drawable == null) return null;
+        int size = 120;
+        Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        drawable.setBounds(0, 0, size, size);
+        drawable.draw(canvas);
+        return bitmap;
+    }
+
+    private void installApk(File apk) {
+        Context context = getContext();
+        if (context == null) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.getPackageManager().canRequestPackageInstalls()) {
+            pendingInstall = apk;
+            AppUtils.showToast(context, R.string.files_allow_install);
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + context.getPackageName())));
+            }
+            catch (ActivityNotFoundException e) {
+                pendingInstall = null;
+            }
+            return;
+        }
+        try {
+            Uri uri = FileProvider.getUriForFile(context, context.getPackageName() + ".FileProvider", apk);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(intent);
+        }
+        catch (IllegalArgumentException | ActivityNotFoundException e) {
+            AppUtils.showToast(context, R.string.files_operation_failed);
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        // Back from the "install unknown apps" setting: continue the install if it was allowed.
+        Context context = getContext();
+        if (pendingInstall != null && context != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.getPackageManager().canRequestPackageInstalls())) {
+            File apk = pendingInstall;
+            pendingInstall = null;
+            installApk(apk);
+        }
+    }
+
+    /** An APK on a share is copied to the app cache (replacing the previous one) and installed from there. */
+    private void downloadAndInstall(final Entry apk) {
+        final Context context = getContext();
+        if (context == null) return;
+        final File dir = new File(context.getCacheDir(), "apk-install");
+        final CopyTask task = new CopyTask();
+        beginLongOperation(R.string.files_downloading, task::cancel);
+        worker.execute(() -> {
+            String error = null;
+            FileUtils.delete(dir);
+            if (!dir.mkdirs()) error = getString(R.string.files_operation_failed);
+            if (error == null) {
+                task.job = new NetDrives.Job();
+                try {
+                    netDrives.copy(NetDrives.serverFs(apk.server, apk.remoteParent()), NetDrives.localFs(dir), apk.name, false, false, task.job,
+                        (bytes, all) -> {
+                            int percent = all > 0 ? (int)(bytes * 100 / all) : 0;
+                            runOnUi(() -> progressDialog.setProgress(percent));
+                        });
+                }
+                catch (NetDrives.NetException e) {
+                    if (!task.canceled) error = e.getMessage();
+                }
+            }
+            final String message = error;
+            runOnUi(() -> {
+                endLongOperation();
+                File local = new File(dir, apk.name);
+                if (task.canceled) AppUtils.showToast(context, R.string.files_canceled);
+                else if (message != null) ContentDialog.alert(context, getString(R.string.files_network_error, message), null);
+                else if (!local.isFile()) AppUtils.showToast(context, R.string.files_operation_failed);
+                else installApk(local);
+            });
+        });
+    }
 
     private static final Set<String> TEXT_EXTENSIONS = new HashSet<>(Arrays.asList(
         "txt", "text", "log", "ini", "cfg", "conf", "config", "inf", "info", "nfo", "diz", "md", "readme",
@@ -2150,6 +2265,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         if (ext.equals("dll")) return R.drawable.container_file_library;
         if (ext.equals("lnk")) return R.drawable.container_file_link;
         if (DISC_IMAGE_EXTENSIONS.contains(ext)) return R.drawable.files_type_disc;
+        if (ext.equals("apk")) return R.drawable.files_type_apk;
         if (SevenZip.isArchive(new File(entry.name))) return R.drawable.files_type_archive;
         return R.drawable.container_file;
     }
@@ -2191,7 +2307,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         imageView.setTag(null);
         if (entry.kind != Entry.Kind.LOCAL || entry.dir) return;
         String ext = FileUtils.getExtension(entry.name).toLowerCase(Locale.ENGLISH);
-        if (!ext.equals("exe") && !ext.equals("ico")) return;
+        if (!ext.equals("exe") && !ext.equals("ico") && !ext.equals("apk")) return;
         final String key = entry.file.getPath() + ":" + entry.modified;
         Bitmap cached = FILE_ICONS.get(key);
         if (cached != null) {
@@ -2202,12 +2318,15 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         imageView.setTag(key);
         final File file = entry.file;
         final boolean ico = ext.equals("ico");
+        final boolean apk = ext.equals("apk");
+        final Context appContext = imageView.getContext().getApplicationContext();
         try {
             iconLoader.execute(() -> {
                 if (!key.equals(imageView.getTag())) return;
                 Bitmap icon = null;
                 try {
-                    icon = ico ? MSIcon.decodeFile(file) : PEParser.extractIcon(file);
+                    if (apk) icon = loadApkIcon(appContext, file);
+                    else icon = ico ? MSIcon.decodeFile(file) : PEParser.extractIcon(file);
                 }
                 catch (Throwable e) {
                     icon = null;
