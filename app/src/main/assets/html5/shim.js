@@ -890,11 +890,87 @@
         return true;
     }
 
+    // A page that lays out a fixed-size screen (say 1920x1080) and scales it
+    // to the window with a transform. When it sits in a flex body and has
+    // overflow: hidden, a window narrower than the screen shrinks the box
+    // itself (min-width becomes 0) before the page scales it: the game shows
+    // as a squeezed, small picture. Keep its size, as on a big monitor; and
+    // when stretching, scale it to the whole screen instead.
+    var fixedScreen = null, fixedScreenChecked = false;
+
+    function pxSize(style) {
+        var w = /^(\d+(?:\.\d+)?)px$/.exec(style.width || ""), h = /^(\d+(?:\.\d+)?)px$/.exec(style.height || "");
+        return w && h ? {width: parseFloat(w[1]), height: parseFloat(h[1])} : null;
+    }
+
+    function specifiedSize(element) {
+        var size = pxSize(element.style);
+        if (size) return size;
+        for (var i = 0; i < document.styleSheets.length; i++) {
+            var rules;
+            try { rules = document.styleSheets[i].cssRules; } catch (e) { continue; }
+            for (var j = 0; rules && j < rules.length; j++) {
+                var rule = rules[j];
+                if (rule.type !== 1 || !rule.selectorText) continue;
+                var ruleSize = pxSize(rule.style);
+                try { if (ruleSize && element.matches(rule.selectorText)) size = ruleSize; } catch (e) {}
+            }
+        }
+        return size;
+    }
+
+    function findFixedScreen() {
+        var body = document.body;
+        if (!body || getComputedStyle(body).display.indexOf("flex") < 0) return null;
+        for (var i = 0; i < body.children.length; i++) {
+            var child = body.children[i];
+            if (/^(SCRIPT|STYLE|LINK|TEMPLATE)$/.test(child.tagName)) continue;
+            var size = specifiedSize(child);
+            if (size && size.width >= 640 && size.height >= 360) return {element: child, width: size.width, height: size.height};
+        }
+        return null;
+    }
+
+    function updateFixedScreen() {
+        if (!fixedScreenChecked && document.readyState !== "loading") {
+            fixedScreenChecked = true;
+            fixedScreen = findFixedScreen();
+            if (fixedScreen) {
+                fixedScreen.element.style.flexShrink = "0";
+                fixedScreen.element.setAttribute("data-winlator-screen", "");
+            }
+        }
+        if (!fixedScreen) return;
+        var style = document.getElementById("__winlatorScreen");
+        if (!stretched) {
+            if (style) style.remove();
+            return;
+        }
+        if (!style) {
+            style = document.createElement("style");
+            style.id = "__winlatorScreen";
+            (document.head || document.documentElement).appendChild(style);
+        }
+        style.textContent = "[data-winlator-screen] { transform: scale(" + (window.innerWidth / fixedScreen.width) + ", " +
+            (window.innerHeight / fixedScreen.height) + ") !important; transform-origin: center center !important; }";
+    }
+
+    window.addEventListener("resize", updateFixedScreen);
+    window.addEventListener("load", function () {
+        updateFixedScreen();
+        if (fixedScreen) window.dispatchEvent(new Event("resize"));
+    });
+
     window.__winlatorStretch = function (on) {
         forEachFrame(function (frame) { if (frame.__winlatorStretch) frame.__winlatorStretch(on); });
         stretched = !!on;
+        updateFixedScreen();
         var style = document.getElementById("__winlatorStretch");
-        if (on && !style) {
+        if (fixedScreen) {
+            // the screen is stretched as a whole; its videos stay in place
+            if (style) style.remove();
+        }
+        else if (on && !style) {
             style = document.createElement("style");
             style.id = "__winlatorStretch";
             style.textContent = stretchCss;
