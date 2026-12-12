@@ -11,6 +11,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Locale;
 
 /**
  * File access for the shim's fs module. Paths are game paths: "/" is the
@@ -23,11 +25,45 @@ class Html5FileBridge {
     private final Html5GameActivity activity;
     private final File rootDir;
     private final Html5Archive archive;
+    /**
+     * zip files the game deleted or renamed away (lower case game paths): the
+     * zip can't change, so they are hidden, and the list is kept in the folder
+     */
+    private final HashSet<String> hidden = new HashSet<>();
+    private final File hiddenList;
 
     Html5FileBridge(Html5GameActivity activity, Html5Game game) {
         this.activity = activity;
         this.rootDir = canonical(game.gameDir);
         this.archive = game.getArchive();
+        this.hiddenList = new File(rootDir, ".winlutus-deleted");
+        if (archive != null && hiddenList.isFile()) {
+            for (String line : com.winlator.core.FileUtils.readString(hiddenList).split("\n")) {
+                if (!line.trim().isEmpty()) hidden.add(line.trim());
+            }
+        }
+    }
+
+    private static String hiddenKey(String path) {
+        String name = Html5Archive.normalize(gamePath(path));
+        return name != null ? name.toLowerCase(Locale.ENGLISH) : null;
+    }
+
+    private boolean isHidden(String path) {
+        if (hidden.isEmpty()) return false;
+        String key = hiddenKey(path);
+        return key != null && hidden.contains(key);
+    }
+
+    private void setHidden(String path, boolean hide) {
+        String key = hiddenKey(path);
+        if (key == null || key.isEmpty() || (hide ? !hidden.add(key) : !hidden.remove(key))) return;
+        File parent = hiddenList.getParentFile();
+        if (parent != null && !parent.isDirectory()) parent.mkdirs();
+        try (FileOutputStream output = new FileOutputStream(hiddenList)) {
+            output.write((String.join("\n", hidden) + "\n").getBytes(StandardCharsets.UTF_8));
+        }
+        catch (IOException e) {}
     }
 
     static File canonical(File file) {
@@ -63,12 +99,12 @@ class Html5FileBridge {
 
     /** the zip entry for a game path, when the game is packed and the folder has no such file */
     private Html5Archive.Entry archiveEntry(String path, File file) {
-        if (archive == null || (file != null && file.exists())) return null;
+        if (archive == null || (file != null && file.exists()) || isHidden(path)) return null;
         return archive.getEntry(gamePath(path));
     }
 
     private boolean isArchiveDirectory(String path, File file) {
-        return archive != null && (file == null || !file.exists()) && archive.isDirectory(gamePath(path));
+        return archive != null && (file == null || !file.exists()) && !isHidden(path) && archive.isDirectory(gamePath(path));
     }
 
     /** a path inside the game, without a scheme or drive */
@@ -199,8 +235,13 @@ class Html5FileBridge {
         java.util.LinkedHashSet<String> names = new java.util.LinkedHashSet<>();
         String[] files = file.list();
         if (files != null) java.util.Collections.addAll(names, files);
-        java.util.List<String> packed = archive != null ? archive.list(gamePath(path)) : null;
-        if (packed != null) names.addAll(packed);
+        java.util.List<String> packed = archive != null && !isHidden(path) ? archive.list(gamePath(path)) : null;
+        if (packed != null) {
+            String dir = gamePath(path);
+            for (String name : packed) {
+                if (!isHidden(dir + "/" + name)) names.add(name);
+            }
+        }
         if (files == null && packed == null) return null;
         JSONArray result = new JSONArray();
         for (String name : names) result.put(name);
@@ -210,7 +251,13 @@ class Html5FileBridge {
     @JavascriptInterface
     public boolean unlink(String path) {
         File file = resolve(path);
-        return file != null && file.isFile() && file.delete();
+        if (file == null) return false;
+        boolean deleted = file.isFile() && file.delete();
+        if (archive != null && !isHidden(path) && archive.getEntry(gamePath(path)) != null) {
+            setHidden(path, true);
+            deleted = true;
+        }
+        return deleted;
     }
 
     @JavascriptInterface
@@ -223,9 +270,27 @@ class Html5FileBridge {
     public boolean rename(String from, String to) {
         File source = resolve(from);
         File target = resolve(to);
-        if (source == null || target == null || !source.exists()) return false;
+        if (source == null || target == null) return false;
+        if (!source.exists()) {
+            // a file of the zip: copy it out, then hide it (MZ renames its save
+            // to a backup before writing the new one)
+            Html5Archive.Entry entry = archiveEntry(from, source);
+            if (entry == null) return false;
+            byte[] data;
+            try {
+                data = archive.read(entry);
+            }
+            catch (IOException e) {
+                return false;
+            }
+            if (!writeBytes(to, data, false)) return false;
+            setHidden(from, true);
+            return true;
+        }
         if (target.isFile()) target.delete();
-        return source.renameTo(target);
+        if (!source.renameTo(target)) return false;
+        if (archive != null && !isHidden(from) && archive.getEntry(gamePath(from)) != null) setHidden(from, true);
+        return true;
     }
 
     @JavascriptInterface
