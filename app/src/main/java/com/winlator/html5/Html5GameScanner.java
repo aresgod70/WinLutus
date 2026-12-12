@@ -28,6 +28,8 @@ import java.util.regex.Pattern;
 public class Html5GameScanner {
     private static final int MAX_DEPTH = 2;
     private static final long MIN_PACKED_EXE_SIZE = 1024 * 1024;
+    /** "x://" for any scheme but app (cleanPath), file and http(s) */
+    private static final Pattern CUSTOM_SCHEME = Pattern.compile("^(?!(?:app|file|https?):)[a-z][a-z0-9+.-]*://", Pattern.CASE_INSENSITIVE);
     private static final Pattern HTML_LITERAL = Pattern.compile("['\"`]([^'\"`\\r\\n]+\\.html?)['\"`]", Pattern.CASE_INSENSITIVE);
     private static final Pattern REQUIRE_ELECTRON = Pattern.compile("require\\(\\s*['\"]electron['\"]\\s*\\)|from\\s+['\"]electron['\"]");
     private static final Set<String> FLASH_ENTRY_NAMES = new HashSet<>(Arrays.asList(
@@ -569,14 +571,28 @@ public class Html5GameScanner {
         String mainDir = main.contains("/") ? main.substring(0, main.lastIndexOf('/') + 1) : "";
         Matcher matcher = HTML_LITERAL.matcher(script);
         while (matcher.find()) {
-            String name = cleanPath(matcher.group(1));
+            String literal = matcher.group(1).trim();
+            Matcher scheme = CUSTOM_SCHEME.matcher(literal);
+            if (scheme.find()) {
+                // a page served through the game's own protocol (protocol.handle("x", ...)), e.g.
+                // "x://game/index.html": the host is often the folder, or only names the app
+                String rest = cleanPath(literal.substring(scheme.end()));
+                String path = rest.contains("/") ? rest.substring(rest.indexOf('/') + 1) : rest;
+                for (String name : new String[]{rest, path}) {
+                    for (String dir : new String[]{mainDir, ""}) {
+                        if (!name.isEmpty() && tree.isFile(dir + name)) return dir + name;
+                    }
+                }
+                continue;
+            }
+            String name = cleanPath(literal);
             if (name.startsWith("http:") || name.startsWith("https:")) continue;
             if (name.startsWith("file:")) name = cleanPath(name.substring(5));
-            for (String dir : new String[]{mainDir, "", "dist/", "build/", "app/", "src/", "renderer/"}) {
+            for (String dir : new String[]{mainDir, "", "dist/", "build/", "app/", "src/", "renderer/", "game/"}) {
                 if (tree.isFile(dir + name)) return dir + name;
             }
         }
-        for (String name : new String[]{mainDir + "index.html", "index.html", "dist/index.html", "build/index.html"}) {
+        for (String name : new String[]{mainDir + "index.html", "index.html", "dist/index.html", "build/index.html", "game/index.html"}) {
             if (tree.isFile(name)) return name;
         }
         return null;
