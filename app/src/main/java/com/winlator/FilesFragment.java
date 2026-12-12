@@ -428,7 +428,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
         if (addPanelHeader(R.string.files_network, "network")) {
             if (panelServers.isEmpty()) {
-                addPanelItem(R.drawable.icon_popup_menu_folder_list, getString(R.string.files_network), getString(R.string.files_network_subtitle), (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network()))));
+                addPanelItem(R.drawable.icon_network, getString(R.string.files_network), getString(R.string.files_network_subtitle), (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network()))));
             }
             for (NetDrives.Server server : panelServers) {
                 View serverItem = addPanelItem(R.drawable.container_drive, server.name, NetDrives.cleanHost(server.host),
@@ -2330,7 +2330,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private int getIconFor(Entry entry) {
         switch (entry.kind) {
             case STORAGE_ROOT: return R.drawable.container_drive;
-            case NETWORK: return R.drawable.icon_popup_menu_folder_list;
+            case NETWORK: return R.drawable.icon_network;
             case SERVER: return R.drawable.container_drive;
             default: break;
         }
