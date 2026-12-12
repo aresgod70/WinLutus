@@ -779,6 +779,56 @@
 
     /* ---------- fullscreen (stretch to the screen) ---------- */
 
+    // The game already fills the screen, but WebView turns down requestFullscreen
+    // (we show no custom view), and games that offer a "Full screen" setting then
+    // fail or show an error. Grant it: track the element and send the events.
+    (function () {
+        var fullscreenElement = null;
+        function changed(element) {
+            setTimeout(function () {
+                ["fullscreenchange", "webkitfullscreenchange"].forEach(function (type) {
+                    var target = element && element.isConnected ? element : document;
+                    target.dispatchEvent(new Event(type, {bubbles: true}));
+                });
+                window.dispatchEvent(new Event("resize"));
+            }, 0);
+        }
+        function request() {
+            if (fullscreenElement !== this) {
+                fullscreenElement = this;
+                changed(this);
+            }
+            return Promise.resolve();
+        }
+        function exit() {
+            var element = fullscreenElement;
+            if (element) {
+                fullscreenElement = null;
+                changed(element);
+            }
+            return Promise.resolve();
+        }
+        try {
+            Element.prototype.requestFullscreen = Element.prototype.webkitRequestFullscreen =
+                Element.prototype.webkitRequestFullScreen = request;
+            Document.prototype.exitFullscreen = Document.prototype.webkitExitFullscreen =
+                Document.prototype.webkitCancelFullScreen = exit;
+            var getters = {
+                fullscreenElement: function () { return fullscreenElement; },
+                webkitFullscreenElement: function () { return fullscreenElement; },
+                webkitCurrentFullScreenElement: function () { return fullscreenElement; },
+                fullscreen: function () { return !!fullscreenElement; },
+                webkitIsFullScreen: function () { return !!fullscreenElement; },
+                fullscreenEnabled: function () { return true; },
+                webkitFullscreenEnabled: function () { return true; }
+            };
+            Object.keys(getters).forEach(function (name) {
+                Object.defineProperty(Document.prototype, name, {get: getters[name], configurable: true});
+            });
+        }
+        catch (e) {}
+    })();
+
     // RPG Maker maps touches with offsetLeft and one scale for both axes; once
     // stretched, that is off. Map with the canvas' real rectangle instead.
     function patchGraphics() {
