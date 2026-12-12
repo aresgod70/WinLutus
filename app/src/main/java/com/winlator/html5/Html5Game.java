@@ -29,7 +29,10 @@ public class Html5Game {
     public File gameDir;
     /**
      * zip the game is packed in (package.nw, or the .exe with the zip appended),
-     * relative to gameDir; null when the game's files are loose in gameDir
+     * relative to gameDir; null when the game's files are loose in gameDir.
+     * A plain .zip of a game is "../Game.zip", or "../Game.zip!/Game/" when the
+     * game is in a folder inside the zip: gameDir is then the folder "Game" next
+     * to the zip, made when the game first saves.
      */
     public String archive;
     /** the page to open, relative to gameDir (e.g. "www/index.html") */
@@ -88,7 +91,17 @@ public class Html5Game {
 
     /** the zip the game is packed in, or null for a game with loose files */
     public Html5Archive getArchive() {
-        return archive != null ? Html5Archive.open(new File(gameDir, archive)) : null;
+        if (archive == null) return null;
+        int separator = archive.indexOf("!/");
+        String path = separator >= 0 ? archive.substring(0, separator) : archive;
+        String root = separator >= 0 ? archive.substring(separator + 2) : null;
+        // "../" without needing gameDir itself to exist
+        File base = gameDir;
+        while (path.startsWith("../") && base != null) {
+            base = base.getParentFile();
+            path = path.substring(3);
+        }
+        return base != null ? Html5Archive.open(new File(base, path), root) : null;
     }
 
     public boolean exists() {

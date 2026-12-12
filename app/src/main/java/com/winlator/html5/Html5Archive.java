@@ -5,7 +5,10 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -24,9 +27,13 @@ import org.json.JSONObject;
  * may start anywhere in the file; offsets are corrected for the data in
  * front of it. Only "stored" and "deflate" entries are supported.
  * Electron's app.asar is read too: a JSON index followed by the files.
+ * A plain .zip of a game folder may hold the game below a folder of its own:
+ * {@link #open(File, String)} gives that folder as the root.
  */
 public class Html5Archive {
     private static final int EOCD_SIGNATURE = 0x06054b50;
+    private static final int ZIP64_EOCD_SIGNATURE = 0x06064b50;
+    private static final int ZIP64_LOCATOR_SIGNATURE = 0x07064b50;
     private static final int CENTRAL_SIGNATURE = 0x02014b50;
     private static final int LOCAL_SIGNATURE = 0x04034b50;
     private static final int MAX_COMMENT = 0xffff;
@@ -40,6 +47,11 @@ public class Html5Archive {
         /** where the data starts when known up front (asar), otherwise -1 */
         final long dataOffset;
         public final long time;
+
+        /** stored entries can be read from any offset; compressed ones only from the start */
+        public boolean isCompressed() {
+            return method != 0;
+        }
 
         Entry(String name, int method, long compressedSize, long size, long localHeaderOffset, long time) {
             this(name, method, compressedSize, size, localHeaderOffset, -1, time);
@@ -61,6 +73,8 @@ public class Html5Archive {
     public final File file;
     private final long fileLength;
     private final long fileTime;
+    /** for a root folder view: the whole archive it was made from */
+    private Html5Archive whole;
     private final HashMap<String, Entry> entries = new HashMap<>();
     private final HashMap<String, Entry> entriesByLowerName = new HashMap<>();
     private final HashMap<String, Set<String>> directories = new HashMap<>();
@@ -91,6 +105,45 @@ public class Html5Archive {
         }
     }
 
+    /**
+     * The part of the archive below root ("Game/" or "Game/resources/app"), with
+     * paths relative to it; root "" or null is the whole archive.
+     */
+    public static Html5Archive open(File file, String root) {
+        Html5Archive archive = open(file);
+        String prefix = normalize(root);
+        if (archive == null || prefix == null || prefix.isEmpty()) return archive;
+        String key = file.getAbsolutePath() + "!/" + prefix;
+        synchronized (cache) {
+            Html5Archive view = cache.get(key);
+            if (view != null && view.whole == archive) return view;
+            view = archive.subArchive(prefix);
+            if (view != null) cache.put(key, view);
+            else cache.remove(key);
+            return view;
+        }
+    }
+
+    private Html5Archive subArchive(String prefix) {
+        Html5Archive view = new Html5Archive(file);
+        view.whole = this;
+        String start = prefix + "/";
+        for (String dir : directories.keySet()) {
+            if (dir.startsWith(start)) view.addDirectory(dir.substring(start.length()));
+        }
+        view.addDirectory("");
+        for (Entry entry : entries.values()) {
+            if (!entry.name.startsWith(start)) continue;
+            String name = entry.name.substring(start.length());
+            Entry copy = new Entry(name, entry.method, entry.compressedSize, entry.size, entry.localHeaderOffset, entry.dataOffset, entry.time);
+            view.entries.put(name, copy);
+            view.entriesByLowerName.put(name.toLowerCase(Locale.ENGLISH), copy);
+            view.addDirectory(parentOf(name));
+            view.directories.get(parentOf(name)).add(baseName(name));
+        }
+        return view.entries.isEmpty() ? null : view;
+    }
+
     private boolean readIndex() throws IOException {
         if (file.getName().toLowerCase(Locale.ENGLISH).endsWith(".asar")) return readAsarIndex();
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
@@ -111,13 +164,39 @@ public class Html5Archive {
             }
             if (eocd < 0) return false;
 
-            int count = getShort(tail, eocd + 10);
+            long count = getShort(tail, eocd + 10);
             long centralSize = getInt(tail, eocd + 12) & 0xffffffffL;
             long centralOffset = getInt(tail, eocd + 16) & 0xffffffffL;
-            if (count == 0xffff || centralSize == 0xffffffffL || centralOffset == 0xffffffffL) return false; // zip64
 
             long eocdPosition = length - tailSize + eocd;
-            long centralStart = eocdPosition - centralSize;
+            // where the central directory ends: the end record, or the zip64 end record before it
+            long centralEnd = eocdPosition;
+            if (count == 0xffff || centralSize == 0xffffffffL || centralOffset == 0xffffffffL) {
+                // zip64 (over 65535 files or 4 GB): the locator sits just before the end record,
+                // and the zip64 end record normally just before the locator
+                if (eocdPosition < 20 + 56) return false;
+                byte[] locator = new byte[20];
+                raf.seek(eocdPosition - 20);
+                raf.readFully(locator);
+                if (getInt(locator, 0) != ZIP64_LOCATOR_SIGNATURE) return false;
+                long recordPosition = eocdPosition - 20 - 56;
+                byte[] record = new byte[56];
+                raf.seek(recordPosition);
+                raf.readFully(record);
+                if (getInt(record, 0) != ZIP64_EOCD_SIGNATURE) {
+                    recordPosition = getLong(locator, 8);
+                    if (recordPosition < 0 || recordPosition + 56 > length) return false;
+                    raf.seek(recordPosition);
+                    raf.readFully(record);
+                    if (getInt(record, 0) != ZIP64_EOCD_SIGNATURE) return false;
+                }
+                count = getLong(record, 32);
+                centralSize = getLong(record, 40);
+                centralOffset = getLong(record, 48);
+                centralEnd = recordPosition;
+            }
+
+            long centralStart = centralEnd - centralSize;
             if (centralStart < 0 || centralSize > Integer.MAX_VALUE) return false;
             // bytes in front of the zip (an .exe) shift every offset
             long shift = centralStart - centralOffset;
@@ -140,13 +219,30 @@ public class Html5Archive {
                 int extraLength = getShort(central, position + 30);
                 int commentLength = getShort(central, position + 32);
                 long localOffset = getInt(central, position + 42) & 0xffffffffL;
-                if (position + 46 + nameLength > central.length) return false;
+                if (position + 46 + nameLength + extraLength > central.length) return false;
+                if (size == 0xffffffffL || compressedSize == 0xffffffffL || localOffset == 0xffffffffL) {
+                    // zip64 extra field (id 1): the 64-bit values, only those that did not fit
+                    int extra = position + 46 + nameLength, extraEnd = extra + extraLength;
+                    while (extra + 4 <= extraEnd) {
+                        int id = getShort(central, extra), dataLength = getShort(central, extra + 2);
+                        int data = extra + 4;
+                        if (id == 1) {
+                            if (size == 0xffffffffL && data + 8 <= extraEnd) { size = getLong(central, data); data += 8; }
+                            if (compressedSize == 0xffffffffL && data + 8 <= extraEnd) { compressedSize = getLong(central, data); data += 8; }
+                            if (localOffset == 0xffffffffL && data + 8 <= extraEnd) localOffset = getLong(central, data);
+                            break;
+                        }
+                        extra = data + dataLength;
+                    }
+                }
 
                 Charset charset = (flags & 0x800) != 0 ? StandardCharsets.UTF_8 : cp437;
                 String name = new String(central, position + 46, nameLength, charset).replace('\\', '/');
-                // names written by Windows tools are often UTF-8 without the flag
+                // names written by Windows tools are often UTF-8 without the flag, or Shift-JIS on
+                // Japanese Windows
                 if (charset == cp437 && !isAscii(central, position + 46, nameLength)) {
-                    name = new String(central, position + 46, nameLength, StandardCharsets.UTF_8).replace('\\', '/');
+                    Charset guess = isUtf8(central, position + 46, nameLength) ? StandardCharsets.UTF_8 : SHIFT_JIS;
+                    name = new String(central, position + 46, nameLength, guess).replace('\\', '/');
                 }
                 position += 46 + nameLength + extraLength + commentLength;
 
@@ -324,6 +420,23 @@ public class Html5Archive {
             while ((n = input.read(buffer)) > 0) output.write(buffer, 0, n);
             return output.toByteArray();
         }
+    }
+
+    private static final Charset SHIFT_JIS = Charset.forName("windows-31j");
+
+    private static boolean isUtf8(byte[] data, int offset, int length) {
+        try {
+            StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(data, offset, length));
+            return true;
+        }
+        catch (CharacterCodingException e) {
+            return false;
+        }
+    }
+
+    private static long getLong(byte[] data, int offset) {
+        return (getInt(data, offset) & 0xffffffffL) | (long)getInt(data, offset + 4) << 32;
     }
 
     private static boolean isAscii(byte[] data, int offset, int length) {

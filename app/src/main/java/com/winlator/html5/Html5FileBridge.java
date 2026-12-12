@@ -168,7 +168,9 @@ class Html5FileBridge {
         File file = resolve(path);
         if (file == null || file.isDirectory()) return false;
         File parent = file.getParentFile();
-        if (parent == null || !parent.isDirectory()) return false;
+        // a packed game's folders (www/save/) may exist only in its zip, and
+        // the game's own folder only once something is written
+        if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) return false;
         try (FileOutputStream output = new FileOutputStream(file, append)) {
             output.write(data);
             return true;
@@ -183,7 +185,11 @@ class Html5FileBridge {
         File file = resolve(path);
         if (file == null) return false;
         if (file.isDirectory()) return recursive;
-        return recursive ? file.mkdirs() : file.mkdir();
+        if (recursive) return file.mkdirs();
+        // a packed game's parent folders exist in its zip, not yet on disk
+        File parent = file.getParentFile();
+        if (archive != null && parent != null && !parent.isDirectory()) parent.mkdirs();
+        return file.mkdir();
     }
 
     @JavascriptInterface

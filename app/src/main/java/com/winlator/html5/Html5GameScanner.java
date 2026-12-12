@@ -138,6 +138,9 @@ public class Html5GameScanner {
             return;
         }
 
+        // Games packed in plain .zip files in this folder.
+        results.addAll(detectZips(dir, existing));
+
         // Check Flash (.swf / Flash Projector .exe).
         List<Candidate> flashCandidates = detectFlash(dir, depth, existing);
         if (!flashCandidates.isEmpty()) {
@@ -178,6 +181,13 @@ public class Html5GameScanner {
     private static Candidate detectWebOrPacked(File dir, Set<String> existing) {
         Candidate candidate = detect(dir, null, new FolderTree(dir), existing);
         if (candidate != null) return candidate;
+
+        // Electron with its app unpacked: resources/app instead of resources/app.asar
+        File app = new File(dir, "resources/app");
+        if (new File(app, "package.json").isFile()) {
+            candidate = detect(app, null, new FolderTree(app), existing, dir.getName());
+            if (candidate != null) return candidate;
+        }
 
         for (String name : findPackedCandidates(dir)) {
             Html5Archive archive = Html5Archive.open(new File(dir, name));
@@ -468,6 +478,95 @@ public class Html5GameScanner {
         }
     }
 
+    /**
+     * Games packed in plain .zip files (a game folder zipped up): RPG Maker MV/MZ,
+     * TyranoScript, NW.js, Electron with its app unpacked (resources/app) and
+     * plain web pages. The game is read from the zip; what it writes goes to a
+     * folder named like the zip, next to it.
+     */
+    private static List<Candidate> detectZips(File dir, Set<String> existing) {
+        List<Candidate> results = new ArrayList<>();
+        File[] zips = dir.listFiles((parent, name) -> name.toLowerCase(Locale.ENGLISH).endsWith(".zip") && !name.startsWith("."));
+        if (zips == null) return results;
+        Arrays.sort(zips, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+        for (File zip : zips) {
+            if (!zip.isFile()) continue;
+            Candidate candidate = detectZip(zip, existing);
+            if (candidate != null) results.add(candidate);
+        }
+        return results;
+    }
+
+    public static Candidate detectZip(File zip, Set<String> existing) {
+        Html5Archive whole = Html5Archive.open(zip);
+        if (whole == null) return null;
+        String root = zipGameRoot(whole);
+        String name = zip.getName().replaceAll("(?i)\\.zip$", "");
+        File dataDir = new File(zip.getParentFile(), name);
+        for (String sub : new String[]{"", "resources/app"}) {
+            String path = root.isEmpty() ? sub : sub.isEmpty() ? root : root + "/" + sub;
+            Html5Archive archive = Html5Archive.open(zip, path);
+            if (archive == null) continue;
+            String archiveName = "../" + zip.getName() + (path.isEmpty() ? "" : "!/" + path + "/");
+            Tree tree = new ArchiveTree(archive);
+            Candidate candidate = detect(dataDir, archiveName, tree, existing, name);
+            if (candidate == null && sub.isEmpty()) candidate = detectPlainPage(dataDir, archiveName, tree, existing, name);
+            if (candidate != null) return candidate;
+        }
+        return null;
+    }
+
+    /**
+     * The folder the game is in: down through a folder that is alone at its
+     * level, as long as the level has no page or package.json of its own
+     * (a readme next to the game folder doesn't count).
+     */
+    private static String zipGameRoot(Html5Archive archive) {
+        String root = "";
+        for (int depth = 0; depth < 3; depth++) {
+            List<String> names = archive.list(root);
+            if (names == null) break;
+            String only = null;
+            int folders = 0;
+            for (String entry : names) {
+                if (entry.equalsIgnoreCase("__MACOSX") || entry.startsWith(".")) continue;
+                String path = root.isEmpty() ? entry : root + "/" + entry;
+                if (archive.isDirectory(path)) {
+                    only = path;
+                    folders++;
+                }
+                else {
+                    String lower = entry.toLowerCase(Locale.ENGLISH);
+                    if (lower.equals("package.json") || lower.endsWith(".html") || lower.endsWith(".htm")) return root;
+                }
+            }
+            if (folders != 1) break;
+            root = only;
+        }
+        return root;
+    }
+
+    /** an index page in a packed game without package.json: TyranoScript or a plain web game */
+    private static Candidate detectPlainPage(File dir, String archive, Tree tree, Set<String> existing, String name) {
+        for (String sub : PLAIN_HTML_SUBDIRS) {
+            for (String index : new String[]{"index.html", "index.htm"}) {
+                String entry = sub + index;
+                if (!tree.isFile(entry)) continue;
+                Html5Engine engine = tree.isFile(sub + "tyrano/libs.js") ? Html5Engine.TYRANOSCRIPT : Html5Engine.WEB;
+                String icon = null;
+                for (String candidate : new String[]{sub + "icon.png", sub + "favicon.png", "icon.png", "favicon.png"}) {
+                    if (tree.isFile(candidate)) {
+                        icon = candidate;
+                        break;
+                    }
+                }
+                boolean alreadyAdded = existing != null && existing.contains(Html5Game.makeKey(dir, archive, entry));
+                return new Candidate(dir, archive, entry, engine, name, icon, alreadyAdded);
+            }
+        }
+        return null;
+    }
+
     /** package.nw / app.nw / Electron's app.asar first, then the .exe files big enough to carry a game; paths relative to dir */
     private static List<String> findPackedCandidates(File dir) {
         List<String> files = new ArrayList<>();
@@ -489,6 +588,11 @@ public class Html5GameScanner {
     }
 
     private static Candidate detect(File dir, String archive, Tree tree, Set<String> existing) {
+        return detect(dir, archive, tree, existing, null);
+    }
+
+    /** name: the game's name, or null for the folder's */
+    private static Candidate detect(File dir, String archive, Tree tree, Set<String> existing, String name) {
         Html5Engine engine = null;
         String entry = null;
         String icon = null;
@@ -526,7 +630,7 @@ public class Html5GameScanner {
                 if (script != null && REQUIRE_ELECTRON.matcher(script).find()) {
                     entry = findElectronPage(tree, main, script);
                     if (entry != null) engine = Html5Engine.ELECTRON;
-                    else if (archive != null) {
+                    else if (archive != null && archive.toLowerCase(Locale.ENGLISH).endsWith(".exe")) {
                         // a launcher that serves a page from a folder next to the exe
                         FolderTree folder = new FolderTree(dir);
                         entry = findLoosePage(folder);
@@ -559,7 +663,7 @@ public class Html5GameScanner {
                 if (icon == null && !windowIcon.isEmpty()) icon = windowIcon;
             }
         }
-        String name = dir.getName();
+        if (name == null) name = dir.getName();
         if (icon != null && !tree.isFile(icon)) icon = null;
 
         boolean alreadyAdded = existing != null && existing.contains(Html5Game.makeKey(dir, archive, entry));

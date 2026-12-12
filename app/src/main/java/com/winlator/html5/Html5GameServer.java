@@ -5,11 +5,14 @@ import android.net.Uri;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 
+import com.winlator.core.FileUtils;
+
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
@@ -21,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -68,6 +72,7 @@ class Html5GameServer {
     private final String host;
     private final File rootDir;
     private final Html5Archive archive;
+    private final File extractDir;
     private final Consumer<String> logger;
     private final String shimUrl;
     private final long[] projectorSwfRange;
@@ -78,6 +83,7 @@ class Html5GameServer {
         this.host = game.id + ".game.winlator";
         this.rootDir = Html5FileBridge.canonical(game.gameDir);
         this.archive = game.getArchive();
+        this.extractDir = getExtractDir();
         this.logger = logger;
         if (game.engine == Html5Engine.FLASH && game.entry.toLowerCase(Locale.ENGLISH).endsWith(".exe")) {
             this.projectorSwfRange = Html5GameScanner.findFlashProjectorSwf(new File(rootDir, game.entry));
@@ -350,7 +356,59 @@ class Html5GameServer {
         return response(200, "OK", mimeType, null, new FileInputStream(file), headers);
     }
 
+    /** compressed entries from this size on are unpacked to a file once, so seeking stays fast */
+    private static final long EXTRACT_SIZE = 4L * 1024 * 1024;
+    private final ConcurrentHashMap<String, Object> extractLocks = new ConcurrentHashMap<>();
+
+    /** the game's unpacked big files; other games' are removed */
+    private File getExtractDir() {
+        File parent = new File(context.getCacheDir(), "html5_zip");
+        File[] others = parent.listFiles();
+        if (others != null) {
+            for (File other : others) {
+                if (!other.getName().equals(game.id)) FileUtils.delete(other);
+            }
+        }
+        return new File(parent, game.id);
+    }
+
+    /**
+     * A big compressed file (video, music) as a file in the cache: WebView reads
+     * ranges from the start, and inflating from the start for each one is slow.
+     * Null when it can't be unpacked (then it is served from the zip).
+     */
+    private File extractEntry(Html5Archive.Entry entry) {
+        Object lock = extractLocks.computeIfAbsent(entry.name, (key) -> new Object());
+        synchronized (lock) {
+            File target = new File(extractDir, entry.name);
+            if (target.isFile() && target.length() == entry.size && target.lastModified() == entry.time) return target;
+            File parent = target.getParentFile();
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) return null;
+            File temp = new File(target.getPath() + ".part");
+            try (InputStream input = archive.openStream(entry); FileOutputStream output = new FileOutputStream(temp)) {
+                byte[] buffer = new byte[256 * 1024];
+                int n;
+                while ((n = input.read(buffer)) > 0) output.write(buffer, 0, n);
+            }
+            catch (IOException e) {
+                temp.delete();
+                logger.accept("unpack error: " + entry.name + ": " + e);
+                return null;
+            }
+            if (temp.length() != entry.size || !temp.renameTo(target)) {
+                temp.delete();
+                return null;
+            }
+            target.setLastModified(entry.time);
+            return target;
+        }
+    }
+
     private WebResourceResponse serveArchiveEntry(Html5Archive.Entry entry, Map<String, String> requestHeaders) throws IOException {
+        if (entry.isCompressed() && entry.size >= EXTRACT_SIZE) {
+            File file = extractEntry(entry);
+            if (file != null) return serveFile(file, requestHeaders);
+        }
         String mimeType = getMimeType(entry.name);
         long length = entry.size;
         long[] range = parseRange(requestHeaders, length);
