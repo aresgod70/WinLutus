@@ -18,6 +18,7 @@ import com.winlator.xserver.events.MapRequest;
 import com.winlator.xserver.events.ResizeRequest;
 import com.winlator.xserver.events.UnmapNotify;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -215,14 +216,23 @@ public class WindowManager extends XResourceManager {
 
         if (resized && window.isInputOutput()) {
             Drawable oldContent = window.getContent();
-            drawableManager.removeDrawable(oldContent.id);
-            Drawable newContent = drawableManager.createDrawable(oldContent.id, width, height, oldContent.visual);
-            newContent.setOffscreenStorage(oldContent.isOffscreenStorage());
 
             // Wine's client surfaces use NorthWest bit gravity and aren't redrawn after a resize
             // (e.g. GDI drawn directly into them), so keep their contents like an X server does.
-            if (window.isSurface() && window.attributes.getBitGravity() == WindowAttributes.BitGravity.NORTH_WEST) {
-                newContent.copyArea((short)0, (short)0, (short)0, (short)0, (short)Math.min(oldContent.width, width), (short)Math.min(oldContent.height, height), oldContent);
+            // Read them before removing the old drawable: that queues the destruction of its GPU
+            // image on the GL thread, which unmaps the memory a later copy would read from.
+            short keptWidth = (short)Math.min(oldContent.width, width);
+            short keptHeight = (short)Math.min(oldContent.height, height);
+            ByteBuffer keptData = null;
+            if (window.isSurface() && window.attributes.getBitGravity() == WindowAttributes.BitGravity.NORTH_WEST && keptWidth > 0 && keptHeight > 0) {
+                keptData = oldContent.getImage((short)0, (short)0, keptWidth, keptHeight);
+            }
+
+            drawableManager.removeDrawable(oldContent.id);
+            Drawable newContent = drawableManager.createDrawable(oldContent.id, width, height, oldContent.visual);
+            newContent.setOffscreenStorage(oldContent.isOffscreenStorage());
+            if (keptData != null) {
+                newContent.drawImage((short)0, (short)0, (short)0, (short)0, keptWidth, keptHeight, (byte)32, keptData, keptWidth, keptHeight);
             }
             newContent.setAwaitingFirstPresent(oldContent.isAwaitingFirstPresent());
             newContent.setOnDrawListener(() -> triggerOnUpdateWindowContent(window));
