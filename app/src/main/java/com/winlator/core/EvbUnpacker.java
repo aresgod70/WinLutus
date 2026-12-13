@@ -311,6 +311,134 @@ public class EvbUnpacker {
         return extractAll(java.util.Collections.singletonList(exeFile), outDir, listener);
     }
 
+    /**
+     * Writes the game's own program, as it was before Enigma Virtual Box packed
+     * it, to out. The packed exe is that program followed by two sections,
+     * .enigma1 (the files) and .enigma2 (the loader); the packer only changed
+     * a few header fields, and .enigma1 starts with the TLS directory it put in
+     * place of the program's, followed by the original import, relocation and
+     * resource directories. Returns false, writing nothing, when the file
+     * doesn't look like that (another packer version or a 64-bit program).
+     */
+    public static boolean restoreMainExe(File packed, File out) {
+        try (RandomAccessFile raf = new RandomAccessFile(packed, "r")) {
+            byte[] head = new byte[(int)Math.min(0x1000, raf.length())];
+            raf.readFully(head);
+            if (head.length < 0x200 || head[0] != 'M' || head[1] != 'Z') return false;
+            int pe = readInt(head, 0x3c);
+            if (pe <= 0 || pe + 24 > head.length || readInt(head, pe) != 0x4550) return false;
+            int sectionCount = readShort(head, pe + 6);
+            int optionalSize = readShort(head, pe + 20);
+            int optional = pe + 24;
+            if (readShort(head, optional) != 0x10b) return false; // PE32 only: the layout below is for 32-bit
+            int directories = optional + 96;
+            int sections = optional + optionalSize;
+            if (sections + 40 * sectionCount > head.length) return false;
+
+            int enigma = -1;
+            for (int i = 0; i < sectionCount; i++) {
+                String name = new String(head, sections + 40 * i, 8, StandardCharsets.ISO_8859_1).replace("\0", "");
+                if (name.equals(".enigma1")) {
+                    enigma = i;
+                    break;
+                }
+            }
+            // the packer's sections come last: .enigma1, .enigma2
+            if (enigma <= 0 || enigma + 2 != sectionCount) return false;
+            int enigmaRva = readInt(head, sections + 40 * enigma + 12);
+            long enigmaOffset = readInt(head, sections + 40 * enigma + 20) & 0xffffffffL;
+
+            byte[] info = new byte[0x80];
+            raf.seek(enigmaOffset);
+            raf.readFully(info);
+            // the resource directory is left alone: it must read the same in both places
+            if (readInt(info, 0x68) != readInt(head, directories + 16) || readInt(info, 0x6c) != readInt(head, directories + 20)) return false;
+
+            int last = sections + 40 * (enigma - 1);
+            long end = (readInt(head, last + 20) & 0xffffffffL) + (readInt(head, last + 16) & 0xffffffffL);
+            if (end <= head.length || end > enigmaOffset || end > 256L * 1024 * 1024) return false;
+            byte[] image = new byte[(int)end];
+            raf.seek(0);
+            raf.readFully(image);
+
+            int importRva = readInt(info, 0x50), importSize = readInt(info, 0x54);
+            int relocRva = readInt(info, 0x58), relocSize = readInt(info, 0x5c);
+            if (importRva <= 0 || importRva >= enigmaRva || relocRva < 0 || relocRva >= enigmaRva) return false;
+            writeInt(image, directories + 8, importRva);
+            writeInt(image, directories + 12, importSize);
+            writeInt(image, directories + 40, relocRva);
+            writeInt(image, directories + 44, relocSize);
+
+            // TLS: the packer's directory is the start of .enigma1; the program's
+            // own, with the same data addresses, is still in its sections
+            int tlsRva = readInt(image, directories + 72);
+            if (tlsRva >= enigmaRva) {
+                int found = indexOf(image, Arrays.copyOf(info, 12), 0x400);
+                int rva = found >= 0 ? offsetToRva(image, sections, enigma, found) : -1;
+                writeInt(image, directories + 72, rva > 0 ? rva : 0);
+                if (rva <= 0) writeInt(image, directories + 76, 0);
+            }
+
+            int headersSize = Integer.MAX_VALUE;
+            for (int i = 0; i < enigma; i++) {
+                int raw = readInt(image, sections + 40 * i + 20);
+                if (raw > 0) headersSize = Math.min(headersSize, raw);
+            }
+            writeShort(image, pe + 6, enigma);
+            writeInt(image, optional + 56, enigmaRva); // SizeOfImage: up to where the packer's sections began
+            if (headersSize != Integer.MAX_VALUE) writeInt(image, optional + 60, headersSize);
+            Arrays.fill(image, sections + 40 * enigma, sections + 40 * sectionCount, (byte)0);
+
+            File temp = new File(out.getPath() + ".part");
+            try (FileOutputStream output = new FileOutputStream(temp)) {
+                output.write(image);
+            }
+            if (!temp.renameTo(out)) {
+                temp.delete();
+                return false;
+            }
+            return true;
+        }
+        catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static int readShort(byte[] data, int offset) {
+        return (data[offset] & 0xff) | (data[offset + 1] & 0xff) << 8;
+    }
+
+    private static int readInt(byte[] data, int offset) {
+        return (data[offset] & 0xff) | (data[offset + 1] & 0xff) << 8 | (data[offset + 2] & 0xff) << 16 | (data[offset + 3] & 0xff) << 24;
+    }
+
+    private static void writeShort(byte[] data, int offset, int value) {
+        data[offset] = (byte)value;
+        data[offset + 1] = (byte)(value >> 8);
+    }
+
+    private static void writeInt(byte[] data, int offset, int value) {
+        for (int i = 0; i < 4; i++) data[offset + i] = (byte)(value >> (8 * i));
+    }
+
+    private static int indexOf(byte[] data, byte[] pattern, int from) {
+        outer:
+        for (int i = from; i <= data.length - pattern.length; i++) {
+            for (int j = 0; j < pattern.length; j++) if (data[i + j] != pattern[j]) continue outer;
+            return i;
+        }
+        return -1;
+    }
+
+    private static int offsetToRva(byte[] image, int sections, int count, int offset) {
+        for (int i = 0; i < count; i++) {
+            int s = sections + 40 * i;
+            int rva = readInt(image, s + 12), rawSize = readInt(image, s + 16), raw = readInt(image, s + 20);
+            if (offset >= raw && offset < raw + rawSize) return rva + offset - raw;
+        }
+        return -1;
+    }
+
     private static void extractEntry(RandomAccessFile raf, FileEntry entry, File target, byte[] ioBuf) throws IOException {
         raf.seek(entry.offset);
         if (entry.storedSize == 0 && entry.originalSize == 0) {

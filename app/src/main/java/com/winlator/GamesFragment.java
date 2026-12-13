@@ -1125,7 +1125,12 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                             for (File src : evb.evbFiles) {
                                 if (src != null && src.isFile()) {
                                     File dst = new File(extractedDir, src.getName());
-                                    if (!dst.exists()) src.renameTo(dst);
+                                    if (dst.exists() || !src.renameTo(dst)) continue;
+                                    // the game's own small exe in its place, to run the
+                                    // unpacked files without the packed one
+                                    if (src.getName().toLowerCase(Locale.ENGLISH).endsWith(".exe")) {
+                                        EvbUnpacker.restoreMainExe(dst, src);
+                                    }
                                 }
                             }
                         }
