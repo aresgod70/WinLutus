@@ -128,10 +128,21 @@ class Win32API
       Win32API.write_cstr(buf, name, buf.is_a?(String) ? buf.bytesize : name.bytesize + 1)
       1
     else
+      Win32API.log_unhandled(@dll, @func, a)
       0
     end
   end
   alias Call call
+
+  LOGGED = {}
+
+  def self.log_unhandled(dll, func, args)
+    key = dll + "!" + func
+    return if LOGGED[key]
+    LOGGED[key] = true
+    shown = args.map { |x| x.is_a?(String) ? "str(#{x.bytesize})" : x.inspect }.join(", ")
+    System.puts("Win32API not handled: #{key}(#{shown}) from #{caller(2, 1).first}") rescue nil
+  end
 
   def self.write_bytes(dst, bytes, max_bytes = nil)
     return 0 unless dst.is_a?(String) && !dst.frozen?
@@ -277,5 +288,23 @@ if $RGSS_SCRIPTS.is_a?(Array) && defined?(RubyVM::InstructionSequence)
       end
     end
     script[3] = code unless code.equal?(script[3])
+  end
+end
+
+# Say in the log why a game ends: an exit call from a script, or the error that
+# stopped it. Closing the window raises SystemExit with a blank message.
+module Kernel
+  alias_method :__winlator_exit, :exit
+  def exit(*args)
+    System.puts("Script called exit(#{args.map(&:inspect).join(', ')}) from #{caller(1, 3).join(' <- ')}") rescue nil
+    __winlator_exit(*args)
+  end
+  module_function :exit
+end
+
+at_exit do
+  e = $!
+  if e && !(e.is_a?(SystemExit) && e.message.strip.empty?)
+    System.puts("Game ended by #{e.class}: #{e.message} at #{(e.backtrace || []).first(5).join(' <- ')}") rescue nil
   end
 end
