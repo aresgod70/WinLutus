@@ -2433,6 +2433,14 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         if (ext.equals("lnk")) return R.drawable.container_file_link;
         if (DISC_IMAGE_EXTENSIONS.contains(ext)) return R.drawable.files_type_disc;
         if (ext.equals("apk")) return R.drawable.files_type_apk;
+        if (ext.equals("zip")) return R.drawable.files_type_zip;
+        if (ext.equals("rar")) return R.drawable.files_type_rar;
+        if (ext.equals("7z")) return R.drawable.files_type_7z;
+        if (ext.equals("tzst") || ext.equals("zst")) return R.drawable.files_type_tzst;
+        if (ext.equals("tar") || ext.equals("gz") || ext.equals("tgz")
+            || ext.equals("bz2") || ext.equals("tbz") || ext.equals("tbz2")
+            || ext.equals("xz") || ext.equals("txz")) return R.drawable.files_type_tar;
+        if (ext.equals("wcp")) return R.drawable.files_type_wcp;
         if (SevenZip.isArchive(new File(entry.name))) return R.drawable.files_type_archive;
         return R.drawable.container_file;
     }
