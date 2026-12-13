@@ -1679,7 +1679,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
     private void installApk(File apk) {
         Context context = getContext();
-        if (context == null) return;
+        if (context == null || !apk.isFile()) return;
+        if (!isResumed()) {
+            pendingInstall = apk;
+            return;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.getPackageManager().canRequestPackageInstalls()) {
             pendingInstall = apk;
             AppUtils.showToast(context, R.string.files_allow_install);
@@ -1766,7 +1770,16 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 if (task.canceled) AppUtils.showToast(context, R.string.files_canceled);
                 else if (message != null) ContentDialog.alert(context, getString(R.string.files_network_error, message), null);
                 else if (!local.isFile()) AppUtils.showToast(context, R.string.files_operation_failed);
-                else installApk(local);
+                else {
+                    // Wait a beat for TransferProgressDialog dismissal to return window focus
+                    // so PackageInstaller is not swallowed on the first launch.
+                    View view = getView();
+                    Runnable launch = () -> {
+                        if (isAdded()) installApk(local);
+                    };
+                    if (view != null) view.postDelayed(launch, 150);
+                    else launch.run();
+                }
             });
         });
     }
