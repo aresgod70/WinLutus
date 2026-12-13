@@ -330,8 +330,13 @@ public class EvbUnpacker {
             int sectionCount = readShort(head, pe + 6);
             int optionalSize = readShort(head, pe + 20);
             int optional = pe + 24;
-            if (readShort(head, optional) != 0x10b) return false; // PE32 only: the layout below is for 32-bit
-            int directories = optional + 96;
+            int magic = readShort(head, optional);
+            if (magic != 0x10b && magic != 0x20b) return false;
+            boolean pe64 = magic == 0x20b;
+            int directories = optional + (pe64 ? 112 : 96);
+            // the packer's info block starts with its TLS directory and callback list,
+            // both wider in 64-bit programs; the saved directories follow them
+            int saved = pe64 ? 0x6c : 0x50;
             int sections = optional + optionalSize;
             if (sections + 40 * sectionCount > head.length) return false;
 
@@ -348,11 +353,11 @@ public class EvbUnpacker {
             int enigmaRva = readInt(head, sections + 40 * enigma + 12);
             long enigmaOffset = readInt(head, sections + 40 * enigma + 20) & 0xffffffffL;
 
-            byte[] info = new byte[0x80];
+            byte[] info = new byte[0xa0];
             raf.seek(enigmaOffset);
             raf.readFully(info);
             // the resource directory is left alone: it must read the same in both places
-            if (readInt(info, 0x68) != readInt(head, directories + 16) || readInt(info, 0x6c) != readInt(head, directories + 20)) return false;
+            if (readInt(info, saved + 0x18) != readInt(head, directories + 16) || readInt(info, saved + 0x1c) != readInt(head, directories + 20)) return false;
 
             int last = sections + 40 * (enigma - 1);
             long end = (readInt(head, last + 20) & 0xffffffffL) + (readInt(head, last + 16) & 0xffffffffL);
@@ -361,8 +366,8 @@ public class EvbUnpacker {
             raf.seek(0);
             raf.readFully(image);
 
-            int importRva = readInt(info, 0x50), importSize = readInt(info, 0x54);
-            int relocRva = readInt(info, 0x58), relocSize = readInt(info, 0x5c);
+            int importRva = readInt(info, saved), importSize = readInt(info, saved + 4);
+            int relocRva = readInt(info, saved + 8), relocSize = readInt(info, saved + 12);
             if (importRva <= 0 || importRva >= enigmaRva || relocRva < 0 || relocRva >= enigmaRva) return false;
             writeInt(image, directories + 8, importRva);
             writeInt(image, directories + 12, importSize);
@@ -373,16 +378,33 @@ public class EvbUnpacker {
             // own, with the same data addresses, is still in its sections
             int tlsRva = readInt(image, directories + 72);
             if (tlsRva >= enigmaRva) {
-                int found = indexOf(image, Arrays.copyOf(info, 12), 0x400);
+                int found = indexOf(image, Arrays.copyOf(info, pe64 ? 24 : 12), 0x400);
                 int rva = found >= 0 ? offsetToRva(image, sections, enigma, found) : -1;
                 writeInt(image, directories + 72, rva > 0 ? rva : 0);
-                if (rva <= 0) writeInt(image, directories + 76, 0);
+                writeInt(image, directories + 76, rva > 0 ? (pe64 ? 0x28 : 0x18) : 0);
             }
 
             int headersSize = Integer.MAX_VALUE;
+            int pdata = -1;
             for (int i = 0; i < enigma; i++) {
                 int raw = readInt(image, sections + 40 * i + 20);
                 if (raw > 0) headersSize = Math.min(headersSize, raw);
+                String name = new String(image, sections + 40 * i, 8, StandardCharsets.ISO_8859_1).replace("\0", "");
+                if (name.equals(".pdata")) pdata = i;
+            }
+            // 64-bit unwind data: the packer's table lives in its own sections,
+            // the program's is the .pdata section
+            if (pe64 && readInt(image, directories + 24) >= enigmaRva) {
+                writeInt(image, directories + 24, pdata >= 0 ? readInt(image, sections + 40 * pdata + 12) : 0);
+                writeInt(image, directories + 28, pdata >= 0 ? readInt(image, sections + 40 * pdata + 8) / 12 * 12 : 0);
+            }
+            // anything else still pointing into the packer's sections is dropped
+            int directoryCount = Math.min(16, (sections - directories) / 8);
+            for (int i = 0; i < directoryCount; i++) {
+                if ((readInt(image, directories + 8 * i) & 0xffffffffL) >= (enigmaRva & 0xffffffffL)) {
+                    writeInt(image, directories + 8 * i, 0);
+                    writeInt(image, directories + 8 * i + 4, 0);
+                }
             }
             writeShort(image, pe + 6, enigma);
             writeInt(image, optional + 56, enigmaRva); // SizeOfImage: up to where the packer's sections began
