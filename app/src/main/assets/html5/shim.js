@@ -1103,6 +1103,54 @@
         }, true);
     });
 
+    /* ---------- Cocos Creator desktop builds on a touch screen ---------- */
+
+    // On a desktop, Cocos Creator 2.x turns each click into a touch and a
+    // mouse event; on a phone it makes only the touch, so the parts of a
+    // desktop game that listen for mouse events (MOUSE_DOWN, MOUSE_ENTER)
+    // never see a tap. Make the mouse events too, the way the desktop does.
+    function cocosInput() {
+        var cc = window.cc;
+        if (!cc || !cc.sys || !cc.sys.isMobile || !cc.game || !cc.internal || !cc.Event || !cc.Event.EventMouse) return null;
+        var input = cc.internal.inputManager;
+        if (!input || !input._isRegisterEvent || !cc.internal.eventManager || typeof input.getMouseEvent !== "function") return null;
+        return input;
+    }
+
+    var cocosTouchId = null;
+    function cocosMouse(input, touch, type, pressed) {
+        var rect = input._canvasBoundingRect;
+        var event = input.getMouseEvent(input.getPointByEvent(touch, rect), rect, type);
+        event.setButton(pressed ? 0 : null);
+        window.cc.internal.eventManager.dispatchEvent(event);
+    }
+
+    ["touchstart", "touchmove", "touchend", "touchcancel"].forEach(function (type) {
+        window.addEventListener(type, function (event) {
+            var input = cocosInput();
+            if (!input || event.target !== window.cc.game.canvas) return;
+            var touch = null;
+            for (var i = 0; i < event.changedTouches.length; i++) {
+                var t = event.changedTouches[i];
+                if (type === "touchstart" ? cocosTouchId === null : t.identifier === cocosTouchId) { touch = t; break; }
+            }
+            if (!touch) return;
+            var copy = {pageX: touch.pageX, pageY: touch.pageY, clientX: touch.clientX, clientY: touch.clientY};
+            var Mouse = window.cc.Event.EventMouse;
+            if (type === "touchstart") cocosTouchId = touch.identifier;
+            else if (type !== "touchmove") cocosTouchId = null;
+            // after the engine has handled the touch itself, as on a desktop
+            setTimeout(function () {
+                if (type === "touchstart") {
+                    cocosMouse(input, copy, Mouse.MOVE, false);
+                    cocosMouse(input, copy, Mouse.DOWN, true);
+                }
+                else if (type === "touchmove") cocosMouse(input, copy, Mouse.MOVE, true);
+                else cocosMouse(input, copy, Mouse.UP, true);
+            }, 0);
+        }, {capture: true, passive: true});
+    });
+
     /* ---------- right click (two-finger tap) ---------- */
 
     // x and y are fractions of the view; the click goes to the element
