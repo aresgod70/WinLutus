@@ -223,9 +223,9 @@ public final class XServerSidePanel extends FrameLayout {
             : ctx.getString(R.string.screen_translator);
         contentContainer.addView(makeActionButton(trLabel, host::onToggleTranslator));
         contentContainer.addView(makeActionButton(ctx.getString(R.string.resolution), host::onOpenResolution));
-        contentContainer.addView(makeActionButton(ctx.getString(R.string.screen_effect), host::onOpenScreenEffects));
         contentContainer.addView(makeActionButton(ctx.getString(R.string.pip_mode), host::onEnterPip));
         contentContainer.addView(makeActionButton(ctx.getString(R.string.magnifier), host::onToggleMagnifier));
+        contentContainer.addView(makeActionButton(ctx.getString(R.string.screen_effect), host::onOpenScreenEffects));
     }
 
     private void buildControlsTab() {
