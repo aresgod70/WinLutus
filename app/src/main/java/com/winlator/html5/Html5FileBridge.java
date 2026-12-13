@@ -10,6 +10,8 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Locale;
@@ -163,6 +165,58 @@ class Html5FileBridge {
     public String readBase64(String path) {
         byte[] data = readBytes(path);
         return data != null ? Base64.encodeToString(data, Base64.NO_WRAP) : null;
+    }
+
+    @JavascriptInterface
+    public String readBase64Range(String path, long offset, int length) {
+        if (offset < 0 || length < 0) return null;
+        if (length == 0) return "";
+        File file = resolve(path);
+        if (file != null && file.isFile()) {
+            try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+                long fileLen = raf.length();
+                if (offset >= fileLen) return "";
+                int toRead = (int) Math.min(length, fileLen - offset);
+                byte[] buf = new byte[toRead];
+                raf.seek(offset);
+                int total = 0;
+                while (total < toRead) {
+                    int n = raf.read(buf, total, toRead - total);
+                    if (n < 0) break;
+                    total += n;
+                }
+                return Base64.encodeToString(buf, 0, total, Base64.NO_WRAP);
+            }
+            catch (IOException e) {
+                return null;
+            }
+        }
+        Html5Archive.Entry entry = file != null ? archiveEntry(path, file) : null;
+        if (entry == null) return null;
+        if (offset >= entry.size) return "";
+        int toRead = (int) Math.min(length, entry.size - offset);
+        try (InputStream in = archive.openStream(entry)) {
+            long remaining = offset;
+            while (remaining > 0) {
+                long skipped = in.skip(remaining);
+                if (skipped <= 0) {
+                    if (in.read() < 0) return "";
+                    remaining--;
+                }
+                else remaining -= skipped;
+            }
+            byte[] buf = new byte[toRead];
+            int total = 0;
+            while (total < toRead) {
+                int n = in.read(buf, total, toRead - total);
+                if (n < 0) break;
+                total += n;
+            }
+            return Base64.encodeToString(buf, 0, total, Base64.NO_WRAP);
+        }
+        catch (IOException e) {
+            return null;
+        }
     }
 
     private byte[] readBytes(String path) {

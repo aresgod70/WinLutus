@@ -316,6 +316,9 @@
         return text;
     }
 
+    var nextFd = 10;
+    var openFds = Object.create(null);
+
     var fs = {
         constants: {F_OK: 0, R_OK: 4, W_OK: 2, X_OK: 1},
 
@@ -441,6 +444,57 @@
 
         copyFileSync: function (from, to) {
             fs.writeFileSync(to, fs.readFileSync(from));
+        },
+
+        openSync: function (p, flags) {
+            var file = toPath(p);
+            var mode = typeof flags === "string" ? flags : "r";
+            if (mode.charAt(0) === "r") {
+                var info = getStatRaw(file);
+                if (info == null) throw fsError("ENOENT", "open", p);
+                if (JSON.parse(info).dir) throw fsError("EISDIR", "open", p);
+            }
+            var fd = nextFd++;
+            openFds[fd] = {path: file, flags: mode, pos: 0};
+            return fd;
+        },
+
+        readSync: function (fd, buffer, offset, length, position) {
+            var entry = openFds[fd];
+            if (!entry) throw fsError("EBADF", "read", String(fd));
+            if (offset && typeof offset === "object") {
+                var opts = offset;
+                offset = opts.offset || 0;
+                length = opts.length === undefined ? buffer.byteLength - offset : opts.length;
+                position = opts.position;
+            }
+            offset = offset || 0;
+            length = length || 0;
+            if (length <= 0) return 0;
+            var useCurPos = position === null || position === undefined;
+            var readPos = useCurPos ? entry.pos : position;
+            var b64 = bridge.readBase64Range(entry.path, readPos, length);
+            if (b64 == null) throw fsError("EIO", "read", entry.path);
+            if (!b64) return 0;
+            var bytes = base64ToBytes(b64);
+            var target = buffer instanceof Uint8Array
+                ? buffer
+                : new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+            var count = Math.min(bytes.length, Math.max(0, target.length - offset));
+            if (count > 0) target.set(bytes.subarray(0, count), offset);
+            if (useCurPos) entry.pos += count;
+            return count;
+        },
+
+        fstatSync: function (fd) {
+            var entry = openFds[fd];
+            if (!entry) throw fsError("EBADF", "fstat", String(fd));
+            return fs.statSync(entry.path);
+        },
+
+        closeSync: function (fd) {
+            if (!openFds[fd]) throw fsError("EBADF", "close", String(fd));
+            delete openFds[fd];
         },
 
         watch: function () { return {close: noop, on: noop}; },
