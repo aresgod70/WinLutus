@@ -35,9 +35,13 @@
 
     // Older RPG Maker MV calls preventDefault() in document/window touch listeners
     // registered with boolean useCapture; Chromium defaults those to passive:true.
+    // Also map deprecated "unload" listeners to "pagehide" to avoid Permissions-Policy errors.
     if (window.EventTarget && EventTarget.prototype.addEventListener) {
         var origAddEventListener = EventTarget.prototype.addEventListener;
         EventTarget.prototype.addEventListener = function (type, listener, options) {
+            if (type === "unload") {
+                type = "pagehide";
+            }
             if ((type === "touchstart" || type === "touchmove") &&
                 (this === window || this === document || this === document.documentElement || this === document.body) &&
                 (options === undefined || typeof options === "boolean")) {
@@ -46,6 +50,17 @@
             return origAddEventListener.call(this, type, listener, options);
         };
     }
+
+    // Limit PIXI.Loader concurrency on mobile WebView so plugins that preload many
+    // large animated GIF/APNG assets at boot (e.g. ApngPicture) don't spike memory all at once.
+    window.addEventListener("load", function () {
+        try {
+            if (window.PIXI && PIXI.Loader && PIXI.Loader.shared && PIXI.Loader.shared.concurrency > 2) {
+                PIXI.Loader.shared.concurrency = 2;
+            }
+        }
+        catch (e) {}
+    });
     var entryPath = decodeURIComponent(location.pathname);
     // Electron game: the server names its main script in our url
     // a plain web page (node=0) has no Node.js either

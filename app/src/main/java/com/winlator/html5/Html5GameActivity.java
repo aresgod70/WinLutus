@@ -6,11 +6,15 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -88,6 +92,9 @@ public class Html5GameActivity extends AppCompatActivity {
 
         webView = new WebView(this);
         webView.setBackgroundColor(0xff000000);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        }
         rootView.addView(webView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         gameInput = new Html5GameInput(webView);
@@ -149,6 +156,30 @@ public class Html5GameActivity extends AppCompatActivity {
                     startActivity(new Intent(Intent.ACTION_VIEW, url));
                 }
                 catch (Exception e) {}
+                return true;
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && request != null && error != null) {
+                    log("webview error: " + error.getErrorCode() + " " + error.getDescription() + " (" + request.getUrl() + ")");
+                }
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                boolean didCrash = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && detail != null && detail.didCrash();
+                int priority = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && detail != null ? detail.rendererPriorityAtExit() : -1;
+                log("WebView renderer gone: didCrash=" + didCrash + " priority=" + priority);
+                if (webView != null) {
+                    ViewGroup parent = (ViewGroup) webView.getParent();
+                    if (parent != null) parent.removeView(webView);
+                    webView.destroy();
+                    webView = null;
+                }
+                AppUtils.showToast(Html5GameActivity.this,
+                    didCrash ? "WebView renderer crashed (check logs.txt)" : "WebView closed due to low memory");
+                finish();
                 return true;
             }
         });
@@ -249,6 +280,7 @@ public class Html5GameActivity extends AppCompatActivity {
 
     /** called by the game itself (nw.App.quit, window.close) */
     void exitGame() {
+        log("HTML5 runtime: game requested exit");
         runOnUiThread(this::finish);
     }
 
