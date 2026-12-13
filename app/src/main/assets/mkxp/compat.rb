@@ -250,3 +250,32 @@ if defined?(Font)
     nil
   end
 end
+
+# Ruby 1.9 only warned about a begin/def body with else but no rescue; Ruby 3
+# refuses to compile it. Give such an else the rescue that re-raises, which
+# keeps the old meaning: the else part runs when nothing was raised.
+if $RGSS_SCRIPTS.is_a?(Array) && defined?(RubyVM::InstructionSequence)
+  $RGSS_SCRIPTS.each do |script|
+    next unless script.is_a?(Array) && script[3].is_a?(String)
+    code = script[3]
+    20.times do
+      begin
+        RubyVM::InstructionSequence.compile(code)
+        break
+      rescue SyntaxError => e
+        lines = e.message.scan(/:(\d+): else without rescue is useless/).flatten.map(&:to_i).uniq
+        rows = code.split("\n", -1)
+        changed = false
+        lines.each do |n|
+          row = rows[n - 1]
+          next unless row && row =~ /\belse\b/
+          rows[n - 1] = row.sub(/\belse\b/, 'rescue ::Exception; raise; else')
+          changed = true
+        end
+        break unless changed
+        code = rows.join("\n")
+      end
+    end
+    script[3] = code unless code.equal?(script[3])
+  end
+end
