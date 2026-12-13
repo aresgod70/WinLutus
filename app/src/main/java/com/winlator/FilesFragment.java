@@ -22,12 +22,18 @@ import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.os.storage.StorageManager;
 import android.os.storage.StorageVolume;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.text.style.BackgroundColorSpan;
 import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuInflater;
@@ -37,6 +43,8 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.webkit.MimeTypeMap;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -80,6 +88,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.text.DateFormat;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -179,6 +188,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService iconLoader = Executors.newSingleThreadExecutor();
     private final ExecutorService remoteCounter = Executors.newSingleThreadExecutor();
+    private final ExecutorService searchExecutor = Executors.newSingleThreadExecutor();
     private final ConcurrentHashMap<String, Integer> remoteChildCountCache = new ConcurrentHashMap<>();
     private static final LruCache<String, Bitmap> FILE_ICONS = new LruCache<>(256);
     private static final Set<String> FILES_WITHOUT_ICON = Collections.synchronizedSet(new HashSet<>());
@@ -195,6 +205,18 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private View actMore;
     private boolean selectionMenuShown;
     private static final int MAX_RECENT = 8;
+    private static final String PREF_SEARCH_HISTORY = "files_search_history";
+    private static final int MAX_SEARCH_HISTORY = 8;
+    private static final int MAX_SEARCH_RESULTS = 500;
+    private View searchContainer;
+    private EditText searchInput;
+    private View clearSearchButton;
+    private ProgressBar searchProgress;
+    private View searchHistoryScroll;
+    private LinearLayout searchHistoryList;
+    private boolean searchMode;
+    private String activeSearchQuery = "";
+    private volatile int searchGeneration;
     private SwipeRefreshLayout swipeRefresh;
     private FrameLayout panelDock;
     private FrameLayout panelOverlay;
@@ -254,6 +276,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         worker.shutdown();
         iconLoader.shutdownNow();
         remoteCounter.shutdownNow();
+        searchExecutor.shutdownNow();
         // rclone only runs while the tab is open (stopped off the UI thread: it may still be busy),
         // or until a transfer started here ends.
         final NetDrives net = netDrives;
@@ -270,6 +293,43 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         pathBar = pathScroll.findViewById(R.id.LLPath);
         root.addView(pathScroll, 1);
 
+        searchContainer = inflater.inflate(R.layout.files_search_bar, root, false);
+        searchInput = searchContainer.findViewById(R.id.ETSearch);
+        clearSearchButton = searchContainer.findViewById(R.id.BTClearSearch);
+        searchProgress = searchContainer.findViewById(R.id.PBSearching);
+        searchHistoryScroll = searchContainer.findViewById(R.id.SVSearchHistory);
+        searchHistoryList = searchContainer.findViewById(R.id.LLSearchHistory);
+        searchContainer.findViewById(R.id.BTCloseSearch).setOnClickListener((v) -> closeSearch(true));
+        clearSearchButton.setOnClickListener((v) -> {
+            searchInput.setText("");
+            searchInput.requestFocus();
+            searchGeneration++;
+            activeSearchQuery = "";
+            searchProgress.setVisibility(View.GONE);
+            updateSearchHistoryView();
+        });
+        searchInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_SEARCH
+                || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_DOWN)) {
+                performSearch(searchInput.getText().toString());
+                return true;
+            }
+            return false;
+        });
+        searchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override
+            public void afterTextChanged(Editable s) {
+                boolean empty = s == null || s.length() == 0;
+                clearSearchButton.setVisibility(empty ? View.GONE : View.VISIBLE);
+                if (searchMode && empty && activeSearchQuery.isEmpty()) {
+                    updateSearchHistoryView();
+                }
+            }
+        });
+        root.addView(searchContainer, 2);
+
         ViewGroup listParent = (ViewGroup)recyclerView.getParent();
         int listIndex = listParent.indexOfChild(recyclerView);
         ViewGroup.LayoutParams listParams = recyclerView.getLayoutParams();
@@ -278,7 +338,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         swipeRefresh.addView(recyclerView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         swipeRefresh.setOnRefreshListener(() -> {
             remoteChildCountCache.clear();
-            refreshContent();
+            if (searchMode && !activeSearchQuery.isEmpty()) {
+                swipeRefresh.setRefreshing(false);
+                performSearch(activeSearchQuery);
+            }
+            else refreshContent();
         });
         listParent.addView(swipeRefresh, listIndex, listParams);
 
@@ -401,6 +465,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private void setStack(List<Entry> stack) {
+        if (searchMode) closeSearch(false);
         clearSelection();
         folderStack.clear();
         folderStack.addAll(stack);
@@ -1240,6 +1305,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             pathBar.addView(part, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
         pathScroll.post(() -> pathScroll.fullScroll(View.FOCUS_RIGHT));
+        Activity activity = getActivity();
+        if (activity != null) activity.invalidateOptionsMenu();
     }
 
     private static int resolveAttr(Context context, int attr, boolean color) {
@@ -1249,6 +1316,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private void goToDepth(int depth) {
+        if (searchMode) closeSearch(false);
         if (depth >= folderStack.size()) return;
         clearSelection();
         while (folderStack.size() > depth) folderStack.pop();
@@ -1261,6 +1329,17 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private void openFolder(Entry dir) {
+        if (searchMode) {
+            closeSearch(false);
+            if (dir.kind == Entry.Kind.LOCAL && dir.file != null) {
+                openLocation("f:" + dir.file.getPath(), false);
+                return;
+            }
+            if (dir.kind == Entry.Kind.REMOTE && dir.server != null) {
+                openLocation("r:" + dir.server.name + "\n" + dir.path, false);
+                return;
+            }
+        }
         clearSelection();
         folderStack.push(dir);
         refreshContent();
@@ -1276,10 +1355,265 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             clearSelection();
             return true;
         }
+        if (searchMode) {
+            closeSearch(true);
+            return true;
+        }
         // Going up keeps the clipboard, so copied files can be pasted in a parent folder.
         if (!folderStack.isEmpty()) return super.onOptionsMenuClicked();
         clearClipboard();
         return false;
+    }
+
+    // ---- search ----
+
+    private boolean canSearch() {
+        Entry loc = current();
+        return loc != null && loc.kind != Entry.Kind.NETWORK;
+    }
+
+    private void openSearch() {
+        if (!canSearch() || searchContainer == null) return;
+        closeOverlay();
+        clearSelection();
+        searchMode = true;
+        activeSearchQuery = "";
+        pathScroll.setVisibility(View.GONE);
+        searchContainer.setVisibility(View.VISIBLE);
+        searchProgress.setVisibility(View.GONE);
+        searchInput.setText("");
+        searchInput.requestFocus();
+        updateSearchHistoryView();
+        showKeyboard(searchInput);
+        Activity activity = getActivity();
+        if (activity != null) activity.invalidateOptionsMenu();
+    }
+
+    private void closeSearch(boolean reloadFolder) {
+        searchGeneration++;
+        searchMode = false;
+        activeSearchQuery = "";
+        hideKeyboard();
+        if (searchProgress != null) searchProgress.setVisibility(View.GONE);
+        if (searchHistoryScroll != null) searchHistoryScroll.setVisibility(View.GONE);
+        if (searchContainer != null) searchContainer.setVisibility(View.GONE);
+        if (pathScroll != null) pathScroll.setVisibility(View.VISIBLE);
+        clearSelection();
+        Activity activity = getActivity();
+        if (activity != null) activity.invalidateOptionsMenu();
+        if (reloadFolder) refreshContent();
+    }
+
+    private void showKeyboard(View view) {
+        Context context = getContext();
+        if (context == null || view == null) return;
+        view.post(() -> {
+            InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT);
+        });
+    }
+
+    private void hideKeyboard() {
+        Context context = getContext();
+        if (context == null || searchInput == null) return;
+        InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) imm.hideSoftInputFromWindow(searchInput.getWindowToken(), 0);
+    }
+
+    private void addSearchHistory(String query) {
+        ArrayList<String> list = loadKeys(PREF_SEARCH_HISTORY);
+        list.remove(query);
+        list.add(0, query);
+        while (list.size() > MAX_SEARCH_HISTORY) list.remove(list.size() - 1);
+        saveKeys(PREF_SEARCH_HISTORY, list);
+    }
+
+    private void removeSearchHistory(String query) {
+        ArrayList<String> list = loadKeys(PREF_SEARCH_HISTORY);
+        if (list.remove(query)) saveKeys(PREF_SEARCH_HISTORY, list);
+        updateSearchHistoryView();
+    }
+
+    private void updateSearchHistoryView() {
+        Context context = getContext();
+        if (context == null || searchHistoryList == null || searchHistoryScroll == null) return;
+        searchHistoryList.removeAllViews();
+        ArrayList<String> history = loadKeys(PREF_SEARCH_HISTORY);
+        if (!searchMode || history.isEmpty()) {
+            searchHistoryScroll.setVisibility(View.GONE);
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        int primary = resolveAttr(context, R.attr.colorPrimaryText, true);
+        int secondary = resolveAttr(context, R.attr.colorSecondaryText, true);
+        int ripple = resolveAttr(context, android.R.attr.selectableItemBackground, false);
+        int padH = (int)(14 * density);
+        int rowH = (int)(44 * density);
+
+        for (final String q : history) {
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackgroundResource(ripple);
+            row.setPadding(padH, 0, (int)(6 * density), 0);
+
+            TextView icon = new TextView(context);
+            icon.setText("\u21BA");
+            icon.setTextColor(secondary);
+            icon.setTextSize(16);
+            icon.setPadding(0, 0, (int)(12 * density), 0);
+            row.addView(icon);
+
+            TextView label = new TextView(context);
+            label.setText(q);
+            label.setTextColor(primary);
+            label.setTextSize(14);
+            label.setSingleLine(true);
+            label.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+            TextView remove = new TextView(context);
+            remove.setText("\u2715");
+            remove.setTextColor(secondary);
+            remove.setTextSize(15);
+            remove.setGravity(Gravity.CENTER);
+            remove.setBackgroundResource(ripple);
+            remove.setOnClickListener((v) -> removeSearchHistory(q));
+            row.addView(remove, new LinearLayout.LayoutParams((int)(38 * density), (int)(38 * density)));
+
+            row.setOnClickListener((v) -> {
+                searchInput.setText(q);
+                searchInput.setSelection(q.length());
+                performSearch(q);
+            });
+            searchHistoryList.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, rowH));
+        }
+        searchHistoryScroll.setVisibility(View.VISIBLE);
+    }
+
+    private void performSearch(String rawQuery) {
+        final String query = rawQuery != null ? rawQuery.trim() : "";
+        if (query.isEmpty()) {
+            updateSearchHistoryView();
+            return;
+        }
+        final Entry location = current();
+        final Activity activity = getActivity();
+        if (location == null || activity == null) return;
+
+        addSearchHistory(query);
+        hideKeyboard();
+        if (searchHistoryScroll != null) searchHistoryScroll.setVisibility(View.GONE);
+        activeSearchQuery = query;
+        final String lowerQuery = query.toLowerCase(Locale.ENGLISH);
+        final boolean hidden = showHidden;
+        final int gen = ++searchGeneration;
+
+        clearSelection();
+        entries = new ArrayList<>();
+        final FilesAdapter adapter = new FilesAdapter(entries);
+        recyclerView.setAdapter(adapter);
+        emptyTextView.setVisibility(View.GONE);
+        if (searchProgress != null) searchProgress.setVisibility(View.VISIBLE);
+
+        try {
+            searchExecutor.execute(() -> {
+                final ArrayList<Entry> batch = new ArrayList<>();
+                final int[] totalFound = {0};
+                final long[] lastFlush = {System.currentTimeMillis()};
+
+                Runnable flush = () -> {
+                    if (batch.isEmpty()) return;
+                    final ArrayList<Entry> toAdd = new ArrayList<>(batch);
+                    batch.clear();
+                    lastFlush[0] = System.currentTimeMillis();
+                    activity.runOnUiThread(() -> {
+                        if (gen != searchGeneration || !searchMode || !isAdded()) return;
+                        int start = entries.size();
+                        entries.addAll(toAdd);
+                        adapter.notifyItemRangeInserted(start, toAdd.size());
+                        emptyTextView.setVisibility(View.GONE);
+                    });
+                };
+
+                if (location.isLocal() && location.file != null) {
+                    ArrayDeque<File> queue = new ArrayDeque<>();
+                    queue.add(location.file);
+                    while (!queue.isEmpty() && gen == searchGeneration && totalFound[0] < MAX_SEARCH_RESULTS) {
+                        File dir = queue.poll();
+                        File[] children = dir != null ? dir.listFiles() : null;
+                        if (children == null) continue;
+                        for (File child : children) {
+                            if (gen != searchGeneration || totalFound[0] >= MAX_SEARCH_RESULTS) break;
+                            String name = child.getName();
+                            if (!hidden && name.startsWith(".")) continue;
+                            boolean isDir = child.isDirectory();
+                            if (isDir) queue.add(child);
+                            if (name.toLowerCase(Locale.ENGLISH).contains(lowerQuery)) {
+                                batch.add(Entry.local(child, isDir));
+                                totalFound[0]++;
+                                if (batch.size() >= 10 || System.currentTimeMillis() - lastFlush[0] >= 150) flush.run();
+                            }
+                        }
+                    }
+                }
+                else if (location.kind == Entry.Kind.SERVER || location.kind == Entry.Kind.REMOTE) {
+                    ArrayDeque<String> queue = new ArrayDeque<>();
+                    queue.add(location.path);
+                    while (!queue.isEmpty() && gen == searchGeneration && totalFound[0] < MAX_SEARCH_RESULTS) {
+                        String dirPath = queue.poll();
+                        List<NetDrives.Item> items;
+                        try {
+                            items = netDrives.list(location.server, dirPath);
+                        }
+                        catch (NetDrives.NetException e) {
+                            continue;
+                        }
+                        for (NetDrives.Item item : items) {
+                            if (gen != searchGeneration || totalFound[0] >= MAX_SEARCH_RESULTS) break;
+                            if (!hidden && item.name.startsWith(".")) continue;
+                            Entry entry = Entry.remote(location.server, dirPath, item);
+                            if (item.isDir) queue.add(entry.path);
+                            if (item.name.toLowerCase(Locale.ENGLISH).contains(lowerQuery)) {
+                                batch.add(entry);
+                                totalFound[0]++;
+                                if (batch.size() >= 10 || System.currentTimeMillis() - lastFlush[0] >= 150) flush.run();
+                            }
+                        }
+                    }
+                }
+
+                flush.run();
+                activity.runOnUiThread(() -> {
+                    if (gen != searchGeneration || !searchMode || !isAdded()) return;
+                    if (searchProgress != null) searchProgress.setVisibility(View.GONE);
+                    emptyTextView.setText(R.string.files_search_no_results);
+                    emptyTextView.setVisibility(entries.isEmpty() ? View.VISIBLE : View.GONE);
+                });
+            });
+        }
+        catch (RejectedExecutionException ignored) {}
+    }
+
+    private String searchParentPath(Entry entry) {
+        if (entry.kind == Entry.Kind.REMOTE) {
+            String parent = entry.remoteParent();
+            return "/" + (parent.isEmpty() ? "" : parent + "/");
+        }
+        if (entry.file != null) {
+            File parent = entry.file.getParentFile();
+            if (parent != null) return displayPath(parent) + "/";
+        }
+        return "";
+    }
+
+    private CharSequence highlightMatch(String text, String query) {
+        if (text == null || query == null || query.isEmpty()) return text;
+        int start = text.toLowerCase(Locale.ENGLISH).indexOf(query.toLowerCase(Locale.ENGLISH));
+        if (start < 0) return text;
+        SpannableString span = new SpannableString(text);
+        span.setSpan(new BackgroundColorSpan(0x55C8B560), start, Math.min(text.length(), start + query.length()), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        return span;
     }
 
     /** The toolbar button always opens the app menu; the path bar and side panel navigate folders. */
@@ -1298,6 +1632,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             return;
         }
         menuInflater.inflate(R.menu.files_menu, menu);
+        MenuItem searchItem = menu.findItem(R.id.menu_item_search);
+        if (searchItem != null) searchItem.setVisible(!searchMode && canSearch());
         refreshViewStyleMenuItem(menu.findItem(R.id.menu_item_view_style));
         MenuItem hidden = menu.findItem(R.id.menu_item_show_hidden);
         if (hidden != null) hidden.setTitle(showHidden ? R.string.files_hide_hidden : R.string.files_show_hidden);
@@ -1306,6 +1642,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem menuItem) {
         int itemId = menuItem.getItemId();
+        if (itemId == R.id.menu_item_search) {
+            openSearch();
+            return true;
+        }
         if (itemId == R.id.menu_item_side_panel) {
             togglePanel();
             return true;
@@ -2895,6 +3235,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             default:
                 break;
         }
+        if (searchMode) {
+            String parentPath = searchParentPath(entry);
+            if (entry.dir) return parentPath;
+            return parentPath.isEmpty() ? StringUtils.formatBytes(entry.size) : StringUtils.formatBytes(entry.size) + "\n" + parentPath;
+        }
         if (entry.dir) return entry.childCount >= 0 ? getResources().getQuantityString(R.plurals.files_item_count, entry.childCount, entry.childCount) : "";
         return StringUtils.formatBytes(entry.size);
     }
@@ -3018,6 +3363,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
         private void bindSubtitle(ViewHolder holder, Entry entry) {
             String info = getInfo(entry);
+            holder.subtitle.setMaxLines(searchMode ? 2 : 1);
             holder.subtitle.setText(info);
             if (holder.date != null) {
                 holder.date.setText(getDate(entry));
@@ -3031,7 +3377,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             final Entry entry = data.get(position);
             holder.imageView.setImageResource(getIconFor(entry));
             bindFileIcon(holder.imageView, entry);
-            holder.title.setText(getTitle(entry));
+            String titleText = getTitle(entry);
+            holder.title.setText(searchMode && !activeSearchQuery.isEmpty() ? highlightMatch(titleText, activeSearchQuery) : titleText);
             bindSubtitle(holder, entry);
 
             View.OnClickListener click = (v) -> {
