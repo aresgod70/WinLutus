@@ -26,7 +26,10 @@ import com.winlator.xenvironment.EnvironmentComponent;
 import com.winlator.xenvironment.RootFS;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private String guestExecutable;
@@ -298,10 +301,23 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         Context context = environment.getContext();
         SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
         String currentBox64Version = preferences.getString("current_box64_version", "");
+        // a bundled build replaced under the same version name has another CRC in the APK
+        String box64Stamp = box64Version+":"+getAssetCrc(context, "assets/box64/box64-"+box64Version+".tzst");
 
-        if (!box64Version.equals(currentBox64Version)) {
+        if (!box64Stamp.equals(currentBox64Version)) {
             GeneralComponents.extractFile(GeneralComponents.Type.BOX64, context, box64Version, DefaultVersion.BOX64);
-            preferences.edit().putString("current_box64_version", box64Version).apply();
+            preferences.edit().putString("current_box64_version", box64Stamp).apply();
+        }
+    }
+
+    /* the CRC of a file in the APK, read from its zip directory; "-" when it isn't there */
+    private static String getAssetCrc(Context context, String path) {
+        try (ZipFile apk = new ZipFile(context.getApplicationInfo().sourceDir)) {
+            ZipEntry entry = apk.getEntry(path);
+            return entry != null ? Long.toHexString(entry.getCrc()) : "-";
+        }
+        catch (IOException e) {
+            return "-";
         }
     }
 
