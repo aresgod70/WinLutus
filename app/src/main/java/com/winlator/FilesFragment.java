@@ -99,6 +99,7 @@ import java.util.concurrent.Executors;
  */
 public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> {
     private static final String PAYLOAD_SELECTION = "selection";
+    private static final String PAYLOAD_COUNT = "count";
     private static final int[] LEVELS = {0, 1, 3, 5, 7, 9};
 
     /** One row: a storage root, the Network folder, a server, a local file or a file on a share. */
@@ -114,7 +115,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         final boolean dir;
         final long size;
         final long modified;
-        /** Local folders: number of children shown, or -1 if not counted. */
+        /** Local or remote folders: number of children shown, or -1 if not counted yet. */
         int childCount = -1;
 
         private Entry(Kind kind, File file, NetDrives.Server server, String path, String name, boolean dir, long size, long modified) {
@@ -174,6 +175,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService iconLoader = Executors.newSingleThreadExecutor();
+    private final ExecutorService remoteCounter = Executors.newSingleThreadExecutor();
+    private final ConcurrentHashMap<String, Integer> remoteChildCountCache = new ConcurrentHashMap<>();
     private static final LruCache<String, Bitmap> FILE_ICONS = new LruCache<>(256);
     private static final Set<String> FILES_WITHOUT_ICON = Collections.synchronizedSet(new HashSet<>());
     private final HashSet<String> selectedKeys = new HashSet<>();
@@ -204,7 +207,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private View transferBar;
     private NetDrives netDrives;
     private boolean showHidden;
-    private int loadGeneration;
+    private volatile int loadGeneration;
 
     /** Cancels a running copy/move/delete. */
     private static final class CopyTask {
@@ -247,6 +250,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         super.onDestroy();
         worker.shutdown();
         iconLoader.shutdownNow();
+        remoteCounter.shutdownNow();
         // rclone only runs while the tab is open (stopped off the UI thread: it may still be busy),
         // or until a transfer started here ends.
         final NetDrives net = netDrives;
@@ -269,7 +273,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         listParent.removeView(recyclerView);
         swipeRefresh = new SwipeRefreshLayout(inflater.getContext());
         swipeRefresh.addView(recyclerView, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        swipeRefresh.setOnRefreshListener(this::refreshContent);
+        swipeRefresh.setOnRefreshListener(() -> {
+            remoteChildCountCache.clear();
+            refreshContent();
+        });
         listParent.addView(swipeRefresh, listIndex, listParams);
 
         transferBar = inflater.inflate(R.layout.files_transfer_bar, root, false);
@@ -858,7 +865,17 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             else if (network) {
                 try {
                     for (NetDrives.Item item : netDrives.list(location.server, location.path)) {
-                        if (hidden || !item.name.startsWith(".")) list.add(Entry.remote(location.server, location.path, item));
+                        if (hidden || !item.name.startsWith(".")) {
+                            Entry entry = Entry.remote(location.server, location.path, item);
+                            if (entry.dir) {
+                                Integer cached = remoteChildCountCache.get(remoteCountCacheKey(entry, hidden));
+                                if (cached != null) entry.childCount = cached;
+                            }
+                            list.add(entry);
+                        }
+                    }
+                    if (location.kind == Entry.Kind.REMOTE) {
+                        remoteChildCountCache.put(remoteCountCacheKey(location, hidden), list.size());
                     }
                 }
                 catch (NetDrives.NetException e) {
@@ -892,7 +909,9 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 HashSet<String> keys = new HashSet<>();
                 for (Entry entry : entries) keys.add(entry.key());
                 selectedKeys.retainAll(keys);
-                recyclerView.setAdapter(new FilesAdapter(entries));
+                final FilesAdapter adapter = new FilesAdapter(entries);
+                recyclerView.setAdapter(adapter);
+                if (network && loadError == null) startRemoteFolderCounting(activity, adapter, entries, generation, hidden);
                 emptyTextView.setText(location != null && location.kind == Entry.Kind.NETWORK
                     ? R.string.files_no_servers : R.string.no_items_to_display);
                 emptyTextView.setVisibility(entries.isEmpty() ? View.VISIBLE : View.GONE);
@@ -910,6 +929,72 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 if (loadError != null) ContentDialog.alert(getContext(), getString(R.string.files_network_error, loadError), null);
             });
         });
+    }
+
+    private static String remoteCountCacheKey(Entry entry, boolean hidden) {
+        return entry.key() + "|" + (hidden ? "1" : "0");
+    }
+
+    /** Counts children of remote subfolders serially in the background to stay within SMB connection limits. */
+    private void startRemoteFolderCounting(final Activity activity, final FilesAdapter adapter,
+                                           final List<Entry> list, final int generation, final boolean hidden) {
+        final ArrayList<Entry> dirs = new ArrayList<>();
+        final ArrayList<Integer> positions = new ArrayList<>();
+        for (int i = 0; i < list.size(); i++) {
+            Entry entry = list.get(i);
+            if (entry.kind == Entry.Kind.REMOTE && entry.dir && entry.childCount < 0) {
+                dirs.add(entry);
+                positions.add(i);
+            }
+        }
+        if (dirs.isEmpty()) return;
+
+        try {
+            remoteCounter.execute(() -> {
+                int consecutiveErrors = 0;
+                for (int i = 0; i < dirs.size(); i++) {
+                    if (generation != loadGeneration || !isAdded()) return;
+                    if (transfer != null && transfer.isActive()) return;
+                    final Entry entry = dirs.get(i);
+                    final int pos = positions.get(i);
+                    final String cacheKey = remoteCountCacheKey(entry, hidden);
+                    Integer cached = remoteChildCountCache.get(cacheKey);
+                    int count;
+                    if (cached != null) {
+                        count = cached;
+                    }
+                    else {
+                        try {
+                            List<NetDrives.Item> children = netDrives.list(entry.server, entry.path);
+                            if (generation != loadGeneration || !isAdded()) return;
+                            if (hidden) count = children.size();
+                            else {
+                                count = 0;
+                                for (NetDrives.Item item : children) {
+                                    if (!item.name.startsWith(".")) count++;
+                                }
+                            }
+                            remoteChildCountCache.put(cacheKey, count);
+                            consecutiveErrors = 0;
+                        }
+                        catch (NetDrives.NetException e) {
+                            consecutiveErrors++;
+                            if (consecutiveErrors >= 3) return;
+                            continue;
+                        }
+                    }
+                    final int finalCount = count;
+                    activity.runOnUiThread(() -> {
+                        if (generation != loadGeneration || !isAdded()) return;
+                        entry.childCount = finalCount;
+                        if (pos < adapter.getItemCount()) adapter.notifyItemChanged(pos, PAYLOAD_COUNT);
+                    });
+                }
+            });
+        }
+        catch (RejectedExecutionException ignored) {
+            // Fragment is closing.
+        }
     }
 
     private static int countChildren(File dir, boolean hidden) {
@@ -1771,6 +1856,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             runOnUi(() -> {
                 preloaderDialog.close();
                 if (message != null) ContentDialog.alert(context, getString(R.string.files_network_error, message), null);
+                remoteChildCountCache.clear();
                 refreshContent();
             });
         });
@@ -2205,11 +2291,13 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 }
             }
 
+            final boolean hadNetCopies = !netCopies.isEmpty();
             final String message = error;
             endLongOperation();
             runOnUi(() -> {
                 if (task.canceled) AppUtils.showToast(context, R.string.files_canceled);
                 else if (message != null) ContentDialog.alert(context, message, null);
+                if (hadNetCopies) remoteChildCountCache.clear();
                 refreshContent();
             });
         });
@@ -2265,8 +2353,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             preloaderDialog.show(R.string.removing_files);
             worker.execute(() -> {
                 String error = null;
+                boolean hadRemote = false;
                 for (Entry entry : targets) {
                     if (entry.isRemote()) {
+                        hadRemote = true;
                         try {
                             netDrives.delete(entry.server, entry.path, entry.dir);
                         }
@@ -2278,10 +2368,12 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                         error = getString(R.string.files_operation_failed) + ": " + entry.name;
                     }
                 }
+                final boolean clearRemoteCache = hadRemote;
                 final String text = error;
                 runOnUi(() -> {
                     preloaderDialog.close();
                     if (text != null) ContentDialog.alert(context, text, null);
+                    if (clearRemoteCache) remoteChildCountCache.clear();
                     refreshContent();
                 });
             });
@@ -2468,9 +2560,17 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
         @Override
         public void onBindViewHolder(@NonNull ViewHolder holder, int position, @NonNull List<Object> payloads) {
-            if (!payloads.isEmpty() && payloads.contains(PAYLOAD_SELECTION)) {
-                bindSelection(holder, data.get(position));
-                return;
+            if (!payloads.isEmpty()) {
+                boolean handled = false;
+                if (payloads.contains(PAYLOAD_SELECTION)) {
+                    bindSelection(holder, data.get(position));
+                    handled = true;
+                }
+                if (payloads.contains(PAYLOAD_COUNT)) {
+                    bindSubtitle(holder, data.get(position));
+                    handled = true;
+                }
+                if (handled) return;
             }
             onBindViewHolder(holder, position);
         }
@@ -2481,12 +2581,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             if (holder.check != null) holder.check.setVisibility(selected ? View.VISIBLE : View.GONE);
         }
 
-        @Override
-        public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
-            final Entry entry = data.get(position);
-            holder.imageView.setImageResource(getIconFor(entry));
-            bindFileIcon(holder.imageView, entry);
-            holder.title.setText(getTitle(entry));
+        private void bindSubtitle(ViewHolder holder, Entry entry) {
             String info = getInfo(entry);
             holder.subtitle.setText(info);
             if (holder.date != null) {
@@ -2494,6 +2589,15 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 holder.subtitle.setVisibility(View.VISIBLE);
             }
             else holder.subtitle.setVisibility(info.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
+            final Entry entry = data.get(position);
+            holder.imageView.setImageResource(getIconFor(entry));
+            bindFileIcon(holder.imageView, entry);
+            holder.title.setText(getTitle(entry));
+            bindSubtitle(holder, entry);
 
             View.OnClickListener click = (v) -> {
                 int pos = holder.getBindingAdapterPosition();
