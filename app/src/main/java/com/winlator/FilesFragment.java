@@ -490,7 +490,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                     else openRecent(key);
                 });
                 item.setOnLongClickListener((v) -> {
-                    PopupMenu popup = new PopupMenu(requireContext(), v);
+                    PopupMenu popup = new PopupMenu(requireContext(), v, Gravity.END);
                     popup.getMenu().add(0, 1, 0, R.string.files_add_bookmark);
                     popup.setOnMenuItemClickListener((menuItem) -> {
                         addBookmarkKey(key);
@@ -621,7 +621,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                     saveBookmarkOrder(visibleKeys);
                 }
                 else if (showMenuIfStatic && isAdded()) {
-                    PopupMenu popup = new PopupMenu(requireContext(), item);
+                    PopupMenu popup = new PopupMenu(requireContext(), item, Gravity.END);
                     popup.getMenu().add(0, 1, 0, R.string.files_remove_bookmark);
                     popup.setOnMenuItemClickListener((menuItem) -> {
                         removeBookmark(key);
@@ -1939,6 +1939,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private void addExtractItems(Menu menu, Entry archive) {
         String base = SevenZip.getBaseName(new File(archive.name));
         if (archive.isRemote()) {
+            if (!archive.remoteParent().isEmpty()) {
+                menu.add(0, MENU_EXTRACT_HERE, 0, R.string.files_extract_here);
+                menu.add(0, MENU_EXTRACT_FOLDER, 0, getString(R.string.files_extract_to_folder, base));
+            }
             menu.add(0, MENU_EXTRACT_DOWNLOADS, 0, getString(R.string.files_extract_to_downloads, base));
         }
         else {
@@ -1950,10 +1954,12 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
     private boolean onExtractItem(int itemId, Entry archive) {
         if (itemId == MENU_EXTRACT_HERE) {
-            extract(archive.file, archive.file.getParentFile(), false, null);
+            if (archive.isRemote()) extractRemoteHere(archive, false);
+            else extract(archive.file, archive.file.getParentFile(), false, null);
         }
         else if (itemId == MENU_EXTRACT_FOLDER) {
-            extract(archive.file, new File(archive.file.getParentFile(), SevenZip.getBaseName(archive.file)), true, null);
+            if (archive.isRemote()) extractRemoteHere(archive, true);
+            else extract(archive.file, new File(archive.file.getParentFile(), SevenZip.getBaseName(archive.file)), true, null);
         }
         else if (itemId == MENU_EXTRACT_DOWNLOADS) {
             extractRemote(archive, Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS));
@@ -2174,19 +2180,25 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     // ---- 7-Zip: extract / compress ----
 
     private void extract(final File archive, final File outDir, final boolean toNewFolder, final Runnable afterwards) {
+        extract(archive, outDir, toNewFolder, false, (ok) -> {
+            if (afterwards != null) afterwards.run();
+        });
+    }
+
+    private void extract(final File archive, final File outDir, final boolean toNewFolder, final boolean quietSuccess, final Callback<Boolean> onDone) {
         final Context context = getContext();
         preloaderDialog.show(R.string.loading);
         worker.execute(() -> {
             boolean needsPassword = SevenZip.needsPassword(context, archive);
             runOnUi(() -> {
                 preloaderDialog.close();
-                if (needsPassword) askPasswordAndExtract(archive, outDir, toNewFolder, afterwards);
-                else runExtract(archive, outDir, toNewFolder, null, afterwards);
+                if (needsPassword) askPasswordAndExtract(archive, outDir, toNewFolder, quietSuccess, onDone);
+                else runExtract(archive, outDir, toNewFolder, null, quietSuccess, onDone);
             });
         });
     }
 
-    private void askPasswordAndExtract(File archive, File outDir, boolean toNewFolder, Runnable afterwards) {
+    private void askPasswordAndExtract(File archive, File outDir, boolean toNewFolder, boolean quietSuccess, Callback<Boolean> onDone) {
         final ContentDialog dialog = new ContentDialog(getContext());
         dialog.setTitle(R.string.files_password);
         final EditText editText = dialog.findViewById(R.id.EditText);
@@ -2195,23 +2207,26 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         final boolean[] confirmed = {false};
         dialog.setOnConfirmCallback(() -> {
             confirmed[0] = true;
-            runExtract(archive, outDir, toNewFolder, editText.getText().toString(), afterwards);
+            runExtract(archive, outDir, toNewFolder, editText.getText().toString(), quietSuccess, onDone);
         });
         dialog.setOnDismissListener((d) -> {
-            if (!confirmed[0] && afterwards != null) afterwards.run();
+            if (!confirmed[0] && onDone != null) onDone.call(false);
         });
         dialog.show();
     }
 
-    private void runExtract(final File archive, final File outDir, final boolean toNewFolder, final String password, final Runnable afterwards) {
+    private void runExtract(final File archive, final File outDir, final boolean toNewFolder, final String password, final boolean quietSuccess, final Callback<Boolean> onDone) {
         final Context context = getContext();
         if (!outDir.isDirectory() && !outDir.mkdirs()) {
             AppUtils.showToast(context, R.string.files_operation_failed);
-            if (afterwards != null) afterwards.run();
+            if (onDone != null) onDone.call(false);
             return;
         }
         final SevenZip.Task task = new SevenZip.Task();
-        if (!beginLongOperation(R.string.files_extracting, task::cancel)) return;
+        if (!beginLongOperation(R.string.files_extracting, task::cancel)) {
+            if (onDone != null) onDone.call(false);
+            return;
+        }
         worker.execute(() -> {
             transfer.setPaths(displayPath(archive), displayPath(outDir));
             SevenZip.Result result = SevenZip.extract(context, archive, outDir, password, toNewFolder, task,
@@ -2220,14 +2235,17 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             runOnUi(() -> {
                 if (result.isWrongPassword() && !result.canceled) {
                     AppUtils.showToast(context, R.string.files_wrong_password);
-                    askPasswordAndExtract(archive, outDir, toNewFolder, afterwards);
+                    askPasswordAndExtract(archive, outDir, toNewFolder, quietSuccess, onDone);
                     return;
                 }
-                if (afterwards != null) afterwards.run();
+                boolean ok = !result.canceled && result.isSuccess();
                 if (result.canceled) AppUtils.showToast(context, R.string.files_canceled);
-                else if (result.isSuccess()) AppUtils.showToast(context, getString(R.string.files_extracted_to, outDir.getPath()));
+                else if (result.isSuccess()) {
+                    if (!quietSuccess) AppUtils.showToast(context, getString(R.string.files_extracted_to, outDir.getPath()));
+                }
                 else showErrors(result);
-                refreshContent();
+                if (onDone != null) onDone.call(ok);
+                if (!quietSuccess || !ok) refreshContent();
             });
         });
     }
@@ -2301,6 +2319,124 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 }
                 File local = new File(tmp, archive.name);
                 extract(local, new File(destParent, SevenZip.getBaseName(local)), true, cleanup);
+            });
+        });
+    }
+
+    /** Downloads a remote archive to app cache, extracts it locally, then uploads the extracted files back to the remote folder. */
+    private void extractRemoteHere(final Entry archive, final boolean toFolder) {
+        final Context context = getContext();
+        if (context == null) return;
+        final List<Entry> volumes = getVolumes(archive);
+        final File stage = new File(context.getCacheDir(), "remote-extract-" + System.currentTimeMillis());
+        final File dlDir = new File(stage, "dl");
+        final File outDir = new File(stage, "out");
+        final CopyTask task = new CopyTask();
+        if (!beginLongOperation(R.string.files_downloading, task::cancel)) return;
+        worker.execute(() -> {
+            String error = null;
+            if (!dlDir.mkdirs() || !outDir.mkdirs()) error = getString(R.string.files_operation_failed);
+            long total = 0;
+            for (Entry v : volumes) total += v.size;
+            final long totalBytes = total;
+            long done = 0;
+            for (int i = 0; i < volumes.size() && error == null && !task.canceled; i++) {
+                Entry v = volumes.get(i);
+                final long before = done;
+                task.job = new NetDrives.Job();
+                try {
+                    transfer.setPaths(displayPath(v), dlDir.getPath() + "/" + v.name);
+                    transfer.setFiles(i, volumes.size());
+                    netDrives.copy(NetDrives.serverFs(v.server, v.remoteParent()), NetDrives.localFs(dlDir), v.name, false, false, task.job,
+                        (bytes, all, files, allFiles) -> transfer.setBytes(before + bytes, totalBytes));
+                }
+                catch (NetDrives.NetException e) {
+                    if (!task.canceled) error = e.getMessage();
+                }
+                done += v.size;
+            }
+            final String message = error;
+            endLongOperation();
+            runOnUi(() -> {
+                if (task.canceled || message != null) {
+                    Executors.newSingleThreadExecutor().execute(() -> FileUtils.delete(stage));
+                    if (task.canceled) AppUtils.showToast(context, R.string.files_canceled);
+                    else ContentDialog.alert(context, getString(R.string.files_network_error, message), null);
+                    return;
+                }
+                File local = new File(dlDir, archive.name);
+                File extractTarget = toFolder ? new File(outDir, SevenZip.getBaseName(local)) : outDir;
+                extract(local, extractTarget, toFolder, true, (ok) -> {
+                    if (!ok) {
+                        Executors.newSingleThreadExecutor().execute(() -> FileUtils.delete(stage));
+                        return;
+                    }
+                    uploadExtractedToRemote(archive, dlDir, outDir, stage, toFolder ? SevenZip.getBaseName(local) : null);
+                });
+            });
+        });
+    }
+
+    private void uploadExtractedToRemote(final Entry archive, final File dlDir, final File outDir, final File stage, final String subFolderName) {
+        final Context context = getContext();
+        final CopyTask task = new CopyTask();
+        if (!beginLongOperation(R.string.files_copying, task::cancel)) {
+            Executors.newSingleThreadExecutor().execute(() -> FileUtils.delete(stage));
+            return;
+        }
+        worker.execute(() -> {
+            FileUtils.delete(dlDir);
+            File[] children = outDir.listFiles();
+            String error = null;
+            if (children != null && children.length > 0) {
+                long[] totals = new long[3];
+                for (File child : children) measure(child, totals);
+                final long totalBytes = totals[0];
+                final long totalFiles = totals[1];
+                transfer.setFiles(0, totalFiles);
+                transfer.setBytes(0, totalBytes);
+
+                String dstFs = NetDrives.serverFs(archive.server, archive.remoteParent());
+                String srcFs = NetDrives.localFs(outDir);
+                long bytesDone = 0, filesDone = 0;
+                for (int i = 0; i < children.length && error == null && !task.canceled; i++) {
+                    File child = children[i];
+                    long[] itemTotals = new long[3];
+                    measure(child, itemTotals);
+                    final long baseBytes = bytesDone;
+                    final long baseFiles = filesDone;
+                    task.job = new NetDrives.Job();
+                    try {
+                        String remoteDest = archive.server.name + "/" + NetDrives.join(archive.remoteParent(), child.getName());
+                        transfer.setPaths(child.getName(), remoteDest);
+                        netDrives.copy(srcFs, dstFs, child.getName(), child.isDirectory(), false, task.job, (bytes, all, files, allFiles) -> {
+                            transfer.setFiles(Math.min(totalFiles, baseFiles + files), totalFiles);
+                            transfer.setBytes(Math.min(totalBytes, baseBytes + bytes), totalBytes);
+                        });
+                        bytesDone += itemTotals[0];
+                        filesDone += itemTotals[1];
+                        transfer.setFiles(Math.min(totalFiles, filesDone), totalFiles);
+                        transfer.setBytes(Math.min(totalBytes, bytesDone), totalBytes);
+                    }
+                    catch (NetDrives.NetException e) {
+                        if (!task.canceled) error = e.getMessage();
+                    }
+                }
+            }
+            FileUtils.delete(stage);
+            final String message = error;
+            endLongOperation();
+            runOnUi(() -> {
+                if (task.canceled) AppUtils.showToast(context, R.string.files_canceled);
+                else if (message != null) ContentDialog.alert(context, getString(R.string.files_network_error, message), null);
+                else {
+                    String dest = archive.server.name + "/" + (subFolderName != null
+                        ? NetDrives.join(archive.remoteParent(), subFolderName)
+                        : archive.remoteParent());
+                    AppUtils.showToast(context, getString(R.string.files_extracted_to, dest));
+                }
+                remoteChildCountCache.clear();
+                refreshContent();
             });
         });
     }
