@@ -2551,6 +2551,9 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                             transfer.setBytes(bytes, all);
                         }
                     });
+                    if (move && source.isLocal() && source.dir && source.file != null) {
+                        deleteEmptyDirs(source.file);
+                    }
                     if (useKnownTotals) {
                         bytesDone[0] += itemBytes[i];
                         filesDone[0] += itemFiles[i];
@@ -2576,6 +2579,19 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 refreshContent();
             });
         });
+    }
+
+    /** Removes empty subdirectories bottom-up and deletes dir itself only if empty. */
+    private static void deleteEmptyDirs(File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        File[] children = dir.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                if (child.isDirectory()) deleteEmptyDirs(child);
+            }
+        }
+        String[] remaining = dir.list();
+        if (remaining != null && remaining.length == 0) dir.delete();
     }
 
     /** done: [0] bytes copied, [1] total bytes, [2] files copied, [3] total files. */

@@ -386,6 +386,7 @@ public final class NetDrives {
             if (isDir) {
                 runJob("sync/move", new JSONObject().put("srcFs", serverFs(server, path)).put("dstFs", serverFs(server, newPath))
                     .put("createEmptySrcDirs", true).put("deleteEmptySrcDirs", true), job, null);
+                removeEmptyDirTree(serverFs(server, path), fs, path);
             }
             else {
                 call("operations/movefile", new JSONObject().put("srcFs", fs).put("srcRemote", path)
@@ -440,9 +441,27 @@ public final class NetDrives {
                 body.put("srcFs", srcDirFs).put("srcRemote", name).put("dstFs", dstDirFs).put("dstRemote", name);
             }
             runJob(method, body, job, listener);
+            if (isDir && move) {
+                // rclone sync/move with deleteEmptySrcDirs removes empty subdirectories inside srcFs,
+                // but leaves the root srcFs folder itself behind; remove it if empty.
+                removeEmptyDirTree(joinFs(srcDirFs, name), srcDirFs, name);
+            }
         }
         catch (JSONException e) {
             throw new NetException(e.toString());
+        }
+    }
+
+    /** Safely removes a directory tree only if it contains no remaining files (never deletes files). */
+    private void removeEmptyDirTree(String fullFs, String parentFs, String remoteName) {
+        try {
+            call("operations/rmdirs", new JSONObject().put("fs", fullFs).put("leaveRoot", false));
+        }
+        catch (NetException | JSONException ignored) {
+            try {
+                call("operations/rmdir", new JSONObject().put("fs", parentFs).put("remote", remoteName));
+            }
+            catch (NetException | JSONException ignored2) {}
         }
     }
 
