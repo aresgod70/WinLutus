@@ -1,6 +1,7 @@
 package com.winlator.contentdialog;
 
 import android.graphics.Bitmap;
+import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.Button;
@@ -16,11 +17,14 @@ import com.winlator.XServerDisplayActivity;
 import com.winlator.core.ImageUtils;
 import com.winlator.core.UnitUtils;
 import com.winlator.renderer.GLRenderer;
+import com.winlator.renderer.GPUImage;
+import com.winlator.renderer.Texture;
 import com.winlator.xserver.Drawable;
 import com.winlator.xserver.Window;
 import com.winlator.xserver.XLock;
 import com.winlator.xserver.XServer;
 
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 
 public class ActiveWindowsDialog extends ContentDialog {
@@ -128,8 +132,37 @@ public class ActiveWindowsDialog extends ContentDialog {
 
         try (XLock lock = xServer.lock(XServer.Lockable.WINDOW_MANAGER, XServer.Lockable.DRAWABLE_MANAGER)) {
             collectActiveWindows(xServer.windowManager.rootWindow, result);
+            logWindowTree(xServer.windowManager.rootWindow, 0);
         }
 
         return result;
+    }
+
+    /* Debug aid: logs every X window with its state and the color of its left edge, for
+     * finding which window shows unexpected content (logcat tag WinLutusWindows) */
+    private static void logWindowTree(Window window, int depth) {
+        Drawable content = window.getContent();
+        String info = "";
+        if (content != null) {
+            Texture texture = content.getTexture();
+            info = " content "+content.width+"x"+content.height+" texture "+(texture != null ? texture.getClass().getSimpleName() : "null")+
+                " awaiting "+content.isAwaitingFirstPresent()+" offscreen "+content.isOffscreenStorage()+
+                " left "+samplePixel(content, Math.min(8, content.width - 1), content.height / 2)+
+                " center "+samplePixel(content, content.width / 2, content.height / 2);
+        }
+        Log.i("WinLutusWindows", "                ".substring(0, Math.min(16, depth * 2))+String.format("0x%x", window.id)+
+            " '"+window.getName()+"' class '"+window.getClassName()+"' "+window.getX()+","+window.getY()+" "+window.getWidth()+"x"+window.getHeight()+
+            " mapped "+window.attributes.isMapped()+" viewable "+window.attributes.isViewable()+" surface "+window.isSurface()+info);
+        for (Window child : window.getChildren()) logWindowTree(child, depth + 1);
+    }
+
+    private static String samplePixel(Drawable content, int x, int y) {
+        ByteBuffer data = content.getData();
+        if (data == null || x < 0 || y < 0) return "-";
+        Texture texture = content.getTexture();
+        int stride = texture instanceof GPUImage ? ((GPUImage)texture).getStride() : content.width;
+        int index = (y * stride + x) * 4;
+        if (index + 4 > data.capacity()) return "-";
+        return String.format("%08x", data.getInt(index));
     }
 }
