@@ -9,7 +9,7 @@
         app:showAsAction="always" />
 
     <item
-        android:icon="@drawable/icon_action_bar_list"
+        android:icon="@drawable/files_view_list"
         android:id="@+id/menu_item_view_style"
         android:title="@string/view_style"
         app:showAsAction="ifRoom" />
