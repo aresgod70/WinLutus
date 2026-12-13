@@ -1717,11 +1717,26 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         }
     }
 
-    /** An APK on a share is copied to the app cache (replacing the previous one) and installed from there. */
+    /**
+     * An APK on a share is copied to the app cache and installed from there.
+     * Reuses the cached copy when the remote path, size, and modified timestamp are unchanged.
+     */
     private void downloadAndInstall(final Entry apk) {
         final Context context = getContext();
         if (context == null) return;
         final File dir = new File(context.getCacheDir(), "apk-install");
+        final File local = new File(dir, apk.name);
+        final File metaFile = new File(dir, ".meta");
+        final String expectedSig = apk.key() + "\n" + apk.size + "\n" + apk.modified;
+
+        if (apk.size > 0 && apk.modified > 0 && local.isFile() && local.length() == apk.size && metaFile.isFile()) {
+            String cachedSig = FileUtils.readString(metaFile);
+            if (expectedSig.equals(cachedSig)) {
+                installApk(local);
+                return;
+            }
+        }
+
         final CopyTask task = new CopyTask();
         if (!beginLongOperation(R.string.files_downloading, task::cancel)) return;
         worker.execute(() -> {
@@ -1739,10 +1754,15 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                     if (!task.canceled) error = e.getMessage();
                 }
             }
+            if (!task.canceled && error == null && local.isFile() && apk.size > 0 && apk.modified > 0 && local.length() == apk.size) {
+                FileUtils.writeString(metaFile, expectedSig);
+            }
+            else if (task.canceled || error != null) {
+                FileUtils.delete(metaFile);
+            }
             final String message = error;
             endLongOperation();
             runOnUi(() -> {
-                File local = new File(dir, apk.name);
                 if (task.canceled) AppUtils.showToast(context, R.string.files_canceled);
                 else if (message != null) ContentDialog.alert(context, getString(R.string.files_network_error, message), null);
                 else if (!local.isFile()) AppUtils.showToast(context, R.string.files_operation_failed);
