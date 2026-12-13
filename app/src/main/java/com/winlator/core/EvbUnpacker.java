@@ -54,12 +54,19 @@ public class EvbUnpacker {
         public final long offset;
         public final long originalSize;
         public final long storedSize;
+        /** An empty folder: games expect folders such as Save to be there. */
+        public final boolean directory;
 
         FileEntry(String path, long offset, long originalSize, long storedSize) {
+            this(path, offset, originalSize, storedSize, false);
+        }
+
+        FileEntry(String path, long offset, long originalSize, long storedSize, boolean directory) {
             this.path = path;
             this.offset = offset;
             this.originalSize = originalSize;
             this.storedSize = storedSize;
+            this.directory = directory;
         }
     }
 
@@ -185,6 +192,7 @@ public class EvbUnpacker {
                 List<FileEntry> entries = readEntries(raf);
                 if (entries == null || entries.isEmpty()) continue;
                 for (FileEntry e : entries) {
+                    if (e.directory) continue;
                     String lower = e.path.toLowerCase(Locale.ENGLISH);
                     byLower.put(lower, e);
                     fileOwners.put(lower, evbFile);
@@ -286,7 +294,10 @@ public class EvbUnpacker {
                         continue;
                     }
 
-                    if (!target.exists()) {
+                    if (entry.directory) {
+                        if (!target.isDirectory()) target.mkdirs();
+                    }
+                    else if (!target.exists()) {
                         File parent = target.getParentFile();
                         if (parent != null && !parent.isDirectory()) parent.mkdirs();
                         extractEntry(raf, entry, target, ioBuf);
@@ -582,6 +593,9 @@ public class EvbUnpacker {
             }
         }
         else if (node.type == NODE_TYPE_FOLDER) {
+            if (node.objectsCount == 0 && !path.isEmpty()) {
+                out.add(new FileEntry(path, 0, 0, 0, true));
+            }
             for (int i = 0; i < node.objectsCount && cursor[0] < nodes.size(); i++) {
                 collectEntries(nodes, cursor, path, out, fileLength);
             }
