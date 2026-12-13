@@ -104,6 +104,18 @@ public abstract class BaseFileManagerFragment<T> extends Fragment {
         refreshContent();
     }
 
+    @Override
+    public void onDestroyView() {
+        if (preloaderDialog != null) preloaderDialog.close();
+        super.onDestroyView();
+    }
+
+    @Override
+    public void onDestroy() {
+        if (preloaderDialog != null) preloaderDialog.close();
+        super.onDestroy();
+    }
+
     public void setViewStyle(ViewStyle viewStyle) {
         this.viewStyle = viewStyle;
         viewStyleNeedsUpdate = true;

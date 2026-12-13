@@ -567,23 +567,30 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         if (allGames.isEmpty()) preloaderDialog.show(R.string.loading);
         Executors.newSingleThreadExecutor().execute(() -> {
             ArrayList<NativeGameEntry> merged = new ArrayList<>();
-            for (Shortcut shortcut : manager.loadShortcuts(folder != null ? folder.shortcut : null)) {
-                merged.add(new NativeGameEntry(shortcut));
+            try {
+                for (Shortcut shortcut : manager.loadShortcuts(folder != null ? folder.shortcut : null)) {
+                    merged.add(new NativeGameEntry(shortcut));
+                }
+                // Native games live at the top level only; Wine folders hold shortcuts.
+                if (folder == null) {
+                    for (Html5Game game : Html5Game.loadAll(context)) merged.add(new NativeGameEntry(game));
+                    for (MkxpGame game : MkxpGame.loadAll(context)) merged.add(new NativeGameEntry(game));
+                    for (KrkrGame game : KrkrGame.loadAll(context)) merged.add(new NativeGameEntry(game));
+                    for (ExternalRuntimeGame game : ExternalRuntimeGame.loadAll(context)) merged.add(new NativeGameEntry(game));
+                }
+                merged.sort((a, b) -> {
+                    int value = Boolean.compare(b.isFolder(), a.isFolder());
+                    return value != 0 ? value : a.getName().compareToIgnoreCase(b.getName());
+                });
             }
-            // Native games live at the top level only; Wine folders hold shortcuts.
-            if (folder == null) {
-                for (Html5Game game : Html5Game.loadAll(context)) merged.add(new NativeGameEntry(game));
-                for (MkxpGame game : MkxpGame.loadAll(context)) merged.add(new NativeGameEntry(game));
-                for (KrkrGame game : KrkrGame.loadAll(context)) merged.add(new NativeGameEntry(game));
-                for (ExternalRuntimeGame game : ExternalRuntimeGame.loadAll(context)) merged.add(new NativeGameEntry(game));
-            }
-            merged.sort((a, b) -> {
-                int value = Boolean.compare(b.isFolder(), a.isFolder());
-                return value != 0 ? value : a.getName().compareToIgnoreCase(b.getName());
-            });
+            catch (Throwable ignored) {}
 
             activity.runOnUiThread(() -> {
-                if (generation != loadGeneration || !isAdded()) return;
+                if (!isAdded()) {
+                    if (preloaderDialog != null) preloaderDialog.close();
+                    return;
+                }
+                if (generation != loadGeneration) return;
                 allGames = merged;
                 HashSet<String> keys = new HashSet<>();
                 for (NativeGameEntry game : allGames) keys.add(game.getSelectionKey());
