@@ -485,9 +485,19 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 final String key = recentKeys.get(i);
                 String label = recentLabels.get(i);
                 int slash = label.lastIndexOf('/');
-                addPanelItem(R.drawable.icon_folder_3d, slash >= 0 ? label.substring(slash + 1) : label, label, (v) -> {
+                View item = addPanelItem(R.drawable.icon_folder_3d, slash >= 0 ? label.substring(slash + 1) : label, label, (v) -> {
                     if (key.equals(currentKey)) closeOverlay();
                     else openRecent(key);
+                });
+                item.setOnLongClickListener((v) -> {
+                    PopupMenu popup = new PopupMenu(requireContext(), v);
+                    popup.getMenu().add(0, 1, 0, R.string.files_add_bookmark);
+                    popup.setOnMenuItemClickListener((menuItem) -> {
+                        addBookmarkKey(key);
+                        return true;
+                    });
+                    popup.show();
+                    return true;
                 });
             }
         }
@@ -761,7 +771,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private void addBookmark(Entry entry) {
-        String key = recentKey(entry);
+        addBookmarkKey(recentKey(entry));
+    }
+
+    private void addBookmarkKey(String key) {
         if (key == null) return;
         ArrayList<String> keys = loadKeys(PREF_BOOKMARKS);
         if (!keys.contains(key)) {
@@ -2484,6 +2497,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 }
                 measuredBytes += itemBytes[i];
                 measuredFiles += itemFiles[i];
+                if (hasKnownTotals && !task.canceled) {
+                    transfer.setFiles(0, measuredFiles);
+                    transfer.setBytes(0, measuredBytes);
+                }
             }
 
             final boolean useKnownTotals = hasKnownTotals && !task.canceled;
