@@ -2454,7 +2454,47 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             }
 
             String dstFs = localDir != null ? NetDrives.localFs(localDir) : NetDrives.serverFs(location.server, location.path);
-            final long[] filesDone = {0}, filesSeen = {0};
+            final long[] itemBytes = new long[netCopies.size()];
+            final long[] itemFiles = new long[netCopies.size()];
+            long measuredBytes = 0, measuredFiles = 0;
+            boolean hasKnownTotals = !netCopies.isEmpty();
+            for (int i = 0; i < netCopies.size() && error == null && !task.canceled && hasKnownTotals; i++) {
+                Entry source = netCopies.get(i);
+                if (source.isLocal()) {
+                    long[] m = new long[3];
+                    measure(source.file, m);
+                    itemBytes[i] = m[0];
+                    itemFiles[i] = m[1];
+                }
+                else if (!source.dir) {
+                    itemBytes[i] = Math.max(0, source.size);
+                    itemFiles[i] = 1;
+                }
+                else {
+                    transfer.setPaths(displayPath(source), displayPath(location) + "/" + source.name);
+                    task.job = new NetDrives.Job();
+                    try {
+                        NetDrives.SizeInfo info = netDrives.size(source.server, source.path, task.job);
+                        itemBytes[i] = Math.max(0, info.bytes);
+                        itemFiles[i] = Math.max(0, info.count);
+                    }
+                    catch (NetDrives.NetException e) {
+                        if (!task.canceled) hasKnownTotals = false;
+                    }
+                }
+                measuredBytes += itemBytes[i];
+                measuredFiles += itemFiles[i];
+            }
+
+            final boolean useKnownTotals = hasKnownTotals && !task.canceled;
+            final long totalNetBytes = measuredBytes;
+            final long totalNetFiles = measuredFiles;
+            if (useKnownTotals) {
+                transfer.setFiles(0, totalNetFiles);
+                transfer.setBytes(0, totalNetBytes);
+            }
+
+            final long[] bytesDone = {0}, filesDone = {0}, filesSeen = {0};
             for (int i = 0; i < netCopies.size() && error == null && !task.canceled; i++) {
                 Entry source = netCopies.get(i);
                 String srcFs = source.isLocal() ? NetDrives.localFs(source.file.getParentFile())
@@ -2463,16 +2503,33 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 task.job = new NetDrives.Job();
                 try {
                     transfer.setPaths(displayPath(source), displayPath(location) + "/" + source.name);
-                    final long base = filesDone[0];
+                    final long baseBytes = bytesDone[0];
+                    final long baseFiles = filesDone[0];
                     filesSeen[0] = 0;
-                    transfer.setFiles(base, base + count - index);
+                    if (!useKnownTotals) transfer.setFiles(baseFiles, baseFiles + count - index);
                     netDrives.copy(srcFs, dstFs, source.name, source.dir, move, task.job, (bytes, all, files, allFiles) -> {
-                        filesSeen[0] = Math.max(1, allFiles);
-                        // Items not started yet count as one file each until rclone lists them.
-                        transfer.setFiles(base + files, base + filesSeen[0] + count - index - 1);
-                        transfer.setBytes(bytes, all);
+                        if (useKnownTotals) {
+                            long overallBytes = totalNetBytes > 0 ? Math.min(totalNetBytes, baseBytes + bytes) : baseBytes + bytes;
+                            long overallFiles = totalNetFiles > 0 ? Math.min(totalNetFiles, baseFiles + files) : baseFiles + files;
+                            transfer.setFiles(overallFiles, totalNetFiles);
+                            transfer.setBytes(overallBytes, totalNetBytes);
+                        }
+                        else {
+                            filesSeen[0] = Math.max(1, allFiles);
+                            // Items not started yet count as one file each until rclone lists them.
+                            transfer.setFiles(baseFiles + files, baseFiles + filesSeen[0] + count - index - 1);
+                            transfer.setBytes(bytes, all);
+                        }
                     });
-                    filesDone[0] += Math.max(1, filesSeen[0]);
+                    if (useKnownTotals) {
+                        bytesDone[0] += itemBytes[i];
+                        filesDone[0] += itemFiles[i];
+                        transfer.setFiles(Math.min(totalNetFiles, filesDone[0]), totalNetFiles);
+                        transfer.setBytes(Math.min(totalNetBytes, bytesDone[0]), totalNetBytes);
+                    }
+                    else {
+                        filesDone[0] += Math.max(1, filesSeen[0]);
+                    }
                 }
                 catch (NetDrives.NetException e) {
                     if (!task.canceled) error = getString(R.string.files_network_error, source.name + ": " + e.getMessage());

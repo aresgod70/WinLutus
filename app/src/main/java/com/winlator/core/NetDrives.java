@@ -397,6 +397,30 @@ public final class NetDrives {
         }
     }
 
+    /** Total file count and byte size of a remote directory. */
+    public static final class SizeInfo {
+        public final long count;
+        public final long bytes;
+
+        SizeInfo(long count, long bytes) {
+            this.count = count;
+            this.bytes = bytes;
+        }
+    }
+
+    /** Counts total files and bytes under a remote directory via rclone operations/size (cancellable via job). */
+    public SizeInfo size(Server server, String path, Job job) throws NetException {
+        try {
+            JSONObject body = new JSONObject().put("fs", serverFs(server, path));
+            JSONObject out = runJob("operations/size", body, job, null);
+            if (out == null) return new SizeInfo(0, 0);
+            return new SizeInfo(out.optLong("count", 0), out.optLong("bytes", 0));
+        }
+        catch (JSONException e) {
+            throw new NetException(e.toString());
+        }
+    }
+
     /**
      * Copies one file or folder from srcDirFs/name to dstDirFs/name (each side a connection string:
      * {@link #serverFs} or {@link #localFs}). Waits for the job, reporting progress.
@@ -427,7 +451,7 @@ public final class NetDrives {
         return dirFs + "/" + name;
     }
 
-    private void runJob(String method, JSONObject body, Job job, ProgressListener listener) throws NetException, JSONException {
+    private JSONObject runJob(String method, JSONObject body, Job job, ProgressListener listener) throws NetException, JSONException {
         body.put("_async", true);
         long jobId = call(method, body).optLong("jobid", -1);
         if (jobId < 0) throw new NetException("rclone did not start " + method);
@@ -461,7 +485,7 @@ public final class NetDrives {
             if (status.optBoolean("finished")) {
                 if (job != null && job.isCanceled()) throw new NetException("canceled");
                 if (!status.optBoolean("success")) throw new NetException(status.optString("error", method + " failed"));
-                return;
+                return status.optJSONObject("output");
             }
         }
     }
