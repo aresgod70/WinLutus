@@ -109,10 +109,13 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Iterator;
 import java.util.concurrent.Executors;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 public class XServerDisplayActivity extends AppCompatActivity {
     private XServerView xServerView;
@@ -240,13 +243,17 @@ public class XServerDisplayActivity extends AppCompatActivity {
                 return;
             }
 
-            boolean needPatchUpdate = container.getExtra("needPatchUpdate").equals("t");
+            // a container also takes the patches again when the ones in the APK changed (new WFM...)
+            String patchesVersion = getPatchesVersion();
+            boolean needPatchUpdate = container.getExtra("needPatchUpdate").equals("t") ||
+                                      !patchesVersion.equals(container.getExtra("patchesVersion"));
             if(needPatchUpdate){
                 Log.d("rootfs_patch", "update patch");
                 TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "rootfs_patches.tzst", rootFS.getRootDir());
                 TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "mpv.tzst", rootFS.getRootDir());
                 TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "imageviewer.tzst", rootFS.getRootDir());
                 container.putExtra("needPatchUpdate", null);
+                container.putExtra("patchesVersion", patchesVersion);
                 container.saveData();
             }
 
@@ -1895,6 +1902,22 @@ public class XServerDisplayActivity extends AppCompatActivity {
             }
             container.putExtra("audioDriver", audioDriver);
             container.saveData();
+        }
+    }
+
+    /* the CRCs of the patch archives in the APK, read from its zip directory: they change with
+     * every new build of the patches even when the app version stays the same */
+    private String getPatchesVersion() {
+        try (ZipFile apk = new ZipFile(getApplicationInfo().sourceDir)) {
+            StringBuilder version = new StringBuilder();
+            for (String name : new String[]{"rootfs_patches.tzst", "mpv.tzst", "imageviewer.tzst"}) {
+                ZipEntry entry = apk.getEntry("assets/"+name);
+                version.append(entry != null ? Long.toHexString(entry.getCrc()) : "-").append(',');
+            }
+            return version.toString();
+        }
+        catch (IOException e) {
+            return "";
         }
     }
 

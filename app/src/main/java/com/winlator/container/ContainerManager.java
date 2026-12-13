@@ -199,7 +199,7 @@ public class ContainerManager {
      * DX wrapper, drivers, ...). A new container gets a fresh prefix from the pattern, so it must not
      * inherit them, otherwise e.g. native Direct3D is never extracted until the setting is toggled. */
     private static final String[] APPLIED_STATE_EXTRAS = {
-        "wincomponents", "dxwrapper", "graphicsDriver", "audioDriver", "desktopTheme", "startupSelection", "openAndroidBrowserFromWine"
+        "wincomponents", "dxwrapper", "graphicsDriver", "audioDriver", "desktopTheme", "startupSelection", "openAndroidBrowserFromWine", "patchesVersion"
     };
 
     public static void removeUniqueVariables(JSONObject containerData) {
