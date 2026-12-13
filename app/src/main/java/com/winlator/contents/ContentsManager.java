@@ -215,6 +215,11 @@ public class ContentsManager {
             }
         }
 
+        if (profile.type == ContentProfile.ContentType.CONTENT_TYPE_WINCOMPONENT && !WinComponentPackage.isValidPackageDir(file)) {
+            callback.onFailed(InstallFailedReason.ERROR_MISSINGFILES, null);
+            return;
+        }
+
         callback.onSucceed(profile);
     }
 

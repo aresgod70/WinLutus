@@ -83,6 +83,9 @@ import com.winlator.winhandler.TaskManagerDialog;
 import com.winlator.winhandler.WinHandler;
 import com.winlator.xconnector.UnixSocketConfig;
 import com.winlator.xenvironment.RootFS;
+import com.winlator.contents.ContentsManager;
+import com.winlator.contents.ContentProfile;
+import com.winlator.contents.WinComponentPackage;
 import com.winlator.xenvironment.XEnvironment;
 import com.winlator.xenvironment.components.ALSAServerComponent;
 import com.winlator.xenvironment.components.GuestProgramLauncherComponent;
@@ -107,6 +110,7 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Iterator;
 import java.util.concurrent.Executors;
 
@@ -1070,6 +1074,8 @@ public class XServerDisplayActivity extends AppCompatActivity {
             containerDataChanged = true;
         }
 
+        if (applyComponentPackages()) containerDataChanged = true;
+
         // written on every start: a shortcut's version must not stick to the container, and the
         // container's version must not stick to the next shortcut
         WineUtils.setWinVersion(container, winVersion);
@@ -1664,6 +1670,36 @@ public class XServerDisplayActivity extends AppCompatActivity {
                 break;
         }
         return true;
+    }
+
+    /* copies the component packages chosen for the container (Contents, type WinComponent) that
+     * were not copied in yet; unchecking a package does not remove it from the prefix */
+    private boolean applyComponentPackages() {
+        List<String> selected = WinComponentPackage.splitList(container.getExtra(WinComponentPackage.EXTRA_SELECTED));
+        List<String> applied = WinComponentPackage.splitList(container.getExtra(WinComponentPackage.EXTRA_APPLIED));
+        ArrayList<String> stillApplied = new ArrayList<>();
+        for (String entry : applied) if (selected.contains(entry)) stillApplied.add(entry);
+
+        boolean changed = stillApplied.size() != applied.size();
+        ContentsManager contentsManager = null;
+        File wineprefix = new File(rootFS.getRootDir(), RootFS.WINEPREFIX);
+
+        for (String entry : selected) {
+            if (stillApplied.contains(entry)) continue;
+            if (contentsManager == null) {
+                contentsManager = new ContentsManager(this);
+                contentsManager.syncContents();
+            }
+            ContentProfile profile = contentsManager.getProfileByEntryName(entry);
+            if (profile == null || profile.type != ContentProfile.ContentType.CONTENT_TYPE_WINCOMPONENT) continue;
+            if (WinComponentPackage.apply(this, profile, wineprefix)) {
+                stillApplied.add(entry);
+                changed = true;
+            }
+        }
+
+        if (changed) container.putExtra(WinComponentPackage.EXTRA_APPLIED, stillApplied.isEmpty() ? null : String.join(",", stillApplied));
+        return changed;
     }
 
     private void extractWinComponentFiles() {

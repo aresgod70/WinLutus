@@ -46,6 +46,7 @@ import com.winlator.contentdialog.ContentDialog;
 import com.winlator.contentdialog.VortekConfigDialog;
 import com.winlator.contents.ContentsManager;
 import com.winlator.contents.ContentProfile;
+import com.winlator.contents.WinComponentPackage;
 import com.winlator.core.AppUtils;
 import com.winlator.core.Callback;
 import com.winlator.container.DXWrapperPicker;
@@ -441,6 +442,7 @@ public class ContainerDetailFragment extends Fragment {
         ((ViewGroup)llTabWinComponents.findViewById(R.id.LLWinComponentsDirectX)).removeAllViews();
         ((ViewGroup)llTabWinComponents.findViewById(R.id.LLWinComponentsGeneral)).removeAllViews();
         createWinComponentsTab(view, container != null ? container.getWinComponents() : Container.DEFAULT_WINCOMPONENTS);
+        createComponentPackagesSection(view, container);
 
         ((LinearLayout)view.findViewById(R.id.LLDrives)).removeAllViews();
         createDrivesTab(view, container);
@@ -481,6 +483,7 @@ public class ContainerDetailFragment extends Fragment {
         container.setAudioDriver(StringUtils.parseIdentifier(sAudioDriver.getSelectedItem()));
         container.setAudioDriverConfig(vAudioDriverConfig.getTag().toString());
         container.setWinComponents(getWinComponents(view));
+        container.putExtra(WinComponentPackage.EXTRA_SELECTED, getComponentPackages(view));
         container.setDrives(getDrives(view));
         container.setWineVersion(sWineVersion.getSelectedItem().toString());
         container.setHUDMode((byte)sHUDMode.getSelectedItemPosition());
@@ -693,6 +696,44 @@ public class ContainerDetailFragment extends Fragment {
             spinner.setTag(name);
             parent.addView(itemView);
         }
+    }
+
+    /* component packages (Contents, type WinComponent) are copied into the container at its next start */
+    private void createComponentPackagesSection(View view, Container container) {
+        Context context = view.getContext();
+        ViewGroup parent = view.findViewById(R.id.LLWinComponentsPackages);
+        parent.removeAllViews();
+
+        ContentsManager contentsManager = new ContentsManager(context);
+        contentsManager.syncContents();
+        List<String> selected = WinComponentPackage.splitList(container != null ? container.getExtra(WinComponentPackage.EXTRA_SELECTED) : "");
+        List<ContentProfile> profiles = WinComponentPackage.getInstalled(contentsManager);
+
+        if (profiles.isEmpty()) {
+            TextView textView = new TextView(context);
+            textView.setText(R.string.no_component_packages);
+            parent.addView(textView);
+            return;
+        }
+
+        for (ContentProfile profile : profiles) {
+            String entryName = ContentsManager.getEntryName(profile);
+            CheckBox checkBox = new CheckBox(context);
+            checkBox.setText(profile.desc != null && !profile.desc.isEmpty() ? profile.verName+" - "+profile.desc : profile.verName);
+            checkBox.setTag(entryName);
+            checkBox.setChecked(selected.contains(entryName));
+            parent.addView(checkBox);
+        }
+    }
+
+    private static String getComponentPackages(View view) {
+        ViewGroup parent = view.findViewById(R.id.LLWinComponentsPackages);
+        ArrayList<String> entries = new ArrayList<>();
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View child = parent.getChildAt(i);
+            if (child instanceof CheckBox && ((CheckBox)child).isChecked()) entries.add(child.getTag().toString());
+        }
+        return entries.isEmpty() ? null : String.join(",", entries);
     }
 
     private String getDrives(View view) {

@@ -24,7 +24,8 @@ public class ContentProfile {
         CONTENT_TYPE_DXVK("DXVK"),
         CONTENT_TYPE_VKD3D("VKD3D"),
         CONTENT_TYPE_BOX64("Box64"),
-        CONTENT_TYPE_FEX("FEX");
+        CONTENT_TYPE_FEX("FEX"),
+        CONTENT_TYPE_WINCOMPONENT("WinComponent");
 
         final String typeName;
 
