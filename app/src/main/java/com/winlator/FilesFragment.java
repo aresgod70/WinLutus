@@ -476,7 +476,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 final String key = recentKeys.get(i);
                 String label = recentLabels.get(i);
                 int slash = label.lastIndexOf('/');
-                addPanelItem(R.drawable.container_folder, slash >= 0 ? label.substring(slash + 1) : label, label, (v) -> {
+                addPanelItem(R.drawable.icon_folder_3d, slash >= 0 ? label.substring(slash + 1) : label, label, (v) -> {
                     if (key.equals(currentKey)) closeOverlay();
                     else openRecent(key);
                 });
@@ -2334,7 +2334,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             case SERVER: return R.drawable.container_drive;
             default: break;
         }
-        if (entry.dir) return R.drawable.container_folder;
+        if (entry.dir) return R.drawable.icon_folder_3d;
         String ext = FileUtils.getExtension(entry.name).toLowerCase(Locale.ENGLISH);
         if (ext.equals("exe") || ext.equals("bat") || ext.equals("msi")) return R.drawable.container_file_window;
         if (ext.equals("dll")) return R.drawable.container_file_library;

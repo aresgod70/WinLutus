@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+
+    <!-- Back folder shell with top-left tab (based on icon_popup_menu_folder_open) -->
+    <path
+        android:fillColor="#0277BD"
+        android:pathData="M5,11 C5,9.3 6.3,8 8,8 H16.5 C17.6,8 18.6,8.5 19.3,9.3 L21.4,11.8 C21.8,12.2 22.3,12.5 22.9,12.5 H37.5 C39.2,12.5 40.5,13.8 40.5,15.5 V37 C40.5,38.7 39.2,40 37.5,40 H8 C6.3,40 5,38.7 5,37 Z" />
+
+    <!-- Subtle inner shadow inside folder opening -->
+    <path
+        android:fillColor="#01579B"
+        android:fillAlpha="0.55"
+        android:pathData="M7,15.5 H38.5 V38 H7 Z" />
+
+    <!-- Back paper sheet tucked inside -->
+    <path
+        android:fillColor="#DCE8F5"
+        android:pathData="M11,14.2 C11,13.4 11.7,12.8 12.5,12.8 H33.5 C34.3,12.8 35,13.4 35,14.2 V33 H11 Z" />
+
+    <!-- Front crisp white document/file peeking out inside the open folder -->
+    <path
+        android:fillColor="#F5F9FC"
+        android:pathData="M13,16.2 C13,15.4 13.7,14.8 14.5,14.8 H35.5 C36.3,14.8 37,15.4 37,16.2 V35 H13 Z" />
+
+    <!-- Faint document text lines visible on the file inside -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#90CAF9"
+        android:strokeWidth="1.3"
+        android:strokeLineCap="round"
+        android:pathData="M16.5,18.5 H31.5 M16.5,21.5 H28.5" />
+
+    <!-- Translucent slanted 3D front flap (matches icon_popup_menu_folder_open angle) -->
+    <path
+        android:fillColor="#0288D1"
+        android:fillAlpha="0.86"
+        android:pathData="M9.8,19.8 C10.2,18.4 11.5,17.5 13,17.5 H41.5 C43.4,17.5 44.7,19.3 44.2,21.1 L39.8,37.6 C39.4,39 38.1,40 36.6,40 H7.8 C6.1,40 4.9,38.4 5.4,36.8 Z" />
+
+    <!-- Top glossy highlight edge on the slanted front flap for 3D depth -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#4FC3F7"
+        android:strokeAlpha="0.85"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round"
+        android:pathData="M11.6,18.5 H41.5" />
+
+    <!-- Subtle bottom-edge rim shadow for 3D lift -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#01579B"
+        android:strokeAlpha="0.7"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round"
+        android:pathData="M7.8,39.4 H36.6" />
+</vector>
