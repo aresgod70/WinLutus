@@ -1,6 +1,8 @@
 package com.winlator;
 
+import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -64,6 +66,10 @@ public class TextEditorActivity extends AppCompatActivity {
             actionBar.setDisplayHomeAsUpEnabled(true);
             actionBar.setHomeAsUpIndicator(R.drawable.icon_action_bar_back);
         }
+        Drawable navIcon = toolbar.getNavigationIcon();
+        if (navIcon != null) navIcon.setTint(Color.WHITE);
+        Drawable overflowIcon = toolbar.getOverflowIcon();
+        if (overflowIcon != null) overflowIcon.setTint(Color.WHITE);
 
         wrap = getPreferences(MODE_PRIVATE).getBoolean("wrap", true);
         editText = findViewById(R.id.ETText);
