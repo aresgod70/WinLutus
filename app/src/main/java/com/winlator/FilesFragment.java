@@ -874,8 +874,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private String recentLabel(String key) {
         if (key.startsWith("f:")) {
             File dir = new File(key.substring(2));
-            File root = findRoot(dir);
-            return root != null ? getRootLabel(root) + dir.getPath().substring(root.getPath().length()) : dir.getPath();
+            return displayPath(dir);
         }
         int newline = key.indexOf('\n');
         return newline > 2 ? key.substring(2, newline) + "/" + key.substring(newline + 1) : null;
@@ -1290,8 +1289,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             pathBar.addView(separator);
 
             boolean last = i == folderStack.size() - 1;
+            Entry segment = folderStack.get(i);
             TextView part = new TextView(context);
-            part.setText(getTitle(folderStack.get(i)));
+            boolean isInternalRoot = segment.kind == Entry.Kind.STORAGE_ROOT
+                && segment.file != null && segment.file.equals(Environment.getExternalStorageDirectory());
+            part.setText(isInternalRoot ? "/" : getTitle(segment));
             part.setSingleLine(true);
             part.setEllipsize(TextUtils.TruncateAt.MIDDLE);
             part.setMaxWidth((int)(200 * density));
@@ -1598,11 +1600,14 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private String searchParentPath(Entry entry) {
         if (entry.kind == Entry.Kind.REMOTE) {
             String parent = entry.remoteParent();
-            return "/" + (parent.isEmpty() ? "" : parent + "/");
+            return entry.server.name + "/" + (parent.isEmpty() ? "" : parent + "/");
         }
         if (entry.file != null) {
             File parent = entry.file.getParentFile();
-            if (parent != null) return displayPath(parent) + "/";
+            if (parent != null) {
+                String p = displayPath(parent);
+                return p.endsWith("/") ? p : p + "/";
+            }
         }
         return "";
     }
@@ -3172,10 +3177,15 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         current.addOnFinished(() -> current.getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON));
     }
 
-    /** "Internal storage/Download/x" for local files, "server/share/dir" for shares. */
+    /** "/Download/x" for internal storage, "SD card/x" for external roots, "server/share/dir" for shares. */
     private String displayPath(File file) {
         File root = findRoot(file);
-        return root != null ? getRootLabel(root) + file.getPath().substring(root.getPath().length()) : file.getPath();
+        if (root == null) return file.getPath();
+        String rel = file.getPath().substring(root.getPath().length());
+        if (root.equals(Environment.getExternalStorageDirectory())) {
+            return rel.isEmpty() ? "/" : rel;
+        }
+        return getRootLabel(root) + rel;
     }
 
     private String displayPath(Entry entry) {
