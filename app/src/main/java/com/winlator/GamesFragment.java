@@ -113,7 +113,10 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     private EditText etFilter;
     private String filterText = "";
     private String selectedEngineFilter = "";
-    private boolean showMissing = true;
+    private static final int MISSING_SHOW = 0;
+    private static final int MISSING_HIDE = 1;
+    private static final int MISSING_ONLY = 2;
+    private int missingFilterMode = MISSING_SHOW;
     /** Bumped by every refreshContent() so a slower earlier load never overwrites a newer one. */
     private int loadGeneration = 0;
 
@@ -451,7 +454,12 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         }
         viewStyle = ViewStyle.valueOf(preferences.getString("html5_games_view_style", "GRID"));
         selectedEngineFilter = preferences.getString("html5_games_engine_filter", "");
-        showMissing = preferences.getBoolean("html5_games_show_missing", true);
+        if (preferences.contains("html5_games_missing_mode")) {
+            missingFilterMode = preferences.getInt("html5_games_missing_mode", MISSING_SHOW);
+        }
+        else {
+            missingFilterMode = preferences.getBoolean("html5_games_show_missing", true) ? MISSING_SHOW : MISSING_HIDE;
+        }
     }
 
     @Override
@@ -586,14 +594,20 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         });
     }
 
+    private boolean matchesMissingFilter(NativeGameEntry game) {
+        if (missingFilterMode == MISSING_HIDE) return game.exists();
+        if (missingFilterMode == MISSING_ONLY) return !game.exists();
+        return true;
+    }
+
     private void applyFilter() {
-        if (filterText.isEmpty() && selectedEngineFilter.isEmpty() && showMissing) {
+        if (filterText.isEmpty() && selectedEngineFilter.isEmpty() && missingFilterMode == MISSING_SHOW) {
             games = new ArrayList<>(allGames);
         }
         else {
             ArrayList<NativeGameEntry> filtered = new ArrayList<>();
             for (NativeGameEntry game : allGames) {
-                if (!showMissing && !game.exists()) continue;
+                if (!matchesMissingFilter(game)) continue;
                 if (!selectedEngineFilter.isEmpty() && !selectedEngineFilter.equals(game.getEngineFilterKey())) continue;
                 if (filterText.isEmpty()) {
                     filtered.add(game);
@@ -679,7 +693,54 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
 
     private void updateShowMissingMenuTitle(MenuItem menuItem) {
         if (menuItem == null) return;
-        menuItem.setTitle(showMissing ? R.string.native_games_hide_missing : R.string.native_games_show_missing);
+        if (missingFilterMode == MISSING_HIDE) {
+            menuItem.setTitle(getString(R.string.native_games_missing_filter_active, getString(R.string.native_games_hide_missing)));
+        }
+        else if (missingFilterMode == MISSING_ONLY) {
+            menuItem.setTitle(getString(R.string.native_games_missing_filter_active, getString(R.string.native_games_missing_only)));
+        }
+        else {
+            menuItem.setTitle(R.string.native_games_missing_filter);
+        }
+    }
+
+    private void showMissingFilterDialog(final MenuItem menuItem) {
+        final Context context = getContext();
+        if (context == null) return;
+
+        int totalCount = 0, existingCount = 0, missingCount = 0;
+        for (NativeGameEntry game : allGames) {
+            if (!selectedEngineFilter.isEmpty() && !selectedEngineFilter.equals(game.getEngineFilterKey())) continue;
+            totalCount++;
+            if (game.exists()) existingCount++;
+            else missingCount++;
+        }
+
+        final String[] labels = new String[]{
+            getString(R.string.native_games_show_missing) + " (" + totalCount + ")",
+            getString(R.string.native_games_hide_missing) + " (" + existingCount + ")",
+            getString(R.string.native_games_missing_only) + " (" + missingCount + ")"
+        };
+
+        ContentDialog dialog = new ContentDialog(context);
+        dialog.setTitle(R.string.native_games_missing_filter);
+        final ListView listView = dialog.findViewById(R.id.ListView);
+        listView.getLayoutParams().width = AppUtils.getPreferredDialogWidth(context);
+        listView.setChoiceMode(ListView.CHOICE_MODE_SINGLE);
+        listView.setAdapter(new ArrayAdapter<>(context, R.layout.simple_list_item_single_choice, labels));
+        listView.setItemChecked(Math.max(0, Math.min(2, missingFilterMode)), true);
+        listView.setVisibility(View.VISIBLE);
+        dialog.findViewById(R.id.LLBottomBar).setVisibility(View.GONE);
+        listView.setOnItemClickListener((parent, itemView, pos, id) -> {
+            if (pos >= MISSING_SHOW && pos <= MISSING_ONLY) {
+                missingFilterMode = pos;
+                preferences.edit().putInt("html5_games_missing_mode", missingFilterMode).apply();
+                updateShowMissingMenuTitle(menuItem);
+                applyFilter();
+            }
+            dialog.dismiss();
+        });
+        dialog.show();
     }
 
     private void showEngineFilterDialog(final MenuItem menuItem) {
@@ -688,7 +749,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
 
         TreeMap<String, Integer> counts = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         for (NativeGameEntry game : allGames) {
-            if (!showMissing && !game.exists()) continue;
+            if (!matchesMissingFilter(game)) continue;
             String key = game.getEngineFilterKey();
             if (key == null || key.isEmpty()) continue;
             Integer cur = counts.get(key);
@@ -751,10 +812,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             return true;
         }
         else if (itemId == R.id.menu_item_show_missing) {
-            showMissing = !showMissing;
-            preferences.edit().putBoolean("html5_games_show_missing", showMissing).apply();
-            updateShowMissingMenuTitle(menuItem);
-            applyFilter();
+            showMissingFilterDialog(menuItem);
             return true;
         }
         else if (itemId == R.id.menu_item_add_html5_games) {
