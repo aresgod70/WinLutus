@@ -111,6 +111,9 @@ Java_com_winlator_renderer_GPUImage_lockHardwareBuffer(JNIEnv *env, jclass obj,
     AHardwareBuffer_describe(hardwareBuffer, &buffDesc);
 
     jlong size = buffDesc.stride * buffDesc.height * 4;
+    /* a new buffer holds whatever the memory had (e.g. white), and a window shows it where
+     * nothing was drawn yet: start black, like a new window of an X server */
+    if (virtualAddr) memset(virtualAddr, 0, size);
     return (*env)->NewDirectByteBuffer(env, virtualAddr, size);
 }
 
