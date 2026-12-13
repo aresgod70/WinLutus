@@ -8,7 +8,14 @@ import android.text.method.LinkMovementMethod;
 import android.view.View;
 import android.widget.TextView;
 
+import com.winlator.BuildConfig;
 import com.winlator.R;
+import com.winlator.core.FileUtils;
+import com.winlator.core.WineInfo;
+import com.winlator.xenvironment.RootFS;
+import com.winlator.xenvironment.RootFSInstaller;
+
+import java.io.File;
 
 public class AboutDialog extends ContentDialog {
     public AboutDialog(Context context) {
@@ -26,7 +33,8 @@ public class AboutDialog extends ContentDialog {
             tvModifiedBy.setText(Html.fromHtml("AresGod70 (<a href=\"https://github.com/aresgod70\">github.com/aresgod70</a>)", Html.FROM_HTML_MODE_LEGACY));
             tvModifiedBy.setMovementMethod(LinkMovementMethod.getInstance());
 
-            ((TextView)findViewById(R.id.TVAppVersion)).setText(context.getString(R.string.version)+" "+pInfo.versionName);
+            ((TextView)findViewById(R.id.TVAppVersion)).setText(context.getString(R.string.version)+" "+pInfo.versionName+
+                "\nBuild "+BuildConfig.GIT_COMMIT+" ("+BuildConfig.BUILD_DATE+")\n"+getWineBuild(context));
 
             String creditsAndThirdPartyAppsHTML = String.join("<br />",
                 "Original Winlator (<a href=\"https://github.com/brunodev85/winlator\">brunodev85</a>)",
@@ -58,5 +66,18 @@ public class AboutDialog extends ContentDialog {
             tvCreditsAndThirdPartyApps.setMovementMethod(LinkMovementMethod.getInstance());
         }
         catch (PackageManager.NameNotFoundException e) {}
+    }
+
+    /* the built-in Wine: its version, the package version installed in the rootfs and,
+     * when the package has one, the Wine build it was made from */
+    private static String getWineBuild(Context context) {
+        RootFS rootFS = RootFS.find(context);
+        String text = "Wine "+WineInfo.MAIN_WINE_VERSION.version+" (package "+rootFS.getWineVersion()+"/"+RootFSInstaller.WINE_VERSION+")";
+        File buildFile = new File(rootFS.getRootDir(), WineInfo.MAIN_WINE_VERSION.path+"/.build");
+        if (buildFile.isFile()) {
+            String build = FileUtils.readString(buildFile);
+            if (build != null && !build.trim().isEmpty()) text += "\n"+build.trim();
+        }
+        return text;
     }
 }

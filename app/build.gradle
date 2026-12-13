@@ -2,8 +2,24 @@ apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 apply plugin: 'kotlin-parcelize'
 
+def gitCommit = {
+    try {
+        def out = providers.exec {
+            commandLine 'git', 'rev-parse', '--short', 'HEAD'
+            ignoreExitValue true
+        }.standardOutput.asText.get().trim()
+        return out ? out : 'unknown'
+    }
+    catch (Exception e) {
+        return 'unknown'
+    }
+}
+
 android {
     compileSdk 34
+    buildFeatures {
+        buildConfig true
+    }
     namespace 'com.winlator'
     defaultConfig {
         applicationId 'com.winlutus'
@@ -11,6 +27,8 @@ android {
         targetSdkVersion 28
         versionCode 27
         versionName "1.0"
+        buildConfigField "String", "GIT_COMMIT", "\"${gitCommit()}\""
+        buildConfigField "String", "BUILD_DATE", "\"${new Date().format('yyyy-MM-dd HH:mm')}\""
     }
     defaultConfig {
         resConfigs "en", "pt", "ru", "zh"

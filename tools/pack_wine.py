@@ -7,7 +7,9 @@ without the tools for building Windows programs and with the programs in
 bin/ stripped. Afterwards increment RootFSInstaller.WINE_VERSION, so phones
 replace their Wine (the rootfs version stays as it is).
 
-usage: pack_wine.py wine.wcp [assets dir] [--old com.winlator --new com.winlutus]
+usage: pack_wine.py wine.wcp [assets dir] [--old com.winlator --new com.winlutus] [--build TEXT]
+
+--build writes TEXT (e.g. the Wine commit) to opt/x86_64-wine/.build, shown in About.
 """
 import argparse, io, os, subprocess, sys, tarfile, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -36,6 +38,7 @@ def main():
     ap.add_argument('--old', default='com.winlator')
     ap.add_argument('--new', default='com.winlutus')
     ap.add_argument('--level', type=int, default=19)
+    ap.add_argument('--build', help='build description written to .build')
     a = ap.parse_args()
     if len(a.old) != len(a.new):
         sys.exit('old and new package names must have the same length')
@@ -54,6 +57,11 @@ def main():
             folder = tarfile.TarInfo(WINE_DIR.rstrip('/'))
             folder.type, folder.mode, folder.mtime = tarfile.DIRTYPE, 0o755, int(time.time())
             tout.addfile(folder)
+            if a.build:
+                info = (a.build.strip() + '\n').encode()
+                build = tarfile.TarInfo(WINE_DIR + '.build')
+                build.size, build.mode, build.mtime = len(info), 0o644, int(time.time())
+                tout.addfile(build, io.BytesIO(info))
             for e in twcp:
                 # tarfile drops the trailing / of folder names
                 if not (e.name + '/').startswith(WCP_DIRS):
