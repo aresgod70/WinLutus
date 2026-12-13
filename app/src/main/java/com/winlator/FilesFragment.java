@@ -1311,8 +1311,21 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             return true;
         }
         else if (itemId == R.id.menu_item_select_all) {
+            int selectable = 0;
+            int selected = 0;
             for (Entry entry : entries) {
-                if (isSelectable(entry)) selectedKeys.add(entry.key());
+                if (isSelectable(entry)) {
+                    selectable++;
+                    if (selectedKeys.contains(entry.key())) selected++;
+                }
+            }
+            if (selectable > 0 && selected == selectable) {
+                selectedKeys.clear();
+            }
+            else {
+                for (Entry entry : entries) {
+                    if (isSelectable(entry)) selectedKeys.add(entry.key());
+                }
             }
             updateSelection();
             return true;
