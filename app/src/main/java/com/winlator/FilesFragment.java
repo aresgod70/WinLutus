@@ -2078,6 +2078,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     @Override
     public void onResume() {
         super.onResume();
+        if (ImageViewerActivity.consumeDeleted()) {
+            if (searchMode && !activeSearchQuery.isEmpty()) performSearch(activeSearchQuery);
+            else refreshContent();
+        }
         // Back from the "install unknown apps" setting: continue the install if it was allowed.
         Context context = getContext();
         if (pendingInstall != null && context != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || context.getPackageManager().canRequestPackageInstalls())) {
