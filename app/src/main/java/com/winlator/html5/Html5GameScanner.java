@@ -414,7 +414,10 @@ public class Html5GameScanner {
             return true;
         }
         File[] xp3 = dir.listFiles((p, n) -> n.toLowerCase(Locale.ENGLISH).endsWith(".xp3"));
-        return xp3 != null && xp3.length > 0;
+        if (xp3 == null || xp3.length == 0) return false;
+        // some Electron and NW.js games keep an .xp3 file of their own (e.g. a patch marker)
+        return !(new File(dir, "resources/app/package.json").isFile() || new File(dir, "resources/app.asar").isFile() ||
+                 new File(dir, "package.json").isFile() || new File(dir, "package.nw").isFile());
     }
 
     private static boolean looksLikeRgssFolder(File dir) {
