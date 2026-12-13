@@ -26,16 +26,27 @@
             app:layout_behavior="@string/appbar_scrolling_view_behavior"/>
     </LinearLayout>
 
-    <com.google.android.material.navigation.NavigationView
-        android:layout_width="wrap_content"
+    <LinearLayout
+        android:layout_width="280dp"
         android:layout_height="match_parent"
         android:layout_gravity="start"
-        android:id="@+id/NavigationView"
+        android:orientation="vertical"
         android:fitsSystemWindows="true"
         android:paddingTop="30dp"
-        app:headerLayout="@layout/main_menu_header"
-        app:itemIconTint="?attr/colorDrawerIconTint"
-        app:itemTextColor="?attr/colorPrimaryText"
-        android:background="?attr/colorSecondarySurface"
-        app:menu="@menu/main_menu"/>
+        android:background="?attr/colorSecondarySurface">
+
+        <include layout="@layout/main_menu_header" />
+
+        <com.google.android.material.navigation.NavigationView
+            android:id="@+id/NavigationView"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:fitsSystemWindows="false"
+            app:elevation="0dp"
+            app:itemIconTint="?attr/colorDrawerIconTint"
+            app:itemTextColor="?attr/colorPrimaryText"
+            android:background="@android:color/transparent"
+            app:menu="@menu/main_menu" />
+    </LinearLayout>
 </androidx.drawerlayout.widget.DrawerLayout>

@@ -28,6 +28,7 @@ import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.preference.PreferenceManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import com.google.android.material.navigation.NavigationView;
 import com.winlator.contentdialog.AboutDialog;
@@ -66,15 +67,13 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         drawerLayout = findViewById(R.id.DrawerLayout);
         NavigationView navigationView = findViewById(R.id.NavigationView);
         navigationView.setNavigationItemSelectedListener(this);
-        View headerView = navigationView.getHeaderView(0);
-        if (headerView != null) {
-            View btAbout = headerView.findViewById(R.id.BTAbout);
-            if (btAbout != null) {
-                btAbout.setOnClickListener((v) -> {
-                    drawerLayout.closeDrawer(GravityCompat.START);
-                    (new AboutDialog(this)).show();
-                });
-            }
+        centerNavigationMenuItems(navigationView);
+        View btAbout = findViewById(R.id.BTAbout);
+        if (btAbout != null) {
+            btAbout.setOnClickListener((v) -> {
+                drawerLayout.closeDrawer(GravityCompat.START);
+                (new AboutDialog(this)).show();
+            });
         }
 
         androidx.appcompat.widget.Toolbar toolbar = findViewById(R.id.Toolbar);
@@ -298,5 +297,37 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
         drawerLayout.closeDrawer(GravityCompat.START);
         currentFragment = fragment;
+    }
+
+    /** Vertically centers the main drawer menu items inside the NavigationView space below the header. */
+    private void centerNavigationMenuItems(final NavigationView navigationView) {
+        RecyclerView menuList = null;
+        for (int i = 0; i < navigationView.getChildCount(); i++) {
+            View child = navigationView.getChildAt(i);
+            if (child instanceof RecyclerView) {
+                menuList = (RecyclerView) child;
+                break;
+            }
+        }
+        if (menuList == null) return;
+        final RecyclerView rv = menuList;
+        rv.setClipToPadding(false);
+        rv.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            int availHeight = rv.getHeight();
+            RecyclerView.Adapter<?> adapter = rv.getAdapter();
+            if (availHeight <= 0 || adapter == null || rv.getChildCount() == 0) return;
+            int desiredTop = 0;
+            if (rv.getChildCount() >= adapter.getItemCount()) {
+                int contentHeight = 0;
+                for (int i = 0; i < rv.getChildCount(); i++) {
+                    contentHeight += rv.getChildAt(i).getHeight();
+                }
+                desiredTop = Math.max(0, (availHeight - contentHeight) / 2);
+            }
+            if (Math.abs(rv.getPaddingTop() - desiredTop) > 2) {
+                final int padTop = desiredTop;
+                rv.post(() -> rv.setPadding(rv.getPaddingLeft(), padTop, rv.getPaddingRight(), rv.getPaddingBottom()));
+            }
+        });
     }
 }

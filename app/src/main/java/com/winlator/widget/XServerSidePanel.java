@@ -164,6 +164,7 @@ public final class XServerSidePanel extends FrameLayout {
 
         contentContainer = new LinearLayout(context);
         contentContainer.setOrientation(LinearLayout.VERTICAL);
+        contentContainer.setGravity(Gravity.CENTER_VERTICAL);
         int cPad = dp(compact ? 12 : 16);
         contentContainer.setPadding(cPad, cPad, cPad, cPad);
         scroll.addView(contentContainer, new ViewGroup.LayoutParams(
