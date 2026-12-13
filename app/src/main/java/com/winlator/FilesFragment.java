@@ -27,11 +27,14 @@ import android.text.TextUtils;
 import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuInflater;
 import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.MimeTypeMap;
@@ -449,21 +452,20 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
         ArrayList<String> bookmarks = loadKeys(PREF_BOOKMARKS);
         if (!bookmarks.isEmpty() && addPanelHeader(R.string.files_bookmarks, "bookmarks")) {
+            final LinearLayout bookmarkContainer = new LinearLayout(context);
+            bookmarkContainer.setOrientation(LinearLayout.VERTICAL);
+            bookmarkContainer.setClipChildren(false);
+            panelItems.addView(bookmarkContainer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            final ArrayList<String> visibleBookmarkKeys = new ArrayList<>();
             for (final String key : bookmarks) {
                 String label = recentLabel(key);
                 if (label == null) continue;
+                visibleBookmarkKeys.add(key);
                 int slash = label.lastIndexOf('/');
-                View item = addPanelItem(R.drawable.container_folder_favorites, slash >= 0 ? label.substring(slash + 1) : label, label, (v) -> openLocation(key, false));
-                item.setOnLongClickListener((v) -> {
-                    PopupMenu popup = new PopupMenu(requireContext(), v);
-                    popup.getMenu().add(0, 1, 0, R.string.files_remove_bookmark);
-                    popup.setOnMenuItemClickListener((menuItem) -> {
-                        removeBookmark(key);
-                        return true;
-                    });
-                    popup.show();
-                    return true;
-                });
+                View item = addPanelItem(bookmarkContainer, R.drawable.container_folder_favorites,
+                    slash >= 0 ? label.substring(slash + 1) : label, label, (v) -> openLocation(key, false));
+                attachBookmarkDragAndLongPress(item, bookmarkContainer, visibleBookmarkKeys, key);
             }
         }
 
@@ -545,7 +547,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private View addPanelItem(int iconResId, String title, String subtitle, View.OnClickListener listener) {
-        View item = LayoutInflater.from(getContext()).inflate(R.layout.files_panel_item, panelItems, false);
+        return addPanelItem(panelItems, iconResId, title, subtitle, listener);
+    }
+
+    private View addPanelItem(ViewGroup container, int iconResId, String title, String subtitle, View.OnClickListener listener) {
+        View item = LayoutInflater.from(getContext()).inflate(R.layout.files_panel_item, container, false);
         ((ImageView)item.findViewById(R.id.ImageView)).setImageResource(iconResId);
         ((TextView)item.findViewById(R.id.TVTitle)).setText(title);
         if (subtitle != null && !subtitle.isEmpty()) {
@@ -554,8 +560,157 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             subtitleView.setVisibility(View.VISIBLE);
         }
         item.setOnClickListener(listener);
-        panelItems.addView(item);
+        container.addView(item);
         return item;
+    }
+
+    /**
+     * Enables drag-to-reorder on bookmark items after a long press.
+     * Releasing without dragging shows the Remove bookmark popup; dragging reorders and saves.
+     */
+    private void attachBookmarkDragAndLongPress(final View item, final LinearLayout container,
+                                                final ArrayList<String> visibleKeys, final String key) {
+        final Context context = requireContext();
+        final int touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+        final int longPressTimeout = ViewConfiguration.getLongPressTimeout();
+        final float liftPx = 8f * getResources().getDisplayMetrics().density;
+
+        item.setOnTouchListener(new View.OnTouchListener() {
+            private float downRawX;
+            private float downRawY;
+            private float anchorRawY;
+            private boolean longPressed;
+            private boolean moved;
+            private boolean canceledByScroll;
+
+            private final Runnable longPressRunnable = () -> {
+                longPressed = true;
+                moved = false;
+                anchorRawY = downRawY;
+                item.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+                item.setPressed(false);
+                if (container.getParent() != null) container.getParent().requestDisallowInterceptTouchEvent(true);
+                item.setAlpha(0.92f);
+                item.setScaleX(1.02f);
+                item.setScaleY(1.02f);
+                item.setTranslationZ(liftPx);
+            };
+
+            private void finishDrag(boolean showMenuIfStatic) {
+                item.removeCallbacks(longPressRunnable);
+                if (container.getParent() != null) container.getParent().requestDisallowInterceptTouchEvent(false);
+                item.setAlpha(1f);
+                item.setScaleX(1f);
+                item.setScaleY(1f);
+                item.setTranslationY(0f);
+                item.setTranslationZ(0f);
+                boolean wasMoved = moved;
+                longPressed = false;
+                moved = false;
+                if (wasMoved) {
+                    saveBookmarkOrder(visibleKeys);
+                }
+                else if (showMenuIfStatic && isAdded()) {
+                    PopupMenu popup = new PopupMenu(requireContext(), item);
+                    popup.getMenu().add(0, 1, 0, R.string.files_remove_bookmark);
+                    popup.setOnMenuItemClickListener((menuItem) -> {
+                        removeBookmark(key);
+                        return true;
+                    });
+                    popup.show();
+                }
+            }
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downRawX = event.getRawX();
+                        downRawY = event.getRawY();
+                        anchorRawY = downRawY;
+                        longPressed = false;
+                        moved = false;
+                        canceledByScroll = false;
+                        v.setPressed(true);
+                        v.postDelayed(longPressRunnable, longPressTimeout);
+                        return true;
+
+                    case MotionEvent.ACTION_MOVE:
+                        if (!longPressed) {
+                            if (Math.abs(event.getRawX() - downRawX) > touchSlop
+                                || Math.abs(event.getRawY() - downRawY) > touchSlop) {
+                                v.removeCallbacks(longPressRunnable);
+                                v.setPressed(false);
+                                canceledByScroll = true;
+                                return false;
+                            }
+                            return true;
+                        }
+
+                        if (!moved && Math.abs(event.getRawY() - downRawY) > touchSlop) moved = true;
+                        float dy = event.getRawY() - anchorRawY;
+                        v.setTranslationY(dy);
+
+                        int idx = container.indexOfChild(v);
+                        if (idx >= 0 && container.getChildCount() > 1) {
+                            if (dy < 0 && idx > 0) {
+                                View prev = container.getChildAt(idx - 1);
+                                float threshold = prev.getHeight() * 0.5f;
+                                if (-dy > threshold && threshold > 0) {
+                                    // Move the sibling rather than v so v keeps the active touch target.
+                                    container.removeViewAt(idx - 1);
+                                    container.addView(prev, idx);
+                                    Collections.swap(visibleKeys, idx, idx - 1);
+                                    anchorRawY -= prev.getHeight();
+                                    v.setTranslationY(event.getRawY() - anchorRawY);
+                                    moved = true;
+                                }
+                            }
+                            else if (dy > 0 && idx < container.getChildCount() - 1) {
+                                View next = container.getChildAt(idx + 1);
+                                float threshold = next.getHeight() * 0.5f;
+                                if (dy > threshold && threshold > 0) {
+                                    // Move the sibling rather than v so v keeps the active touch target.
+                                    container.removeViewAt(idx + 1);
+                                    container.addView(next, idx);
+                                    Collections.swap(visibleKeys, idx, idx + 1);
+                                    anchorRawY += next.getHeight();
+                                    v.setTranslationY(event.getRawY() - anchorRawY);
+                                    moved = true;
+                                }
+                            }
+                        }
+                        return true;
+
+                    case MotionEvent.ACTION_UP:
+                        v.removeCallbacks(longPressRunnable);
+                        v.setPressed(false);
+                        if (longPressed) {
+                            finishDrag(true);
+                        }
+                        else if (!canceledByScroll) {
+                            v.performClick();
+                        }
+                        return true;
+
+                    case MotionEvent.ACTION_CANCEL:
+                        v.removeCallbacks(longPressRunnable);
+                        v.setPressed(false);
+                        if (longPressed) finishDrag(false);
+                        return false;
+                }
+                return false;
+            }
+        });
+    }
+
+    private void saveBookmarkOrder(List<String> reorderedVisible) {
+        ArrayList<String> existing = loadKeys(PREF_BOOKMARKS);
+        ArrayList<String> updated = new ArrayList<>(reorderedVisible);
+        for (String key : existing) {
+            if (!updated.contains(key)) updated.add(key);
+        }
+        saveKeys(PREF_BOOKMARKS, updated);
     }
 
     private File findRoot(File file) {
