@@ -1988,16 +1988,8 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                 return;
             }
 
-            boolean driveExists = false;
             String rootPath = StringUtils.removeEndSlash(root.getAbsolutePath());
-            for (Drive drive : container.drivesIterator()) {
-                if (!isStorageRoot(drive.path) && rootPath.startsWith(drive.path)) {
-                    driveExists = true;
-                    break;
-                }
-            }
-
-            if (!driveExists && !isStorageRoot(rootPath)) {
+            if (!WineShortcuts.hasDriveForPath(container, rootPath) && !isStorageRoot(rootPath)) {
                 container.addDrive(rootPath);
                 container.saveData();
             }

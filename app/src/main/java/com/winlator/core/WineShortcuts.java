@@ -27,6 +27,42 @@ public final class WineShortcuts {
         return false;
     }
 
+    private static String normalizePath(String path) {
+        if (path == null) return "";
+        String cleaned = StringUtils.removeEndSlash(path.trim());
+        return cleaned.isEmpty() && path.startsWith("/") ? "/" : cleaned;
+    }
+
+    private static String canonicalizePath(String path) {
+        try {
+            return normalizePath(new File(path).getCanonicalPath());
+        }
+        catch (IOException e) {
+            return normalizePath(path);
+        }
+    }
+
+    private static boolean pathContains(String parent, String child) {
+        if (parent.isEmpty() || child.isEmpty()) return false;
+        if (parent.equals("/")) return child.startsWith("/");
+        return child.equals(parent) || child.startsWith(parent + "/");
+    }
+
+    /** Returns true if any drive already configured in the container (or drive_c) contains targetPath. */
+    public static boolean hasDriveForPath(Container container, String targetPath) {
+        if (container == null || targetPath == null || targetPath.isEmpty()) return false;
+        String normTarget = normalizePath(targetPath);
+        String canonTarget = canonicalizePath(targetPath);
+        if (normTarget.contains("/.wine/drive_c") || canonTarget.contains("/.wine/drive_c")) return true;
+        for (Drive drive : container.drivesIterator()) {
+            String normDrive = normalizePath(drive.path);
+            if (pathContains(normDrive, normTarget)) return true;
+            String canonDrive = canonicalizePath(drive.path);
+            if (pathContains(canonDrive, canonTarget)) return true;
+        }
+        return false;
+    }
+
     /**
      * Adds the game's folder as a drive when no drive covers the exe yet: the folder above the
      * game folder (a game library), unless that is a storage root.
@@ -34,9 +70,7 @@ public final class WineShortcuts {
     public static void ensureDrive(Context context, Container container, File exe) {
         File gameFolder = exe.getParentFile();
         if (gameFolder == null) return;
-        for (Drive drive : container.drivesIterator()) {
-            if (!isStorageRoot(context, drive.path) && exe.getAbsolutePath().startsWith(drive.path)) return;
-        }
+        if (hasDriveForPath(container, exe.getAbsolutePath())) return;
         File libraryFolder = gameFolder.getParentFile();
         File driveFolder = libraryFolder != null && !isStorageRoot(context, libraryFolder.getAbsolutePath()) ? libraryFolder : gameFolder;
         container.addDrive(StringUtils.removeEndSlash(driveFolder.getAbsolutePath()));

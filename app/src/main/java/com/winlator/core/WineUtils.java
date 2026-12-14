@@ -400,11 +400,35 @@ public abstract class WineUtils {
         String dosPath = "";
         String driveLetter = "";
 
+        String normUnix = StringUtils.removeEndSlash(unixPath);
+        String canonUnix = normUnix;
+        try {
+            canonUnix = StringUtils.removeEndSlash(new File(unixPath).getCanonicalPath());
+        }
+        catch (IOException ignored) {}
+
+        int bestMatchLen = -1;
         for (Drive drive : container.drivesIterator()) {
-            if (unixPath.startsWith(drive.path)) {
-                driveLetter = drive.letter+":";
-                dosPath = unixPath.substring(drive.path.length()).replace("/", "\\");
-                break;
+            String normDrive = StringUtils.removeEndSlash(drive.path);
+            if (!normDrive.isEmpty() && (normUnix.equals(normDrive) || normUnix.startsWith(normDrive + "/"))) {
+                if (normDrive.length() > bestMatchLen) {
+                    bestMatchLen = normDrive.length();
+                    driveLetter = drive.letter + ":";
+                    dosPath = normUnix.substring(normDrive.length()).replace("/", "\\");
+                }
+            }
+            else {
+                try {
+                    String canonDrive = StringUtils.removeEndSlash(new File(drive.path).getCanonicalPath());
+                    if (!canonDrive.isEmpty() && (canonUnix.equals(canonDrive) || canonUnix.startsWith(canonDrive + "/"))) {
+                        if (canonDrive.length() > bestMatchLen) {
+                            bestMatchLen = canonDrive.length();
+                            driveLetter = drive.letter + ":";
+                            dosPath = canonUnix.substring(canonDrive.length()).replace("/", "\\");
+                        }
+                    }
+                }
+                catch (IOException ignored) {}
             }
         }
 
