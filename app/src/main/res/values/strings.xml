@@ -669,8 +669,8 @@
     <string name="external_godot_diagonal">Diagonal D-pad movement</string>
     <string name="external_godot_haptic">Haptic feedback</string>
     <string name="external_godot_embedded_pck_unsupported">Embedded .exe Godot packs require Winlator Godot companion APK</string>
-    <string name="screen_translator">Screen Translator</string>
-    <string name="enable_screen_translator">Enable Screen Translator</string>
+    <string name="screen_translator">Translator</string>
+    <string name="enable_screen_translator">Enable Translator</string>
     <string name="translator_source_lang">Source language</string>
     <string name="translator_target_lang">Target language</string>
     <string name="translator_ocr_engine">OCR engine</string>
@@ -686,5 +686,5 @@
     <string name="translator_api_model">Model name</string>
     <string name="translator_custom_prompt">Custom prompt / glossary (optional)</string>
     <string name="translator_replacements">Word replacements (replacements.txt)</string>
-    <string name="translator_enable_in_settings">Enable Screen Translator in Settings first</string>
+    <string name="translator_enable_in_settings">Enable Translator in Settings first</string>
 </resources>
