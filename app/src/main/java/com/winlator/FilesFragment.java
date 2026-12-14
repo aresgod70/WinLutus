@@ -233,6 +233,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private NetDrives netDrives;
     private boolean showHidden;
     private volatile int loadGeneration;
+    private final java.util.HashMap<String, android.os.Parcelable> folderScrollStates = new java.util.HashMap<>();
+    private String pendingScrollToKey;
 
     /** Cancels a running copy/move/delete. */
     private static final class CopyTask {
@@ -1144,6 +1146,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 selectedKeys.retainAll(keys);
                 final FilesAdapter adapter = new FilesAdapter(entries);
                 recyclerView.setAdapter(adapter);
+                restoreOrScrollToExitedFolder(location, entries);
                 if (network && loadError == null) startRemoteFolderCounting(activity, adapter, entries, generation, hidden);
                 emptyTextView.setText(location != null && location.kind == Entry.Kind.NETWORK
                     ? R.string.files_no_servers : R.string.no_items_to_display);
@@ -1318,10 +1321,59 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         return color ? value.data : value.resourceId;
     }
 
+    private static String locationScrollKey(Entry location) {
+        return location != null ? location.key() : "__home__";
+    }
+
+    private void saveCurrentScrollState() {
+        if (recyclerView == null) return;
+        RecyclerView.LayoutManager lm = recyclerView.getLayoutManager();
+        if (lm != null) {
+            folderScrollStates.put(locationScrollKey(current()), lm.onSaveInstanceState());
+        }
+    }
+
+    private void restoreOrScrollToExitedFolder(Entry location, List<Entry> list) {
+        String targetKey = pendingScrollToKey;
+        pendingScrollToKey = null;
+        if (targetKey == null || recyclerView == null) return;
+        RecyclerView.LayoutManager lm = recyclerView.getLayoutManager();
+        if (lm == null) return;
+
+        android.os.Parcelable savedState = folderScrollStates.remove(locationScrollKey(location));
+        if (savedState != null) {
+            lm.onRestoreInstanceState(savedState);
+            return;
+        }
+
+        int targetIndex = -1;
+        for (int i = 0; i < list.size(); i++) {
+            if (targetKey.equals(list.get(i).key())) {
+                targetIndex = i;
+                break;
+            }
+        }
+        if (targetIndex < 0) return;
+
+        final int idx = targetIndex;
+        recyclerView.post(() -> {
+            RecyclerView.LayoutManager curLm = recyclerView.getLayoutManager();
+            int offset = recyclerView.getHeight() / 3;
+            if (curLm instanceof androidx.recyclerview.widget.LinearLayoutManager) {
+                ((androidx.recyclerview.widget.LinearLayoutManager) curLm).scrollToPositionWithOffset(idx, offset);
+            }
+            else if (curLm != null) {
+                curLm.scrollToPosition(idx);
+            }
+        });
+    }
+
     private void goToDepth(int depth) {
         if (searchMode) closeSearch(false);
         if (depth >= folderStack.size()) return;
         clearSelection();
+        Entry exited = folderStack.get(depth);
+        pendingScrollToKey = exited != null ? exited.key() : null;
         while (folderStack.size() > depth) folderStack.pop();
         refreshContent();
     }
@@ -1343,6 +1395,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 return;
             }
         }
+        saveCurrentScrollState();
+        pendingScrollToKey = null;
         clearSelection();
         folderStack.push(dir);
         refreshContent();
@@ -1363,7 +1417,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             return true;
         }
         // Going up keeps the clipboard, so copied files can be pasted in a parent folder.
-        if (!folderStack.isEmpty()) return super.onOptionsMenuClicked();
+        if (!folderStack.isEmpty()) {
+            Entry exited = folderStack.peek();
+            pendingScrollToKey = exited != null ? exited.key() : null;
+            return super.onOptionsMenuClicked();
+        }
         clearClipboard();
         return false;
     }
