@@ -2981,15 +2981,36 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
     private void runPaste(final List<Entry> sources, final Entry location, final boolean move) {
         final Context context = getContext();
-        final CopyTask task = new CopyTask();
         final File localDir = location.isLocal() ? location.file : null;
+
+        // Fast path: handle instant same-storage local renames without spinning up the transfer service/dialog.
+        final ArrayList<Entry> remaining = new ArrayList<>();
+        if (move && localDir != null) {
+            for (Entry source : sources) {
+                if (source.isLocal() && source.file != null) {
+                    File target = new File(localDir, source.name);
+                    if (!target.exists() && source.file.renameTo(target)) continue;
+                }
+                remaining.add(source);
+            }
+            if (remaining.isEmpty()) {
+                clearClipboard();
+                refreshContent();
+                return;
+            }
+        }
+        else {
+            remaining.addAll(sources);
+        }
+
+        final CopyTask task = new CopyTask();
         if (!beginLongOperation(move ? R.string.files_moving : R.string.files_copying, task::cancel)) return;
         clearClipboard();
         worker.execute(() -> {
             String error = null;
             ArrayList<Entry> localCopies = new ArrayList<>();
             ArrayList<Entry> netCopies = new ArrayList<>();
-            for (Entry source : sources) {
+            for (Entry source : remaining) {
                 if (source.isLocal() && localDir != null) {
                     // A move inside the same storage is a rename: instant, whatever the size.
                     File target = new File(localDir, source.name);

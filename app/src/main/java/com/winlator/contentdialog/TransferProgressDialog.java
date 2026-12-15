@@ -47,12 +47,20 @@ public class TransferProgressDialog {
     private long windowBytes;
     private double speed;
     private long lastNotify;
+    private boolean serviceStarted;
+    private final Runnable startServiceRunnable;
 
     /** bar: the File Manager's bottom transfer bar (LLTransferBar), shown while the dialog is hidden. */
     public TransferProgressDialog(Activity activity, View bar) {
         this.activity = activity;
         this.appContext = activity.getApplicationContext();
         this.bar = bar;
+        this.startServiceRunnable = () -> {
+            if (active && !serviceStarted) {
+                serviceStarted = true;
+                FileTransferService.start(appContext, title);
+            }
+        };
         if (bar != null) bar.setOnClickListener((v) -> show());
     }
 
@@ -97,7 +105,9 @@ public class TransferProgressDialog {
             lastNotify = 0;
             active = true;
             hidden = false;
-            FileTransferService.start(appContext, title);
+            serviceStarted = false;
+            handler.removeCallbacks(startServiceRunnable);
+            handler.postDelayed(startServiceRunnable, 500);
             show();
             handler.postDelayed(ticker, 1000);
         });
@@ -154,6 +164,7 @@ public class TransferProgressDialog {
         handler.post(() -> {
             if (!active) return;
             active = false;
+            handler.removeCallbacks(startServiceRunnable);
             handler.removeCallbacks(ticker);
             if (dialog != null) {
                 try {
@@ -162,7 +173,10 @@ public class TransferProgressDialog {
                 catch (RuntimeException e) {}
             }
             if (bar != null) bar.setVisibility(View.GONE);
-            FileTransferService.stop(appContext);
+            if (serviceStarted) {
+                serviceStarted = false;
+                FileTransferService.stop(appContext);
+            }
             ArrayList<Runnable> callbacks = new ArrayList<>(onFinished);
             onFinished.clear();
             for (Runnable callback : callbacks) callback.run();
