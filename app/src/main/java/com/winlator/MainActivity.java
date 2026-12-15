@@ -104,6 +104,10 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             onNavigationItemSelected(navigationView.getMenu().findItem(menuItemId));
             navigationView.setCheckedItem(menuItemId);
             if (!requestAppPermissions()) {
+                if (com.winlator.core.WinlutusConfigStore.restoreOrBackup(this)) {
+                    AppUtils.restartActivity(this);
+                    return;
+                }
                 MkxpRtpManager.ensureExternalRtpDir();
                 RootFSInstaller.installIfNeeded(this);
             }
@@ -132,6 +136,10 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == PERMISSION_WRITE_EXTERNAL_STORAGE_REQUEST_CODE) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                if (com.winlator.core.WinlutusConfigStore.restoreOrBackup(this)) {
+                    AppUtils.restartActivity(this);
+                    return;
+                }
                 MkxpRtpManager.ensureExternalRtpDir();
                 RootFSInstaller.installIfNeeded(this);
             }
@@ -145,6 +153,10 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         if (requestCode == PERMISSION_MANAGE_EXTERNAL_STORAGE_REQUEST_CODE) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 if (Environment.isExternalStorageManager()) {
+                    if (com.winlator.core.WinlutusConfigStore.restoreOrBackup(this)) {
+                        AppUtils.restartActivity(this);
+                        return;
+                    }
                     MkxpRtpManager.ensureExternalRtpDir();
                     RootFSInstaller.installIfNeeded(this);
                 }

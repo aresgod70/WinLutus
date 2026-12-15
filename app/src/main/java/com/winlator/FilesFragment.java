@@ -821,21 +821,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private ArrayList<String> loadKeys(String prefName) {
-        ArrayList<String> keys = new ArrayList<>();
-        try {
-            JSONArray array = new JSONArray(preferences.getString(prefName, "[]"));
-            for (int i = 0; i < array.length(); i++) keys.add(array.getString(i));
-        }
-        catch (JSONException e) {
-            keys.clear();
-        }
-        return keys;
+        return com.winlator.core.WinlutusConfigStore.loadFileManagerList(preferences, prefName);
     }
 
     private void saveKeys(String prefName, List<String> keys) {
-        JSONArray array = new JSONArray();
-        for (String key : keys) array.put(key);
-        preferences.edit().putString(prefName, array.toString()).apply();
+        com.winlator.core.WinlutusConfigStore.saveFileManagerList(preferences, prefName, keys);
     }
 
     private void addBookmark(Entry entry) {

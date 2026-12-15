@@ -151,7 +151,10 @@ public class InputControlsFragment extends Fragment implements InputManager.Inpu
         updateLayout.run();
 
         SeekBar sbOverlayOpacity = view.findViewById(R.id.SBOverlayOpacity);
-        sbOverlayOpacity.setOnValueChangeListener((seekBar, value) -> preferences.edit().putFloat("overlay_opacity", value / 100.0f).apply());
+        sbOverlayOpacity.setOnValueChangeListener((seekBar, value) -> {
+            preferences.edit().putFloat("overlay_opacity", value / 100.0f).apply();
+            com.winlator.core.WinlutusConfigStore.saveSettings(context);
+        });
         sbOverlayOpacity.setValue(preferences.getFloat("overlay_opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY) * 100);
 
         final Spinner sPreferredInputApi = view.findViewById(R.id.SPreferredInputApi);
@@ -160,6 +163,7 @@ public class InputControlsFragment extends Fragment implements InputManager.Inpu
             @Override
             public void onItemSelected(AdapterView<?> parent, View v, int position, long id) {
                 preferences.edit().putInt("preferred_input_api", position).apply();
+                com.winlator.core.WinlutusConfigStore.saveSettings(context);
             }
 
             @Override
@@ -358,6 +362,7 @@ public class InputControlsFragment extends Fragment implements InputManager.Inpu
             else editor.remove(key);
         }
         editor.apply();
+        com.winlator.core.WinlutusConfigStore.saveSettings(view.getContext());
     }
 
     private void loadProfileSpinner(Spinner spinner) {
