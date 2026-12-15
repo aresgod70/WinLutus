@@ -177,7 +177,7 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
 
         synchronized (content.renderLock) {
             sendCompleteNotify(window, serial, CompleteKind.PIXMAP, CompleteMode.COPY, ust, msc);
-            content.setAwaitingFirstPresent(false);
+            content.markPresented();
 
             if (pixmap != null) {
                 Texture srcTexture = pixmap.drawable.getTexture();

@@ -126,7 +126,7 @@ public class VortekRendererComponent extends EnvironmentComponent implements Con
         if (window != null) {
             Drawable drawable = window.getContent();
             synchronized (drawable.renderLock) {
-                drawable.setAwaitingFirstPresent(false);
+                drawable.markPresented();
                 drawable.forceUpdate();
             }
         }

@@ -267,11 +267,12 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     /* Shows what was drawn into a window with an IncludeInferiors GC (Wine's window DCs) above its
      * child windows, while it keeps being redrawn: e.g. a GDI video child window over the game's
-     * GL/Vulkan client window. When the drawing stops the children show again. */
+     * GL/Vulkan client window. When the drawing stops the children show again, but small drawings
+     * (text over a still picture) stay until the children show a new frame. */
     private static final long INFERIOR_OVERLAY_MAX_AGE = 300;
 
-    private void renderInferiorOverlay(Drawable drawable, int x, int y, FullscreenTransformation fullscreenTransformation) {
-        short[] rects = drawable.getInferiorOverlays(INFERIOR_OVERLAY_MAX_AGE);
+    private void renderInferiorOverlay(Drawable drawable, int x, int y, FullscreenTransformation fullscreenTransformation, long childPresentTime) {
+        short[] rects = drawable.getInferiorOverlays(INFERIOR_OVERLAY_MAX_AGE, childPresentTime);
         if (rects == null || !drawable.hasOwnData()) return;
 
         synchronized (drawable.renderLock) {
@@ -308,15 +309,27 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         }
     }
 
+    /* Time of the last frame shown by the children of the window whose overlay entry is at index */
+    private long getChildPresentTime(int index) {
+        RenderableWindow overlay = renderableWindows.get(index);
+        if (!overlay.keepOverlays) return 0;
+        long time = 0;
+        for (int i = index - 1; i >= 0 && renderableWindows.get(i).content != overlay.content; i--) {
+            time = Math.max(time, renderableWindows.get(i).content.getLastPresentTime());
+        }
+        return time;
+    }
+
     private void renderWindows() {
         windowMaterial.use();
         windowMaterial.setUniformVec2(windowMaterial.uniforms.viewSize, sceneWidth, sceneHeight);
         quadVertices.bind(windowMaterial.programId);
 
         try (XLock lock = xServer.lock(XServer.Lockable.DRAWABLE_MANAGER)) {
-            for (RenderableWindow window : renderableWindows) {
+            for (int i = 0; i < renderableWindows.size(); i++) {
+                RenderableWindow window = renderableWindows.get(i);
                 if (window.inferiorOverlay) {
-                    renderInferiorOverlay(window.content, window.rootX, window.rootY, window.fullscreenTransformation);
+                    renderInferiorOverlay(window.content, window.rootX, window.rootY, window.fullscreenTransformation, getChildPresentTime(i));
                     continue;
                 }
                 if (!window.content.isOffscreenStorage() && !window.content.isAwaitingFirstPresent()) {
@@ -472,7 +485,10 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
             if (hasViewableChild && window != xServer.windowManager.rootWindow && window.attributes.isViewable()) {
                 FullscreenTransformation fullscreenTransformation = forceWindowsFullscreen ? window.getFullscreenTransformation() : null;
-                renderableWindows.add(new RenderableWindow(window.getContent(), x, y, false, fullscreenTransformation, true));
+                RenderableWindow overlay = new RenderableWindow(window.getContent(), x, y, false, fullscreenTransformation, true);
+                /* not for the desktop: its children are other programs' windows, which can move */
+                overlay.keepOverlays = !window.isDesktopWindow();
+                renderableWindows.add(overlay);
             }
         }
     }

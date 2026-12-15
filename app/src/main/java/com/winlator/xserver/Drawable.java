@@ -22,6 +22,7 @@ public class Drawable extends XResource {
     private Runnable onDrawListener;
     private boolean offscreenStorage = false;
     private boolean awaitingFirstPresent = false;
+    private volatile long lastPresentTime = 0;
     private Callback<Drawable> onDestroyListener;
     private Texture ownTexture;
     /* Areas drawn into this window with an IncludeInferiors GC, as {x, y, width, height, time}.
@@ -29,6 +30,8 @@ public class Drawable extends XResource {
      * over the application's GL/Vulkan client window), the renderer shows them above the children. */
     private final java.util.ArrayList<long[]> inferiorOverlays = new java.util.ArrayList<>();
     private static final int MAX_INFERIOR_OVERLAYS = 64;
+    /* a frame presented this shortly (ms) after a drawing may have been made before it */
+    private static final int INFERIOR_OVERLAY_PRESENT_DELAY = 100;
     public final Object renderLock = new Object();
 
     static {
@@ -63,6 +66,17 @@ public class Drawable extends XResource {
 
     public void setAwaitingFirstPresent(boolean awaitingFirstPresent) {
         this.awaitingFirstPresent = awaitingFirstPresent;
+    }
+
+    /** Called when a GL/Vulkan frame was shown in this window. */
+    public void markPresented() {
+        awaitingFirstPresent = false;
+        lastPresentTime = android.os.SystemClock.uptimeMillis();
+    }
+
+    /** Time of the last GL/Vulkan frame, 0 if there was none. */
+    public long getLastPresentTime() {
+        return lastPresentTime;
     }
 
     public Texture getTexture() {
@@ -100,12 +114,20 @@ public class Drawable extends XResource {
         }
     }
 
-    /** Returns the overlay rectangles (x, y, width, height) drawn within maxAge ms, dropping older ones. */
-    public short[] getInferiorOverlays(long maxAge) {
+    /**
+     * Returns the overlay rectangles (x, y, width, height) drawn within maxAge ms, dropping older ones.
+     * Small ones, e.g. the text of an edit box over a still picture, are kept until the child windows
+     * show a new frame. childPresentTime is the time of their last frame, 0 to only use the age.
+     */
+    public short[] getInferiorOverlays(long maxAge, long childPresentTime) {
         synchronized (inferiorOverlays) {
             if (inferiorOverlays.isEmpty()) return null;
             long now = android.os.SystemClock.uptimeMillis();
-            inferiorOverlays.removeIf(overlay -> now - overlay[4] > maxAge);
+            inferiorOverlays.removeIf(overlay -> {
+                if (now - overlay[4] <= maxAge) return false;
+                boolean small = overlay[2] * overlay[3] <= (long)width * height / 4;
+                return !small || childPresentTime == 0 || childPresentTime > overlay[4] + INFERIOR_OVERLAY_PRESENT_DELAY;
+            });
             if (inferiorOverlays.isEmpty()) return null;
             short[] result = new short[inferiorOverlays.size() * 4];
             for (int i = 0; i < inferiorOverlays.size(); i++) {
