@@ -38,6 +38,17 @@ public abstract class MSLink {
         public int fileSize;
         public int showCommand = SW_SHOWNORMAL;
         public boolean isDirectory;
+
+        /** The program the link is for: for links to run8.exe and run16.exe, which start a program
+         * with another color depth, the program in their arguments. */
+        public String getProgramPath() {
+            if (targetPath == null || arguments == null) return targetPath;
+            String name = targetPath.substring(targetPath.lastIndexOf("\\") + 1);
+            if (!name.equalsIgnoreCase("run8.exe") && !name.equalsIgnoreCase("run16.exe")) return targetPath;
+            int start = arguments.indexOf("\"");
+            int end = start != -1 ? arguments.indexOf("\"", start + 1) : -1;
+            return end != -1 ? arguments.substring(start + 1, end) : targetPath;
+        }
     }
 
     private static int charToHexDigit(char chr) {

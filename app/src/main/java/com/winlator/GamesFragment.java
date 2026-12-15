@@ -1918,7 +1918,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                     if (unixPath.toLowerCase(Locale.ENGLISH).endsWith(".lnk") && exeFile.isFile()) {
                         com.winlator.win32.MSLink.LinkInfo linkInfo = com.winlator.win32.MSLink.extractLinkInfo(exeFile);
                         if (linkInfo != null && linkInfo.targetPath != null && !linkInfo.targetPath.isEmpty()) {
-                            String targetUnix = WineUtils.dosToUnixPath(linkInfo.targetPath, s.container);
+                            String targetUnix = WineUtils.dosToUnixPath(linkInfo.getProgramPath(), s.container);
                             if (targetUnix != null && !targetUnix.isEmpty()) {
                                 exeFile = new File(targetUnix);
                             }

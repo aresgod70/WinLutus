@@ -283,7 +283,7 @@ public final class NativeCoverArt {
                 if (unixPath.toLowerCase(Locale.ENGLISH).endsWith(".lnk") && f.isFile()) {
                     MSLink.LinkInfo linkInfo = MSLink.extractLinkInfo(f);
                     if (linkInfo != null && linkInfo.targetPath != null && !linkInfo.targetPath.isEmpty()) {
-                        String targetUnix = WineUtils.dosToUnixPath(linkInfo.targetPath, shortcut.container);
+                        String targetUnix = WineUtils.dosToUnixPath(linkInfo.getProgramPath(), shortcut.container);
                         if (targetUnix != null && !targetUnix.isEmpty()) {
                             File target = new File(targetUnix);
                             if (target.exists()) return target;

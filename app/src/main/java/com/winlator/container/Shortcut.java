@@ -9,6 +9,7 @@ import android.util.LruCache;
 import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
 import com.winlator.core.StringUtils;
+import com.winlator.core.WineUtils;
 import com.winlator.winhandler.GamepadHandler;
 
 import org.json.JSONException;
@@ -16,6 +17,7 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.util.Iterator;
+import java.util.Locale;
 
 public class Shortcut {
     /* marks a shortcut that holds its own copy of the container settings */
@@ -96,7 +98,7 @@ public class Shortcut {
             if (indexOf2 != -1 && (indexOf = path.indexOf("\"", indexOf2 + 1)) != -1) {
                 path = path.substring(indexOf2 + 1, indexOf);
             }
-            this.path = path;
+            this.path = path.toLowerCase(Locale.ENGLISH).endsWith(".lnk") ? findLinkPath(path) : path;
             Container.checkObsoleteOrMissingProperties(extraData);
 
             if (takeContainerSnapshot()) saveData();
@@ -301,6 +303,14 @@ public class Shortcut {
             }
         }
         return icon;
+    }
+
+    /* The link file is renamed and moved together with the shortcut, the path in it isn't updated */
+    private String findLinkPath(String path) {
+        File linkFile = getLinkFile();
+        if (container == null || !linkFile.isFile()) return path;
+        String linkPath = WineUtils.unixToDOSPath(linkFile.getPath(), container);
+        return linkPath.contains(":") ? linkPath : path;
     }
 
     public File getLinkFile() {
