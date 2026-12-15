@@ -42,6 +42,12 @@ public class E02_KeyInput {
         Collections.addAll(availableKeycodes, STUB_KEYCODES);
     }
 
+    public static void sendText(XServer xServer, String text) {
+        if (xServer == null || text == null || text.isEmpty()) return;
+        enqueueString(xServer, text);
+        startThreadIfNeeded();
+    }
+
     public static boolean handleAndroidKeyEvent(XServer xServer, KeyEvent event) {
         if (xServer == null || event == null) return false;
 

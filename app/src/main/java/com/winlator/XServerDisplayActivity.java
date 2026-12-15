@@ -72,6 +72,7 @@ import com.winlator.renderer.GLRenderer;
 import com.winlator.services.ForegroundService;
 import com.winlator.widget.FrameRating;
 import com.winlator.widget.InputControlsView;
+import com.winlator.widget.JapaneseKeyboardView;
 import com.winlator.widget.MagnifierView;
 import com.winlator.widget.PerformanceHudView;
 import com.winlator.widget.TouchpadView;
@@ -155,6 +156,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
     private boolean capturePointerOnExternalMouse = true;
     private MagnifierView magnifierView;
     private ScreenTranslatorOverlay translatorOverlay;
+    private JapaneseKeyboardView japaneseKeyboardView;
     private DebugDialog debugDialog;
     public int frameRatingWindowId = -1;
     private Win32AppWorkarounds win32AppWorkarounds;
@@ -490,6 +492,10 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
     @Override
     public void onBackPressed() {
+        if (japaneseKeyboardView != null && japaneseKeyboardView.getVisibility() == View.VISIBLE) {
+            japaneseKeyboardView.setVisibility(View.GONE);
+            return;
+        }
         if (controlsInlineEditor != null && controlsInlineEditor.isEditing()) {
             controlsInlineEditor.stop();
             return;
@@ -788,7 +794,14 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
             @Override
             public void onShowKeyboard() {
+                if (japaneseKeyboardView != null) japaneseKeyboardView.setVisibility(View.GONE);
                 AppUtils.showKeyboard(XServerDisplayActivity.this);
+                drawerLayout.closeDrawers();
+            }
+
+            @Override
+            public void onToggleJapaneseKeyboard() {
+                toggleJapaneseKeyboard();
                 drawerLayout.closeDrawers();
             }
 
@@ -1552,6 +1565,28 @@ public class XServerDisplayActivity extends AppCompatActivity {
                 if (changed || MainActivity.DEBUG_MODE) TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/gladio-"+DefaultVersion.GLADIO+".tzst", rootDir);
                 break;
         }
+    }
+
+    private void toggleJapaneseKeyboard() {
+        if (japaneseKeyboardView != null && japaneseKeyboardView.getVisibility() == View.VISIBLE) {
+            japaneseKeyboardView.setVisibility(View.GONE);
+            return;
+        }
+        FrameLayout rootView = findViewById(R.id.FLXServerDisplay);
+        if (rootView == null || xServer == null) return;
+        if (japaneseKeyboardView == null) {
+            japaneseKeyboardView = new JapaneseKeyboardView(this, xServer, () -> {
+                if (japaneseKeyboardView != null) japaneseKeyboardView.setVisibility(View.GONE);
+            });
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.BOTTOM
+            );
+            rootView.addView(japaneseKeyboardView, lp);
+        }
+        japaneseKeyboardView.setVisibility(View.VISIBLE);
+        japaneseKeyboardView.bringToFront();
     }
 
     private void showTouchpadHelpDialog() {

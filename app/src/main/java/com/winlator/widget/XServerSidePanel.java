@@ -51,6 +51,7 @@ public final class XServerSidePanel extends FrameLayout {
         boolean isRelativeMouseMovement();
         void onRelativeMouseMovementChanged(boolean relative);
         void onShowKeyboard();
+        void onToggleJapaneseKeyboard();
         void onShowTouchpadHelp();
 
         // Profile tab
@@ -254,6 +255,7 @@ public final class XServerSidePanel extends FrameLayout {
             host::onRelativeMouseMovementChanged));
 
         contentContainer.addView(makeActionButton(ctx.getString(R.string.keyboard), host::onShowKeyboard));
+        contentContainer.addView(makeActionButton("Japanese Keyboard (日本語)", host::onToggleJapaneseKeyboard));
         contentContainer.addView(makeActionButton(ctx.getString(R.string.touchpad_help), host::onShowTouchpadHelp));
     }
 
