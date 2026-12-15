@@ -19,6 +19,9 @@ public class XClient extends ConnectedClient implements XResourceManager.OnResou
     private short sequenceNumber = 0;
     private int requestLength;
     private byte requestData;
+    /* for FrameTiming: when a request that has not arrived completely was first seen, then how long it took */
+    long requestStartTime;
+    private long requestReceiveTime;
     private int initialLength;
     private final ArrayMap<Window, EventListener> eventListeners = new ArrayMap<>();
     private final ArrayList<XResource> resources = new ArrayList<>();
@@ -35,6 +38,15 @@ public class XClient extends ConnectedClient implements XResourceManager.OnResou
             xServer.graphicsContextManager.addOnResourceLifecycleListener(this);
             xServer.cursorManager.addOnResourceLifecycleListener(this);
         }
+    }
+
+    void updateRequestReceiveTime() {
+        requestReceiveTime = requestStartTime != 0 ? System.nanoTime() - requestStartTime : 0;
+        requestStartTime = 0;
+    }
+
+    public long getRequestReceiveTime() {
+        return requestReceiveTime;
     }
 
     public void registerAsOwnerOfResource(XResource resource) {

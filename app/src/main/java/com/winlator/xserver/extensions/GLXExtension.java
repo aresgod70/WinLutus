@@ -9,6 +9,7 @@ import android.util.SparseLongArray;
 import androidx.annotation.Keep;
 
 import com.winlator.core.Callback;
+import com.winlator.core.FrameTiming;
 import com.winlator.renderer.Texture;
 import com.winlator.xconnector.XInputStream;
 import com.winlator.xconnector.XOutputStream;
@@ -526,7 +527,9 @@ public class GLXExtension extends Extension {
             drawable.markPresented();
             Texture texture = drawable.getTexture();
             texture.setFlipY(flipY);
+            long beginTime = FrameTiming.begin();
             texture.copyFromReadBuffer(width, height);
+            FrameTiming.end(beginTime, "GLX copy", width, height);
             Runnable onDrawListener = drawable.getOnDrawListener();
             if (onDrawListener != null) onDrawListener.run();
         }

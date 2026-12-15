@@ -2,6 +2,7 @@ package com.winlator.xserver;
 
 import android.util.Log;
 
+import com.winlator.core.FrameTiming;
 import com.winlator.xconnector.ConnectedClient;
 import com.winlator.xconnector.RequestHandler;
 import com.winlator.xconnector.XInputStream;
@@ -155,7 +156,11 @@ public class XClientRequestHandler implements RequestHandler {
             return false;
         }
         else requestLength = inputStream.readInt() * 4 - 8;
-        if (inputStream.available() < requestLength) return false;
+        if (inputStream.available() < requestLength) {
+            if (FrameTiming.enabled && client.requestStartTime == 0) client.requestStartTime = System.nanoTime();
+            return false;
+        }
+        if (FrameTiming.enabled) client.updateRequestReceiveTime();
 
         client.generateSequenceNumber();
         client.setRequestData(requestData);

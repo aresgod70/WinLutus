@@ -2,6 +2,7 @@ package com.winlator.xserver.requests;
 
 import static com.winlator.xserver.XClientRequestHandler.RESPONSE_CODE_SUCCESS;
 
+import com.winlator.core.FrameTiming;
 import com.winlator.xconnector.XInputStream;
 import com.winlator.xconnector.XOutputStream;
 import com.winlator.xconnector.XStreamLock;
@@ -60,7 +61,9 @@ public abstract class DrawRequests {
                 break;
             case Z_PIXMAP:
                 if (leftPad == 0) {
+                    long beginTime = FrameTiming.begin();
                     drawable.drawImage((short)0, (short)0, dstX, dstY, width, height, depth, data, width, height);
+                    FrameTiming.end(beginTime, "socket image copy", width, height, client.getRequestReceiveTime());
                     markIncludeInferiors(client, drawable, graphicsContext, dstX, dstY, width, height);
                 }
                 else throw new BadMatch();
