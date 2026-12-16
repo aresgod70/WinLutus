@@ -33,6 +33,11 @@ public abstract class RootFSInstaller {
      * wine.tzst), so a new Wine is installed without reinstalling the rootfs. */
     public static final byte WINE_VERSION = 16; // TODO increment it on wine.tzst update
     public static final String WINE_FILENAME = "wine.tzst";
+    /* The Arm64EC Wine is a Wine package (.wcp layout: profile.json and prefixPack.tzst at the top),
+     * installed where the packages go, so it is listed like any other installed Wine. */
+    public static final byte ARM64EC_WINE_VERSION = 1; // TODO increment it on wine-arm64ec.tzst update
+    public static final String ARM64EC_WINE_FILENAME = "wine-arm64ec.tzst";
+    private static final String ARM64EC_WINE_PATH = "/opt/contents/Wine/11.6-arm64ec-0";
 
     private static void resetContainerRFSVersions(Context context) {
         ContainerManager manager = new ContainerManager(context);
@@ -60,11 +65,15 @@ public abstract class RootFSInstaller {
         Executors.newSingleThreadExecutor().execute(() -> {
             clearRootDir(rootDir);
             final long contentLength = TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir) +
-                                       TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, WINE_FILENAME, rootDir);
+                                       TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, WINE_FILENAME, rootDir) +
+                                       TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, ARM64EC_WINE_FILENAME, rootDir);
             TarCompressorUtils.OnExtractFileListener listener = progressListener(activity, dialog, contentLength);
 
             boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir, listener) &&
                               extractWine(activity, rootFS, listener);
+            // nothing else needs the Arm64EC Wine, so the installation is good without it
+            if (success && !extractArm64ECWine(activity, rootFS, listener))
+                AppUtils.showToast(activity, R.string.unable_to_install_system_files);
 
             if (success) {
                 rootFS.createRFSVersionFile(LATEST_VERSION);
@@ -79,7 +88,11 @@ public abstract class RootFSInstaller {
     public static void installIfNeeded(final MainActivity activity) {
         RootFS rootFS = RootFS.find(activity);
         if (!rootFS.isValid() || rootFS.getVersion() < LATEST_VERSION) install(activity);
-        else if (rootFS.getWineVersion() < WINE_VERSION) installWine(activity);
+        else {
+            boolean updateWine = rootFS.getWineVersion() < WINE_VERSION;
+            boolean updateArm64ECWine = rootFS.getArm64ECWineVersion() < ARM64EC_WINE_VERSION;
+            if (updateWine || updateArm64ECWine) installWine(activity, updateWine, updateArm64ECWine);
+        }
     }
 
     private static TarCompressorUtils.OnExtractFileListener progressListener(MainActivity activity, DownloadProgressDialog dialog, long contentLength) {
@@ -105,15 +118,36 @@ public abstract class RootFSInstaller {
         return FileUtils.writeString(versionFile, String.valueOf(WINE_VERSION));
     }
 
-    private static void installWine(final MainActivity activity) {
+    private static boolean extractArm64ECWine(Context context, RootFS rootFS, TarCompressorUtils.OnExtractFileListener listener) {
+        File wineDir = new File(rootFS.getRootDir(), ARM64EC_WINE_PATH);
+        File versionFile = rootFS.getArm64ECWineVersionFile();
+        FileUtils.delete(versionFile);
+        FileUtils.delete(wineDir);
+        wineDir.mkdirs();
+        if (!TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, ARM64EC_WINE_FILENAME, wineDir, listener)) {
+            FileUtils.delete(wineDir);
+            return false;
+        }
+        versionFile.getParentFile().mkdirs();
+        return FileUtils.writeString(versionFile, String.valueOf(ARM64EC_WINE_VERSION));
+    }
+
+    private static void installWine(final MainActivity activity, boolean updateWine, boolean updateArm64ECWine) {
         AppUtils.keepScreenOn(activity);
         RootFS rootFS = RootFS.find(activity);
 
         final DownloadProgressDialog dialog = new DownloadProgressDialog(activity);
         dialog.show(R.string.installing_system_files);
         Executors.newSingleThreadExecutor().execute(() -> {
-            long contentLength = TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, WINE_FILENAME, rootFS.getRootDir());
-            if (!extractWine(activity, rootFS, progressListener(activity, dialog, contentLength)))
+            File rootDir = rootFS.getRootDir();
+            long contentLength = 0;
+            if (updateWine) contentLength += TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, WINE_FILENAME, rootDir);
+            if (updateArm64ECWine) contentLength += TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, ARM64EC_WINE_FILENAME, rootDir);
+            TarCompressorUtils.OnExtractFileListener listener = progressListener(activity, dialog, contentLength);
+
+            boolean success = !updateWine || extractWine(activity, rootFS, listener);
+            if (updateArm64ECWine && !extractArm64ECWine(activity, rootFS, listener)) success = false;
+            if (!success)
                 AppUtils.showToast(activity, R.string.unable_to_install_system_files);
             dialog.closeOnUiThread();
         });

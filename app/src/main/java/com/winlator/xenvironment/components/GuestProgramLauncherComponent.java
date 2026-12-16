@@ -18,8 +18,10 @@ import com.winlator.core.FileUtils;
 import com.winlator.core.GeneralComponents;
 import com.winlator.core.LocaleHelper;
 import com.winlator.core.ProcessHelper;
+import com.winlator.core.TarCompressorUtils;
 import com.winlator.core.WineInfo;
 import com.winlator.core.WineUtils;
+import com.winlator.fex.FEXPresetManager;
 import com.winlator.widget.LogView;
 import com.winlator.xconnector.UnixSocketConfig;
 import com.winlator.xenvironment.EnvironmentComponent;
@@ -50,6 +52,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             stop();
             extractBox64File();
             copyDefaultBox64RCFile();
+            extractFEXFiles();
             pid = execGuestProgram();
         }
     }
@@ -321,6 +324,35 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         }
     }
 
+    /* FEX runs inside Wine, so its files belong to the container's Windows folder */
+    private void extractFEXFiles() {
+        Context context = environment.getContext();
+        WineInfo wineInfo = WineInfo.fromIdentifier(context, wineVersion);
+        if (!"arm64ec".equals(wineInfo.getArch()) || fexVersion.isEmpty()) return;
+
+        File prefixDir = new File(environment.getRootFS().getRootDir(), RootFS.WINEPREFIX);
+        File windowsDir = new File(prefixDir, "drive_c/windows");
+        File stampFile = new File(prefixDir, ".fex_version");
+        String assetFile = "FEXCore/"+fexVersion+".tzst";
+        String assetCrc = getAssetCrc(context, "assets/"+assetFile);
+        String stamp = fexVersion+":"+assetCrc;
+        if (stampFile.isFile() && stamp.equals(FileUtils.readString(stampFile).trim())) return;
+
+        boolean success;
+        if (!assetCrc.equals("-")) {
+            success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, assetFile, windowsDir);
+        }
+        else {
+            ContentsManager contentsManager = new ContentsManager(context);
+            contentsManager.syncContents();
+            ContentProfile profile = contentsManager.getProfileByEntryName(fexVersion);
+            success = profile != null && contentsManager.applyContent(profile);
+        }
+
+        if (success) FileUtils.writeString(stampFile, stamp);
+        else Log.e("Winlator", "Unable to install "+fexVersion);
+    }
+
     private void copyDefaultBox64RCFile() {
         Context context = environment.getContext();
         RootFS rootFS = environment.getRootFS();
@@ -366,6 +398,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     }
 
     private void addFEXEnvVars(EnvVars envVars) {
+        envVars.put("HODLL64", "libarm64ecfex.dll");
         if (fexPreset == 0) {
             envVars.put("HODLL", "libwow64fex.dll");
         } else if (fexPreset == 1) {
@@ -375,8 +408,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         }
         
         if (fexPresetCustom != null && !fexPresetCustom.isEmpty()) {
-            // TODO: 实现 FEX 预设管理器
-            // envVars.putAll(FEXPresetManager.getEnvVars(environment.getContext(), fexPresetCustom));
+            envVars.putAll(FEXPresetManager.getEnvVars(environment.getContext(), fexPresetCustom));
         }
     }
 

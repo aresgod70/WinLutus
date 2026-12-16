@@ -30,6 +30,9 @@ public abstract class GeneralComponents {
     public enum InstallMode {DOWNLOAD, FILE, BOTH}
     private static final String INSTALLABLE_COMPONENTS_URL = "http://";
 
+    /* DXVK builds whose 64-bit DLLs are Arm64EC, only an Arm64EC Wine can load them */
+    public static final String DXVK_ARM64EC_SUFFIX = "-arm64ec";
+
     public enum Type {
         BOX64, TURNIP, DXVK, VKD3D, WINED3D, SOUNDFONT, ADRENOTOOLS_DRIVER;
 
@@ -131,7 +134,7 @@ public abstract class GeneralComponents {
                 items = new String[]{DefaultVersion.TURNIP, "26.2.0", "26.1.0", "25.3.0"};
                 break;
             case DXVK:
-                items = new String[]{DefaultVersion.MINOR_DXVK, DefaultVersion.MAJOR_DXVK, "3.2-gplasync", DefaultVersion.DXVK_2, "2.4.1"};
+                items = new String[]{DefaultVersion.MINOR_DXVK, DefaultVersion.MAJOR_DXVK, "3.2-gplasync", "3.2-gplasync"+DXVK_ARM64EC_SUFFIX, DefaultVersion.DXVK_2, "2.4.1"};
                 break;
             case VKD3D:
                 items = new String[]{DefaultVersion.VKD3D, "3.0.1"};

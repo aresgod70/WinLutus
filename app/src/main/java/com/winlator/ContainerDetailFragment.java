@@ -409,10 +409,10 @@ public class ContainerDetailFragment extends Fragment {
         if (container != null) {
             AppUtils.setSpinnerSelectionFromValue(sFEXVersion, container.getFexVersion());
         } else {
-            AppUtils.setSpinnerSelectionFromValue(sFEXVersion, preferences.getString("fex_version", "FEX-2603"));
+            AppUtils.setSpinnerSelectionFromValue(sFEXVersion, preferences.getString("fex_version", "FEX-2610"));
         }
 
-        FEXPresetManager.loadSpinner(sFEXPresetCustom, container != null ? container.getFexPresetCustom() : preferences.getString("fex_preset", FEXPreset.COMPATIBILITY));
+        FEXPresetManager.loadSpinner(sFEXPresetCustom, container != null ? container.getFexPresetCustom() : preferences.getString("fex_preset", FEXPreset.INTERMEDIATE));
 
         if (container != null) {
             sFEXPreset.setSelection(container.getFexPreset());

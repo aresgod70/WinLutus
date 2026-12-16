@@ -1227,6 +1227,9 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
             guestProgramLauncherComponent.setBox64Preset(shortcut != null ? shortcut.getExtra("box64Preset", container.getBox64Preset()) : container.getBox64Preset());
             guestProgramLauncherComponent.setBox64Version(shortcut != null ? shortcut.getExtra("box64Version", container.getBox64Version()) : container.getBox64Version());
+            guestProgramLauncherComponent.setFexVersion(container.getFexVersion());
+            guestProgramLauncherComponent.setFexPreset(container.getFexPreset());
+            guestProgramLauncherComponent.setFexPresetCustom(container.getFexPresetCustom());
             guestProgramLauncherComponent.setWineVersion(container.getWineVersion());
         }
 
@@ -1628,6 +1631,11 @@ public class XServerDisplayActivity extends AppCompatActivity {
     private boolean extractDXWrapperFiles() {
         String cacheId = "";
         if (dxwrapper.equals(DXWrappers.DXVK)) {
+            String dxvkVersion = dxwrapperConfig[0].get("version");
+            if (dxvkVersion.endsWith(GeneralComponents.DXVK_ARM64EC_SUFFIX) && (wineInfo == null || !"arm64ec".equals(wineInfo.getArch()))) {
+                // this Wine can't load the Arm64EC build, use the x86-64 one of the same version
+                dxwrapperConfig[0].put("version", dxvkVersion.substring(0, dxvkVersion.length() - GeneralComponents.DXVK_ARM64EC_SUFFIX.length()));
+            }
             DXVKConfigDialog.setEnvVars(this, dxwrapperConfig[0], envVars);
             cacheId += dxwrapper+"-"+dxwrapperConfig[0].get("version", DefaultVersion.DXVK(graphicsDriver[0]));
         }

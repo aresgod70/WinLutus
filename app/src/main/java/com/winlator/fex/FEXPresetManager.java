@@ -28,7 +28,7 @@ public abstract class FEXPresetManager {
         envVars.put("FEX_MAXINST", "5000");
         envVars.put("FEX_HOSTFEATURES", "off");
         envVars.put("FEX_SMALLTSCSCALE", "1");
-        envVars.put("FEX_SMC_CHECKS", "mtrack");
+        envVars.put("FEX_SMCCHECKS", "mtrack");
         envVars.put("FEX_VOLATILEMETADATA", "1");
         envVars.put("FEX_MONOHACKS", "1");
         envVars.put("FEX_HIDEHYPERVISORBIT", "0");
@@ -37,24 +37,24 @@ public abstract class FEXPresetManager {
 
         if (id.equals(FEXPreset.STABILITY)) {
             envVars.put("FEX_TSOENABLED", "1");
-            envVars.put("FEX_SMC_CHECKS", "mtrack");
+            envVars.put("FEX_SMCCHECKS", "mtrack");
             envVars.put("FEX_MULTIBLOCK", "0");
             envVars.put("FEX_HALFBARRIERTSOENABLED", "1");
         }
         else if (id.equals(FEXPreset.COMPATIBILITY)) {
             envVars.put("FEX_TSOENABLED", "1");
-            envVars.put("FEX_SMC_CHECKS", "mtrack");
+            envVars.put("FEX_SMCCHECKS", "mtrack");
             envVars.put("FEX_MULTIBLOCK", "1");
         }
         else if (id.equals(FEXPreset.INTERMEDIATE)) {
             envVars.put("FEX_TSOENABLED", "1");
-            envVars.put("FEX_SMC_CHECKS", "mtrack");
+            envVars.put("FEX_SMCCHECKS", "mtrack");
             envVars.put("FEX_MULTIBLOCK", "1");
             envVars.put("FEX_MONOHACKS", "0");
         }
         else if (id.equals(FEXPreset.PERFORMANCE)) {
             envVars.put("FEX_TSOENABLED", "0");
-            envVars.put("FEX_SMC_CHECKS", "none");
+            envVars.put("FEX_SMCCHECKS", "mtrack");
             envVars.put("FEX_MULTIBLOCK", "1");
             envVars.put("FEX_HALFBARRIERTSOENABLED", "0");
             envVars.put("FEX_VOLATILEMETADATA", "0");
@@ -63,6 +63,11 @@ public abstract class FEXPresetManager {
             for (String[] preset : customPresetsIterator(context)) {
                 if (preset[0].equals(id)) {
                     envVars.putAll(preset[2]);
+                    // presets saved with the old name, which FEX doesn't know
+                    if (envVars.has("FEX_SMC_CHECKS")) {
+                        envVars.put("FEX_SMCCHECKS", envVars.get("FEX_SMC_CHECKS"));
+                        envVars.remove("FEX_SMC_CHECKS");
+                    }
                     break;
                 }
             }
