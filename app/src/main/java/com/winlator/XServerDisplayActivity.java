@@ -58,6 +58,7 @@ import com.winlator.core.PreloaderDialog;
 import com.winlator.core.ProcessHelper;
 import com.winlator.core.StringUtils;
 import com.winlator.core.TarCompressorUtils;
+import com.winlator.core.ThreadCpuUsage;
 import com.winlator.core.Win32AppWorkarounds;
 import com.winlator.core.WineInfo;
 import com.winlator.core.WineInstaller;
@@ -187,6 +188,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
         logsEnabled = preferences.getBoolean("enable_wine_debug", false) || preferences.getInt("box64_logs", 0) >= 1;
         if (logsEnabled) ProcessHelper.addDebugCallback(debugDialog = new DebugDialog(this));
         FrameTiming.setEnabled(logsEnabled);
+        ThreadCpuUsage.setEnabled(logsEnabled);
 
         FrameLayout sidePanelContainer = findViewById(R.id.SidePanelContainer);
         sidePanel = new XServerSidePanel(this, createSidePanelHost());
@@ -478,6 +480,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        ThreadCpuUsage.setEnabled(false);
         if (translatorOverlay != null) {
             translatorOverlay.release();
             translatorOverlay = null;
@@ -1291,6 +1294,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
         if (FrameTiming.enabled) {
             ProcessHelper.debugLog("frame-dbg: "+String.join("+", graphicsDriver)+" ["+graphicsDriverConfig[0]+"], MESA_VK_WSI_DEBUG="+
                 envVars.get("MESA_VK_WSI_DEBUG")+", present mode "+envVars.get("MESA_VK_WSI_PRESENT_MODE"));
+            ProcessHelper.debugLog("cpu-dbg: Box64 preset "+guestProgramLauncherComponent.getBox64Preset()+", CPU list "+(container != null ? container.getCPUList(true) : null)+", env "+envVars);
         }
         environment.startEnvironmentComponents();
 
