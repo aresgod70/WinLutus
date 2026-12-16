@@ -39,6 +39,8 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private EnvVars envVars;
     private String box64Preset = Box64Preset.CONSERVATIVE;
     private String box64Version = DefaultVersion.BOX64;
+    /* where the Unix part of FEX is in the container (in aarch64-unix), newer versions have one */
+    private static final String FEX_UNIX_LIB_PATH = "drive_c/windows/fex";
     private String fexVersion = "";
     private int fexPreset = 0;
     private String fexPresetCustom = "";
@@ -241,7 +243,9 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         }
 
         envVars.put("BOX64_LD_LIBRARY_PATH", rootDir + "/lib/x86_64-linux-gnu:" + wineUnixLibDir.getPath() + ":" + wineLibDir.getPath());
-        envVars.put("WINEDLLPATH", wineLibWineDir.getPath() + "/wine");
+        String wineDllPath = wineLibWineDir.getPath() + "/wine";
+        if (isArm64EC) wineDllPath += ":" + rootDir + RootFS.WINEPREFIX + "/" + FEX_UNIX_LIB_PATH;
+        envVars.put("WINEDLLPATH", wineDllPath);
         
         envVars.put("LD_LIBRARY_PATH", ldLibraryPath);
         envVars.put("ANDROID_SYSVSHM_SERVER", rootDir.getPath() + UnixSocketConfig.SYSVSHM_SERVER_PATH);
@@ -338,6 +342,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         String stamp = fexVersion+":"+assetCrc;
         if (stampFile.isFile() && stamp.equals(FileUtils.readString(stampFile).trim())) return;
 
+        FileUtils.delete(new File(prefixDir, FEX_UNIX_LIB_PATH)); // belongs to the old version
         boolean success;
         if (!assetCrc.equals("-")) {
             success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, assetFile, windowsDir);

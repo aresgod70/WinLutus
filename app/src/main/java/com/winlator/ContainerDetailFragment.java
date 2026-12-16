@@ -409,7 +409,7 @@ public class ContainerDetailFragment extends Fragment {
         if (container != null) {
             AppUtils.setSpinnerSelectionFromValue(sFEXVersion, container.getFexVersion());
         } else {
-            AppUtils.setSpinnerSelectionFromValue(sFEXVersion, preferences.getString("fex_version", "FEX-2610"));
+            AppUtils.setSpinnerSelectionFromValue(sFEXVersion, preferences.getString("fex_version", "FEX-2611.1"));
         }
 
         FEXPresetManager.loadSpinner(sFEXPresetCustom, container != null ? container.getFexPresetCustom() : preferences.getString("fex_preset", FEXPreset.INTERMEDIATE));
@@ -885,6 +885,7 @@ public class ContainerDetailFragment extends Fragment {
         itemList.add("FEX-2512");
         itemList.add("FEX-2603");
         itemList.add("FEX-2610");
+        itemList.add("FEX-2611.1");
         for (ContentProfile profile : manager.getProfiles(ContentProfile.ContentType.CONTENT_TYPE_FEX))
             itemList.add(ContentsManager.getEntryName(profile));
         spinner.setAdapter(new ArrayAdapter<>(context, android.R.layout.simple_spinner_dropdown_item, itemList));
