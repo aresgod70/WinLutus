@@ -2,7 +2,6 @@ package com.winlator.xserver.extensions;
 
 import static com.winlator.xserver.XClientRequestHandler.RESPONSE_CODE_SUCCESS;
 
-import com.winlator.core.FrameTiming;
 import com.winlator.xconnector.XInputStream;
 import com.winlator.xconnector.XOutputStream;
 import com.winlator.xconnector.XStreamLock;
@@ -106,7 +105,6 @@ public class MITSHMExtension extends Extension {
             throw new UnsupportedOperationException("GC Function other than COPY is not supported.");
         }
 
-        long beginTime = FrameTiming.begin();
         if (drawable.isUseSharedData()) {
             synchronized (drawable.renderLock) {
                 if (drawable.getData() != data) drawable.setData(data);
@@ -114,7 +112,6 @@ public class MITSHMExtension extends Extension {
             }
         }
         else drawable.drawImage(srcX, srcY, dstX, dstY, srcWidth, srcHeight, depth, data, totalWidth, totalHeight);
-        FrameTiming.end(beginTime, drawable.isUseSharedData() ? "shm image shared" : "shm image copy", srcWidth, srcHeight);
 
         DrawRequests.markIncludeInferiors(client, drawable, graphicsContext, dstX, dstY, srcWidth, srcHeight);
     }

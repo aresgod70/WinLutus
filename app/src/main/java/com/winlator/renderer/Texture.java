@@ -4,7 +4,6 @@ import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.opengl.GLES32;
 
-import com.winlator.core.FrameTiming;
 import com.winlator.xserver.Drawable;
 
 import java.nio.ByteBuffer;
@@ -124,12 +123,10 @@ public class Texture {
             allocateTexture(owner.width, owner.height, data);
         }
         else if (needsUpdate) {
-            long beginTime = FrameTiming.begin();
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId);
             GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, owner.width, owner.height, format, GLES20.GL_UNSIGNED_BYTE, data);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
             needsUpdate = false;
-            FrameTiming.end(beginTime, "upload", owner.width, owner.height);
         }
     }
 

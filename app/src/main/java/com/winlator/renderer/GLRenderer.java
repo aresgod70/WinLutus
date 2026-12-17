@@ -12,7 +12,6 @@ import androidx.core.graphics.ColorUtils;
 import com.winlator.R;
 import com.winlator.core.Bitmask;
 import com.winlator.core.Callback;
-import com.winlator.core.FrameTiming;
 import com.winlator.core.GPUHelper;
 import com.winlator.core.ImageUtils;
 import com.winlator.math.Mathf;
@@ -137,7 +136,6 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     @Override
     public void onDrawFrame(GL10 gl) {
-        long beginTime = FrameTiming.begin();
         if (toggleFullscreen) {
             fullscreen = !fullscreen;
             toggleFullscreen = false;
@@ -148,7 +146,6 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             effectComposer.render();
         }
         else drawFrame();
-        FrameTiming.end(beginTime, "screen draw with uploads", surfaceWidth, surfaceHeight);
     }
 
     protected void drawFrame() {

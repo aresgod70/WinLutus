@@ -4,7 +4,6 @@ import static com.winlator.xserver.XClientRequestHandler.RESPONSE_CODE_SUCCESS;
 
 import android.util.SparseArray;
 
-import com.winlator.core.FrameTiming;
 import com.winlator.core.GPUHelper;
 import com.winlator.renderer.GPUImage;
 import com.winlator.renderer.Texture;
@@ -181,7 +180,6 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
             content.markPresented();
 
             if (pixmap != null) {
-                long beginTime = FrameTiming.begin();
                 Texture srcTexture = pixmap.drawable.getTexture();
                 if (srcTexture instanceof GPUImage) {
                     if (eglContextPtr == 0) createCopyEGLContext(client);
@@ -190,7 +188,6 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
                     content.forceUpdate();
                 }
                 else content.copyArea((short)0, (short)0, xOff, yOff, pixmap.drawable.width, pixmap.drawable.height, pixmap.drawable);
-                FrameTiming.end(beginTime, srcTexture instanceof GPUImage ? "present GPU copy" : "present CPU copy", content.width, content.height);
 
                 if (targetMSC > 0) {
                     sendIdleNotifyScheduled(window, pixmap, serial, idleFence);
