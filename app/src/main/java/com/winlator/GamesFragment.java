@@ -1404,7 +1404,12 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                 showKrkrLaunchEntryDialog(game.krkrGame);
             }
             else if (itemId == 6 && game.isKrkr()) {
-                KrkrPatchDialog.show(getActivity(), game.krkrGame);
+                if (getActivity() instanceof MainActivity) {
+                    ((MainActivity) getActivity()).openKrkrPatchFragment(game.krkrGame);
+                }
+                else {
+                    KrkrPatchDialog.show(getActivity(), game.krkrGame);
+                }
             }
             else if (itemId == 11 && game.isExternal()) {
                 showExternalSettingsDialog(game.externalGame);

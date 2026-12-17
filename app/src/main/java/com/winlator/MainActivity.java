@@ -188,6 +188,12 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
     @Override
     public void onBackPressed() {
+        Fragment patchFrag = getSupportFragmentManager().findFragmentByTag("krkr_patch");
+        if (patchFrag instanceof com.winlator.krkr2.KrkrPatchFragment && patchFrag.isVisible()) {
+            if (((com.winlator.krkr2.KrkrPatchFragment) patchFrag).onBackPressed()) return;
+            getSupportFragmentManager().popBackStack();
+            return;
+        }
         if (currentFragment != null && currentFragment.isVisible()) {
             if (currentFragment instanceof BaseFileManagerFragment) {
                 BaseFileManagerFragment fileManagerFragment = (BaseFileManagerFragment)currentFragment;
@@ -263,6 +269,11 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
                 finish();
             }
             else {
+                Fragment patchFrag = getSupportFragmentManager().findFragmentByTag("krkr_patch");
+                if (patchFrag != null && patchFrag.isVisible()) {
+                    getSupportFragmentManager().popBackStack();
+                    return true;
+                }
                 if (currentFragment instanceof BaseFileManagerFragment) {
                     BaseFileManagerFragment fileManagerFragment = (BaseFileManagerFragment)currentFragment;
                     if (fileManagerFragment.onOptionsMenuClicked()) return true;
@@ -305,6 +316,18 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         showFragment(GamesFragment.newScan(path, containerId));
         NavigationView navigationView = findViewById(R.id.NavigationView);
         navigationView.setCheckedItem(R.id.menu_item_shortcuts);
+    }
+
+    /** Opens the fullscreen KiriKiri2 patch browser over the current fragment without recreating it. */
+    public void openKrkrPatchFragment(com.winlator.krkr2.KrkrGame game) {
+        if (game == null) return;
+        FragmentManager fragmentManager = getSupportFragmentManager();
+        androidx.fragment.app.FragmentTransaction tx = fragmentManager.beginTransaction();
+        if (currentFragment != null) tx.hide(currentFragment);
+        tx.add(R.id.FLFragmentContainer, com.winlator.krkr2.KrkrPatchFragment.newInstance(game), "krkr_patch")
+            .addToBackStack("krkr_patch")
+            .commit();
+        drawerLayout.closeDrawer(GravityCompat.START);
     }
 
     public void showFragment(Fragment fragment) {
