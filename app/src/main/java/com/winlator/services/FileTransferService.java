@@ -18,7 +18,9 @@ import com.winlator.R;
 /** Keeps the app alive while the File Manager copies, downloads, extracts or compresses, with a progress notification. */
 public class FileTransferService extends Service {
     private static final String CHANNEL_ID = "file_transfers";
+    private static final String CHANNEL_COMPLETE_ID = "file_transfers_complete";
     private static final int NOTIFICATION_ID = 1002;
+    private static final int COMPLETE_NOTIFICATION_ID = 1003;
     private static final String EXTRA_TITLE = "title";
     private static volatile boolean startRequested;
     private static volatile boolean foregroundStarted;
@@ -43,6 +45,31 @@ public class FileTransferService extends Service {
         if (!foregroundStarted) return;
         NotificationManager manager = (NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager != null) manager.notify(NOTIFICATION_ID, build(context, title, text, percent));
+    }
+
+    public static void notifyComplete(Context context, String title, String text) {
+        if (context == null) return;
+        try {
+            createCompleteChannel(context);
+            Intent launch = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+            PendingIntent pendingIntent = null;
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
+                pendingIntent = PendingIntent.getActivity(context, COMPLETE_NOTIFICATION_ID, launch, flags);
+            }
+            Notification notification = new NotificationCompat.Builder(context, CHANNEL_COMPLETE_ID)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentIntent(pendingIntent)
+                .setAutoCancel(true)
+                .setOngoing(false)
+                .build();
+            NotificationManager manager = (NotificationManager)context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (manager != null) manager.notify(COMPLETE_NOTIFICATION_ID, notification);
+        }
+        catch (RuntimeException ignored) {}
     }
 
     public static void stop(Context context) {
@@ -86,6 +113,14 @@ public class FileTransferService extends Service {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         if (manager == null || manager.getNotificationChannel(CHANNEL_ID) != null) return;
         NotificationChannel channel = new NotificationChannel(CHANNEL_ID, context.getString(R.string.files_transfers_channel), NotificationManager.IMPORTANCE_LOW);
+        manager.createNotificationChannel(channel);
+    }
+
+    private static void createCompleteChannel(Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        if (manager == null || manager.getNotificationChannel(CHANNEL_COMPLETE_ID) != null) return;
+        NotificationChannel channel = new NotificationChannel(CHANNEL_COMPLETE_ID, context.getString(R.string.files_transfers_channel) + " (Done)", NotificationManager.IMPORTANCE_DEFAULT);
         manager.createNotificationChannel(channel);
     }
 

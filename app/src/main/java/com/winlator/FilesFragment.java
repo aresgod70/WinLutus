@@ -3126,7 +3126,20 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
             final boolean hadNetCopies = !netCopies.isEmpty();
             final String message = error;
+            final Context appCtx = context != null ? context.getApplicationContext() : null;
+            final String destLabel = displayPath(location);
+            final int totalItems = sources.size();
+            final String singleName = totalItems == 1 ? sources.get(0).name : null;
             endLongOperation();
+            if (!task.canceled && appCtx != null) {
+                String notifTitle = message != null
+                    ? (move ? "Move failed" : "Copy failed")
+                    : (move ? "Move complete" : "Copy complete");
+                String notifText = message != null
+                    ? message
+                    : (singleName != null ? singleName + " → " + destLabel : totalItems + " items → " + destLabel);
+                com.winlator.services.FileTransferService.notifyComplete(appCtx, notifTitle, notifText);
+            }
             runOnUi(() -> {
                 if (task.canceled) AppUtils.showToast(context, R.string.files_canceled);
                 else if (message != null) ContentDialog.alert(context, message, null);
