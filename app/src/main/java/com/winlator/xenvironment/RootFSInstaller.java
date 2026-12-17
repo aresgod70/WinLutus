@@ -35,7 +35,7 @@ public abstract class RootFSInstaller {
     public static final String WINE_FILENAME = "wine.tzst";
     /* The built-in Arm64EC Wine (/opt/arm64ec-wine) has the layout of a Wine package (.wcp):
      * profile.json and prefixPack.tzst at the top. */
-    public static final byte ARM64EC_WINE_VERSION = 5; // TODO increment it on wine-arm64ec.tzst update
+    public static final byte ARM64EC_WINE_VERSION = 6; // TODO increment it on wine-arm64ec.tzst update
     public static final String ARM64EC_WINE_FILENAME = "wine-arm64ec.tzst";
     private static final byte ARM64EC_WINE_OWN_DIR_VERSION = 5; // older ones were installed as a Wine package
 
