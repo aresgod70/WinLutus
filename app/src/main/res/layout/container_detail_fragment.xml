@@ -191,7 +191,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Change OpenGL Render" />
+                    android:text="@string/opengl_renderer" />
 
                 <Spinner
                     style="@style/ComboBox"
@@ -622,7 +622,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="32位模拟" />
+                            android:text="@string/fex_32bit_emulation" />
 
                         <Spinner
                             style="@style/ComboBox"

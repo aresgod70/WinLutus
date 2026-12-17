@@ -278,7 +278,7 @@ public class ContainerDetailFragment extends Fragment {
                                         byte[] buffer = new byte[4096];
                                         int len;
                                         while ((len = fis.read(buffer)) > 0) fos.write(buffer, 0, len);
-                                        AppUtils.showToast(getContext(), "Exported successfully");
+                                        AppUtils.showToast(getContext(), R.string.settings_exported);
                                     }
                                     catch (IOException e) {
                                         e.printStackTrace();
@@ -335,7 +335,7 @@ public class ContainerDetailFragment extends Fragment {
                                         dummyContainer.setWineVersion(currentWineVersion);
 
                                         loadUIFromContainer(dummyContainer, fragmentView);
-                                        AppUtils.showToast(getContext(), "Imported settings to UI. Press confirm to save.");
+                                        AppUtils.showToast(getContext(), R.string.settings_imported_confirm);
                                     }
                                     catch (JSONException e) {
                                         e.printStackTrace();

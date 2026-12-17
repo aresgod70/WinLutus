@@ -307,4 +307,19 @@
     <string name="foreground_service_notification_content_container_r">В фоновом режиме выполняется сессия контейнера</string>
     <string name="foreground_service_notification_content_else">Winlator работает в фоновом режиме</string>
     <string name="enable_background_wakelock">Включить wakelock, когда устройство заблокировано</string>
+    <string name="fex_preset">Предустановка FEX</string>
+    <string name="fex_version">Версия FEX</string>
+    <string name="start_as_fullscreen">Запускать в полноэкранном режиме</string>
+    <string name="external_storage">Внешнее хранилище</string>
+    <string name="screen_orientation">Ориентация экрана</string>
+    <string name="swap_resolution">Поменять ширину и высоту</string>
+    <string name="landscape">Альбомная</string>
+    <string name="portrait">Портретная</string>
+    <string name="component_packages">Пакеты компонентов</string>
+    <string name="no_component_packages">Пакеты компонентов не установлены. Добавьте их в разделе Contents (тип WinComponent); отмеченные пакеты копируются в контейнер при следующем запуске.</string>
+    <string name="_continue">Продолжить</string>
+    <string name="fex_32bit_emulation">Эмуляция 32-бит</string>
+    <string name="opengl_renderer">Рендерер OpenGL</string>
+    <string name="settings_exported">Настройки экспортированы</string>
+    <string name="settings_imported_confirm">Настройки импортированы. Нажмите подтвердить, чтобы сохранить.</string>
 </resources>

@@ -307,4 +307,19 @@
     <string name="foreground_service_notification_content_container_r">Há uma sessão de contêiner em execução em segundo plano</string>
     <string name="foreground_service_notification_content_else">O Winlator está a executar-se em segundo plano</string>
     <string name="enable_background_wakelock">Ativar wakelock quando o dispositivo está bloqueado</string>
+    <string name="fex_preset">Predefinição FEX</string>
+    <string name="fex_version">Versão FEX</string>
+    <string name="start_as_fullscreen">Iniciar em Tela Cheia</string>
+    <string name="external_storage">Armazenamento Externo</string>
+    <string name="screen_orientation">Orientação da Tela</string>
+    <string name="swap_resolution">Trocar Largura e Altura</string>
+    <string name="landscape">Paisagem</string>
+    <string name="portrait">Retrato</string>
+    <string name="component_packages">Pacotes de componentes</string>
+    <string name="no_component_packages">Nenhum pacote de componentes instalado. Adicione um em Contents (tipo WinComponent); os pacotes marcados são copiados para o container na próxima inicialização.</string>
+    <string name="_continue">Continuar</string>
+    <string name="fex_32bit_emulation">Emulação de 32 bits</string>
+    <string name="opengl_renderer">Renderizador OpenGL</string>
+    <string name="settings_exported">Configurações exportadas</string>
+    <string name="settings_imported_confirm">Configurações importadas. Toque em confirmar para salvar.</string>
 </resources>

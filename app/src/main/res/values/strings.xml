@@ -693,4 +693,8 @@
     <string name="translator_custom_prompt">Custom prompt / glossary (optional)</string>
     <string name="translator_replacements">Word replacements (replacements.txt)</string>
     <string name="translator_enable_in_settings">Enable Translator in Settings first</string>
+    <string name="fex_32bit_emulation">32-bit Emulation</string>
+    <string name="opengl_renderer">OpenGL Renderer</string>
+    <string name="settings_exported">Settings exported</string>
+    <string name="settings_imported_confirm">Settings imported. Press confirm to save them.</string>
 </resources>
