@@ -685,7 +685,7 @@ public final class ScreenTranslatorOverlay {
     }
 
     /** Hides currently displayed translated text immediately (e.g. on user click/button press)
-     *  while keeping the translator overlay active and waiting for the next translation. */
+     *  while keeping the translator overlay active and waiting for the next frame to finish settling. */
     public void clearDisplayedText() {
         if (!visible || released) return;
         Runnable clear = () -> {
@@ -694,12 +694,17 @@ public final class ScreenTranslatorOverlay {
                 canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
             }
             lastRenderedBoxes = Collections.emptyList();
-            lastPeekLuma = null;
-            lastLuma = null;
-            peekPendingSettle = false;
-            pendingSettle = false;
-            peekQuietCount = 0;
-            settleQuietCount = 0;
+            if (liveMode) {
+                long now = System.currentTimeMillis();
+                lastPeekLuma = null;
+                lastLuma = null;
+                peekPendingSettle = true;
+                pendingSettle = true;
+                peekSettleStartMs = now;
+                settleStartMs = now;
+                peekQuietCount = 0;
+                settleQuietCount = 0;
+            }
         };
         if (Looper.myLooper() == Looper.getMainLooper()) clear.run();
         else ui.post(clear);
@@ -1139,6 +1144,12 @@ public final class ScreenTranslatorOverlay {
 
                 byte[] curLuma = sampleLuma(targetBmp);
                 if (checkFrameDiff) {
+                    if (lastLuma == null && pendingSettle) {
+                        lastLuma = curLuma;
+                        settleQuietCount = 0;
+                        if (settleStartMs == 0L) settleStartMs = System.currentTimeMillis();
+                        return;
+                    }
                     if (lastLuma != null) {
                         long now = System.currentTimeMillis();
                         float diffThresh = pendingSettle ? BLOCK_SETTLE_THRESHOLD : BLOCK_DIFF_THRESHOLD;
