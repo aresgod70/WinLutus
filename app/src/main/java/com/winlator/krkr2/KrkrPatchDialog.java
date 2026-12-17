@@ -12,9 +12,12 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Base64;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.URLUtil;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -96,14 +99,15 @@ public final class KrkrPatchDialog {
         dialog.setTitle(R.string.krkr_download_patch);
 
         DisplayMetrics dm = activity.getResources().getDisplayMetrics();
-        int dialogWidth = Math.min((int) (dm.widthPixels * 0.90f), (int) UnitUtils.dpToPx(520));
-        int listHeight = Math.min((int) (dm.heightPixels * 0.44f), (int) UnitUtils.dpToPx(340));
+        int dialogWidth = (int) (dm.widthPixels * 0.94f);
+        int dialogHeight = (int) (dm.heightPixels * 0.88f);
         int dp4 = (int) UnitUtils.dpToPx(4);
         int dp8 = (int) UnitUtils.dpToPx(8);
 
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setLayoutParams(new FrameLayout.LayoutParams(dialogWidth, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.setLayoutParams(new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         TextView gameHeader = new TextView(activity);
         gameHeader.setText(game.name);
@@ -151,7 +155,7 @@ public final class KrkrPatchDialog {
         root.addView(sourceRow);
 
         // Search box row
-        searchInput = new EditText(activity);
+        searchInput = createStyledEditText();
         searchInput.setHint(R.string.krkr_patch_search_hint);
         searchInput.setSingleLine(true);
         searchInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -179,7 +183,7 @@ public final class KrkrPatchDialog {
 
         patchListView = new ListView(activity);
         patchListView.setLayoutParams(new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, listHeight));
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         adapter = new PatchListAdapter(activity, filteredEntries);
         patchListView.setAdapter(adapter);
         patchListView.setOnItemClickListener((parent, view, position, id) -> {
@@ -190,6 +194,8 @@ public final class KrkrPatchDialog {
         root.addView(patchListView);
 
         FrameLayout frame = dialog.findViewById(R.id.FrameLayout);
+        frame.setLayoutParams(new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         frame.setVisibility(View.VISIBLE);
         frame.addView(root);
 
@@ -206,15 +212,67 @@ public final class KrkrPatchDialog {
         refreshInstalledSummary();
         reloadSources(null);
         dialog.show();
+        applyDialogWindowSize(dialog, dialogWidth, dialogHeight);
+    }
+
+    private int resolveThemeColor(int attrResId, int fallback) {
+        TypedValue tv = new TypedValue();
+        if (activity.getTheme().resolveAttribute(attrResId, tv, true)) {
+            if (tv.resourceId != 0) {
+                try {
+                    return activity.getColor(tv.resourceId);
+                }
+                catch (Exception ignored) {}
+            }
+            return tv.data;
+        }
+        return fallback;
+    }
+
+    private EditText createStyledEditText() {
+        EditText et = new EditText(activity);
+        et.setTextColor(resolveThemeColor(R.attr.colorPrimaryText, 0xFFE6E9EF));
+        et.setHintTextColor(resolveThemeColor(R.attr.colorSecondaryText, 0xFF9AA3B2));
+        et.setBackgroundResource(R.drawable.edit_text);
+        et.setTextSize(15f);
+        et.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        int padH = (int) UnitUtils.dpToPx(12);
+        int padV = (int) UnitUtils.dpToPx(8);
+        et.setPadding(padH, padV, padH, padV);
+        et.setMinHeight((int) UnitUtils.dpToPx(42));
+        return et;
+    }
+
+    private static void applyDialogWindowSize(ContentDialog dlg, int width, int height) {
+        View contentView = dlg.getContentView();
+        if (contentView != null) {
+            ViewGroup.LayoutParams lp = contentView.getLayoutParams();
+            if (lp != null) {
+                lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                contentView.setLayoutParams(lp);
+            }
+        }
+        Window window = dlg.getWindow();
+        if (window != null) {
+            window.setLayout(width, height);
+            window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM);
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
     }
 
     private Button makeCompactButton(String label) {
         Button btn = new Button(activity);
         btn.setText(label);
         btn.setAllCaps(false);
+        btn.setBackgroundResource(R.drawable.button_neutral);
+        btn.setTextColor(0xFFFFFFFF);
         btn.setMinWidth(0);
         btn.setMinimumWidth(0);
-        int padH = (int) UnitUtils.dpToPx(10);
+        btn.setMinHeight((int) UnitUtils.dpToPx(36));
+        btn.setMinimumHeight((int) UnitUtils.dpToPx(36));
+        int padH = (int) UnitUtils.dpToPx(12);
         int padV = (int) UnitUtils.dpToPx(4);
         btn.setPadding(padH, padV, padH, padV);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -350,12 +408,12 @@ public final class KrkrPatchDialog {
         box.setLayoutParams(new FrameLayout.LayoutParams(
             AppUtils.getPreferredDialogWidth(activity), ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        EditText nameInput = new EditText(activity);
+        EditText nameInput = createStyledEditText();
         nameInput.setHint(R.string.krkr_patch_source_name_hint);
         nameInput.setSingleLine(true);
         box.addView(nameInput);
 
-        EditText urlInput = new EditText(activity);
+        EditText urlInput = createStyledEditText();
         urlInput.setHint(R.string.krkr_patch_source_url_hint);
         urlInput.setSingleLine(true);
         urlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
@@ -491,17 +549,29 @@ public final class KrkrPatchDialog {
      * Intercepts downloads (.tjs, .xp3, .zip, or data: zip URLs) and installs them directly
      * into game.gameDir.
      */
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
     private void openWebPatchBrowser(String url) {
         ContentDialog webDialog = new ContentDialog(activity);
         webDialog.setTitle(currentSource != null ? currentSource.name : activity.getString(R.string.krkr_download_patch));
 
         DisplayMetrics dm = activity.getResources().getDisplayMetrics();
-        int width = Math.min((int) (dm.widthPixels * 0.92f), (int) UnitUtils.dpToPx(640));
-        int height = Math.min((int) (dm.heightPixels * 0.68f), (int) UnitUtils.dpToPx(520));
+        int dialogWidth = (int) (dm.widthPixels * 0.96f);
+        int dialogHeight = (int) (dm.heightPixels * 0.92f);
 
         final WebView webView = new WebView(activity);
-        webView.setLayoutParams(new FrameLayout.LayoutParams(width, height));
+        webView.setLayoutParams(new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        webView.setVerticalScrollBarEnabled(true);
+        webView.setHorizontalScrollBarEnabled(true);
+        webView.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        webView.setFocusable(true);
+        webView.setFocusableInTouchMode(true);
+        webView.setNestedScrollingEnabled(true);
+        webView.setOnTouchListener((v, event) -> {
+            if (v.getParent() != null) v.getParent().requestDisallowInterceptTouchEvent(true);
+            return false;
+        });
+
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
@@ -531,6 +601,8 @@ public final class KrkrPatchDialog {
         });
 
         FrameLayout frame = webDialog.findViewById(R.id.FrameLayout);
+        frame.setLayoutParams(new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         frame.setVisibility(View.VISIBLE);
         frame.addView(webView);
 
@@ -552,6 +624,7 @@ public final class KrkrPatchDialog {
 
         webView.loadUrl(url);
         webDialog.show();
+        applyDialogWindowSize(webDialog, dialogWidth, dialogHeight);
     }
 
     private boolean handleWebDownloadIfApplicable(String url, @Nullable String suggestedName) {
