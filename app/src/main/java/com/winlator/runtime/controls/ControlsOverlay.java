@@ -119,7 +119,13 @@ public final class ControlsOverlay {
         this.prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
         this.manager = new InputControlsManager(activity);
 
-        root = new FrameLayout(activity);
+        root = new FrameLayout(activity) {
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent ev) {
+                if (translatorOverlay != null) translatorOverlay.onActivityTouch(ev);
+                return super.dispatchTouchEvent(ev);
+            }
+        };
 
         controlsView = new InputControlsView(activity);
         controlsView.setInputTarget(target);
@@ -186,6 +192,7 @@ public final class ControlsOverlay {
 
     /** physical controller keys mapped by the profile; call from the activity's dispatchKeyEvent */
     public boolean onKeyEvent(KeyEvent event) {
+        if (translatorOverlay != null) translatorOverlay.onActivityKeyEvent(event);
         return controlsView.getProfile() != null && !controlsView.isEditMode() && controlsView.onKeyEvent(event);
     }
 

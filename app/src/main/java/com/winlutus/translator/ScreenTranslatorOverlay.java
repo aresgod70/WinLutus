@@ -28,6 +28,7 @@ import android.text.style.StyleSpan;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.PixelCopy;
 import android.view.SurfaceView;
@@ -683,6 +684,53 @@ public final class ScreenTranslatorOverlay {
         else show();
     }
 
+    /** Hides currently displayed translated text immediately (e.g. on user click/button press)
+     *  while keeping the translator overlay active and waiting for the next translation. */
+    public void clearDisplayedText() {
+        if (!visible || released) return;
+        Runnable clear = () -> {
+            if (!visible || released) return;
+            if (canvasView.hasBoxes()) {
+                canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
+            }
+            lastRenderedBoxes = Collections.emptyList();
+            lastPeekLuma = null;
+            lastLuma = null;
+            peekPendingSettle = false;
+            pendingSettle = false;
+            peekQuietCount = 0;
+            settleQuietCount = 0;
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) clear.run();
+        else ui.post(clear);
+    }
+
+    /** Called by host activities on touch events; clears stale translation when touching outside translator UI. */
+    public void onActivityTouch(MotionEvent ev) {
+        if (ev == null || ev.getActionMasked() != MotionEvent.ACTION_DOWN) return;
+        if (!visible || released || !canvasView.hasBoxes()) return;
+        if (isPointInsideView(toolbar, ev.getRawX(), ev.getRawY())) return;
+        if (regionView.getVisibility() == View.VISIBLE) return;
+        clearDisplayedText();
+    }
+
+    /** Called by host activities on key/gamepad presses; clears stale translation immediately. */
+    public void onActivityKeyEvent(KeyEvent ev) {
+        if (ev == null || ev.getAction() != KeyEvent.ACTION_DOWN || ev.getRepeatCount() > 0) return;
+        if (!visible || released || !canvasView.hasBoxes()) return;
+        int code = ev.getKeyCode();
+        if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_MUTE) return;
+        clearDisplayedText();
+    }
+
+    private static boolean isPointInsideView(View view, float rawX, float rawY) {
+        if (view == null || view.getVisibility() != View.VISIBLE) return false;
+        int[] loc = new int[2];
+        view.getLocationOnScreen(loc);
+        return rawX >= loc[0] && rawX <= loc[0] + view.getWidth()
+            && rawY >= loc[1] && rawY <= loc[1] + view.getHeight();
+    }
+
     /** Triggered from a mapped virtual or gamepad Translate button:
      *  runs a one-shot translation (showing the overlay if hidden), or pauses Live if Live is active. */
     public void triggerTranslateAction() {
@@ -1013,6 +1061,9 @@ public final class ScreenTranslatorOverlay {
     }
 
     private void captureWindowClean(Window window, int winW, int winH, boolean checkFrameDiff) {
+        if (!checkFrameDiff && canvasView.hasBoxes()) {
+            canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
+        }
         final float capScale = winW > 1280 ? (1280f / winW) : 1f;
         final int outW = Math.max(1, Math.round(winW * capScale));
         final int outH = Math.max(1, Math.round(winH * capScale));

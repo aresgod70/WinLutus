@@ -1601,7 +1601,16 @@ public class XServerDisplayActivity extends AppCompatActivity {
     }
 
     @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (translatorOverlay != null) translatorOverlay.onActivityTouch(ev);
+        return super.dispatchTouchEvent(ev);
+    }
+
+    @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (translatorOverlay != null && event.getAction() == MotionEvent.ACTION_BUTTON_PRESS) {
+            translatorOverlay.clearDisplayedText();
+        }
         /* the profile first, like in dispatchKeyEvent: a controller it has bindings for must not
          * also drive its own gamepad with the sticks while its buttons go to the profile */
         return inputControlsView.onControllerMotionEvent(event) || winHandler.onGenericMotionEvent(event) ||
@@ -1610,6 +1619,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (translatorOverlay != null) translatorOverlay.onActivityKeyEvent(event);
         return (!inputControlsView.onKeyEvent(event) && !winHandler.onKeyEvent(event) && xServer.keyboard.onKeyEvent(event)) ||
                 (!ExternalController.isGameController(event.getDevice()) && super.dispatchKeyEvent(event));
     }
