@@ -87,6 +87,10 @@ public class MkxpConfigWriter {
 
         // Shared RTP folders for this RGSS version + sysfonts dir for Android CJK fonts
         JSONArray rtps = new JSONArray();
+        if (game.isZipArchive()) {
+            // Mount the game's .zip first so PhysFS streams Data/Graphics/Audio/Fonts directly from it.
+            rtps.put(game.gameDir.getAbsolutePath());
+        }
         List<String> rtpDirs = MkxpRtpManager.getRtpDirsForVersion(context, rgssVersion);
         for (String rtpDir : rtpDirs) {
             rtps.put(rtpDir);
@@ -109,8 +113,10 @@ public class MkxpConfigWriter {
         String cjkFamily = MkxpRtpManager.getPrimaryCjkFontFamily(context, rtpDirs);
         if (cjkFamily != null && !cjkFamily.isEmpty()) {
             Set<String> presentLower = new HashSet<>();
-            for (String fam : MkxpRtpManager.collectFontFamilies(game.gameDir)) {
-                presentLower.add(fam.toLowerCase(Locale.ENGLISH));
+            if (!game.isZipArchive()) {
+                for (String fam : MkxpRtpManager.collectFontFamilies(game.gameDir)) {
+                    presentLower.add(fam.toLowerCase(Locale.ENGLISH));
+                }
             }
             for (String rtpDir : rtpDirs) {
                 for (String fam : MkxpRtpManager.collectFontFamilies(new File(rtpDir))) {

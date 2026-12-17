@@ -3,6 +3,7 @@ package com.winlator.mkxp;
 import com.winlator.core.FileUtils;
 
 import java.io.File;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
@@ -11,9 +12,12 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /**
  * Finds RPG Maker XP (RGSS1), VX (RGSS2), and VX Ace (RGSS3) games runnable
@@ -53,6 +57,16 @@ public class MkxpGameScanner {
         }
         if (depth >= MAX_DEPTH) return;
 
+        File[] zipFiles = dir.listFiles((d, name) -> name.toLowerCase(Locale.ENGLISH).endsWith(".zip"));
+        if (zipFiles != null) {
+            Arrays.sort(zipFiles, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+            for (File zipFile : zipFiles) {
+                if (!zipFile.isFile() || zipFile.getName().startsWith(".")) continue;
+                Candidate zipCandidate = detectZip(zipFile, existing);
+                if (zipCandidate != null) results.add(zipCandidate);
+            }
+        }
+
         File[] subDirs = dir.listFiles(File::isDirectory);
         if (subDirs == null) return;
         Arrays.sort(subDirs, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
@@ -63,7 +77,68 @@ public class MkxpGameScanner {
     }
 
     public static boolean isValidGameDir(File dir) {
+        if (dir == null) return false;
+        if (dir.isFile() && dir.getName().toLowerCase(Locale.ENGLISH).endsWith(".zip")) {
+            return detectZip(dir, null) != null;
+        }
         return detect(dir, null) != null;
+    }
+
+    /**
+     * Detects a .zip archive that mkxp-z / PhysFS can run directly without extraction:
+     * - Valid unencrypted UTF-8 ZIP (no Shift-JIS/mojibake entry names)
+     * - Flat root layout with loose Data/Scripts.{rvdata2,rvdata,rxdata} at root
+     *   (skips nested wrapper folders and encrypted-only .rgssad/.rgss2a/.rgss3a zips)
+     */
+    public static Candidate detectZip(File zipFile, Set<String> existing) {
+        if (zipFile == null || !zipFile.isFile()) return null;
+        if (!zipFile.getName().toLowerCase(Locale.ENGLISH).endsWith(".zip")) return null;
+
+        try (ZipFile zf = new ZipFile(zipFile, StandardCharsets.UTF_8)) {
+            MkxpEngine engine = null;
+            ZipEntry scriptsEntry = null;
+            Enumeration<? extends ZipEntry> entries = zf.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                if (name == null || name.indexOf('\uFFFD') >= 0) {
+                    // Non-UTF-8 (e.g. Shift-JIS) filenames won't match in PhysFS.
+                    return null;
+                }
+                if (entry.isDirectory()) continue;
+                String norm = name.replace('\\', '/');
+                if (norm.startsWith("./")) norm = norm.substring(2);
+                String lower = norm.toLowerCase(Locale.ENGLISH);
+                if (lower.equals("data/scripts.rvdata2")) {
+                    engine = MkxpEngine.RPG_MAKER_VX_ACE;
+                    scriptsEntry = entry;
+                }
+                else if (lower.equals("data/scripts.rvdata") && engine == null) {
+                    engine = MkxpEngine.RPG_MAKER_VX;
+                    scriptsEntry = entry;
+                }
+                else if (lower.equals("data/scripts.rxdata") && engine == null) {
+                    engine = MkxpEngine.RPG_MAKER_XP;
+                    scriptsEntry = entry;
+                }
+            }
+            if (engine == null || scriptsEntry == null) return null;
+
+            // Verify entry is readable (rejects password-encrypted or unsupported compression zips).
+            try (InputStream in = zf.getInputStream(scriptsEntry)) {
+                if (in.read() < 0) return null;
+            }
+
+            String baseName = zipFile.getName();
+            if (baseName.toLowerCase(Locale.ENGLISH).endsWith(".zip")) {
+                baseName = baseName.substring(0, baseName.length() - 4);
+            }
+            boolean alreadyAdded = existing != null && existing.contains(MkxpGame.makeKey(zipFile));
+            return new Candidate(zipFile, engine, baseName, alreadyAdded);
+        }
+        catch (Exception e) {
+            return null;
+        }
     }
 
     public static Candidate detect(File dir, Set<String> existing) {

@@ -86,7 +86,13 @@ public class MkxpGameActivity extends SDLActivity {
             return;
         }
 
-        GAME_PATH = game.gameDir.getAbsolutePath();
+        if (game.isZipArchive()) {
+            File workDir = prepareZipWorkDir(game);
+            GAME_PATH = workDir.getAbsolutePath();
+        }
+        else {
+            GAME_PATH = game.gameDir.getAbsolutePath();
+        }
         try {
             File confFile = MkxpConfigWriter.write(this, game);
             CONFIG_PATH = confFile.getAbsolutePath();
@@ -368,6 +374,48 @@ public class MkxpGameActivity extends SDLActivity {
         // Terminate the isolated :mkxp process immediately so SDLActivity.onDestroy() never deadlocks.
         android.os.Process.killProcess(android.os.Process.myPid());
         super.onDestroy();
+    }
+
+    /**
+     * Creates a persistent writable directory for a .zip-backed RPG Maker game so
+     * Game.ini and save files (Save*.rxdata / Save*.rvdata2) live on disk while assets
+     * stream directly from the .zip mounted via PhysFS.
+     */
+    private File prepareZipWorkDir(MkxpGame mkxpGame) {
+        File workDir = new File(new File(MkxpRtpManager.getMkxpRootDir(this), "saves"), mkxpGame.id);
+        if (!workDir.isDirectory()) workDir.mkdirs();
+        File gameIni = new File(workDir, "Game.ini");
+        if (!gameIni.isFile()) {
+            boolean extracted = false;
+            try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(mkxpGame.gameDir, java.nio.charset.StandardCharsets.UTF_8)) {
+                java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zf.entries();
+                while (entries.hasMoreElements()) {
+                    java.util.zip.ZipEntry entry = entries.nextElement();
+                    if (entry.isDirectory()) continue;
+                    String norm = entry.getName().replace('\\', '/');
+                    if (norm.startsWith("./")) norm = norm.substring(2);
+                    if (norm.equalsIgnoreCase("game.ini")) {
+                        try (java.io.InputStream in = zf.getInputStream(entry);
+                             FileOutputStream out = new FileOutputStream(gameIni)) {
+                            byte[] buf = new byte[8192];
+                            int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        }
+                        extracted = true;
+                        break;
+                    }
+                }
+            }
+            catch (Exception ignored) {}
+
+            if (!extracted) {
+                int ver = mkxpGame.getEffectiveRgssVersion();
+                String scripts = ver == 1 ? "Data\\Scripts.rxdata" : (ver == 2 ? "Data\\Scripts.rvdata" : "Data\\Scripts.rvdata2");
+                String lib = ver == 1 ? "RGSS104E.dll" : (ver == 2 ? "RGSS202E.dll" : "System\\RGSS301.dll");
+                FileUtils.writeString(gameIni, "[Game]\nLibrary=" + lib + "\nScripts=" + scripts + "\nTitle=" + mkxpGame.name + "\n");
+            }
+        }
+        return workDir;
     }
 
     private void openLog() {

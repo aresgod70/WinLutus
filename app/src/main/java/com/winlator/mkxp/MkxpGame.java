@@ -78,8 +78,12 @@ public class MkxpGame {
         return engine != null ? engine.rgssVersion : 0;
     }
 
+    public boolean isZipArchive() {
+        return gameDir != null && gameDir.isFile() && gameDir.getName().toLowerCase(Locale.ENGLISH).endsWith(".zip");
+    }
+
     public boolean exists() {
-        return gameDir != null && gameDir.isDirectory() && MkxpGameScanner.isValidGameDir(gameDir);
+        return gameDir != null && (gameDir.isDirectory() || isZipArchive()) && MkxpGameScanner.isValidGameDir(gameDir);
     }
 
     /**
