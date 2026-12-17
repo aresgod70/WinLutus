@@ -472,6 +472,9 @@ class Html5GameServer {
             config.put("contextMenu", "off");
             config.put("preferredRenderer", renderer);
             config.put("scale", scaleMode);
+            config.put("forceScale", true);
+            config.put("salign", "");
+            config.put("forceAlign", true);
             config.put("letterbox", letterbox);
             config.put("quality", "high");
             config.put("allowScriptAccess", true);
@@ -497,7 +500,7 @@ class Html5GameServer {
             .append(",baseUrl=").append(JSONObject.quote(baseUrl)).append(";");
         html.append("window.__winlatorStretch=function(on){");
         html.append("if(!player)return;");
-        html.append("try{player.config=Object.assign({},player.config,{scale:on?'exactFit':'showAll',letterbox:on?'off':'on'});window.dispatchEvent(new Event('resize'));}catch(e){}");
+        html.append("try{player.config=Object.assign({},player.config,{scale:on?'exactFit':'showAll',forceScale:true,salign:'',forceAlign:true,letterbox:on?'off':'on'});window.dispatchEvent(new Event('resize'));}catch(e){}");
         html.append("};");
         html.append("document.addEventListener('contextmenu',function(e){e.preventDefault();});");
         html.append("window.addEventListener('load',function(){");
