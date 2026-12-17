@@ -58,6 +58,11 @@ public class ContainerManager {
                             container.setRootDir(new File(homeDir, RootFS.USER+"-"+container.id));
                             JSONObject data = new JSONObject(FileUtils.readString(container.getConfigFile()));
                             container.loadData(data);
+                            if (WineInfo.isOldArm64ECWine(context, container.getWineVersion())) {
+                                WineUtils.updateArm64ECFontPaths(container.getRootDir());
+                                container.setWineVersion(WineInfo.WINE_ARM64EC.identifier());
+                                container.saveData();
+                            }
                             containers.add(container);
                             maxContainerId = Math.max(maxContainerId, container.id);
                         }
@@ -557,7 +562,12 @@ public class ContainerManager {
         else {
             // 先尝试从 WCP 系统获取容器模板
             boolean result = false;
-            try {
+            if (WineInfo.fromIdentifier(context, wineVersion) == WineInfo.WINE_ARM64EC) {
+                File file = new File(RootFS.find(context).getRootDir(), WineInfo.WINE_ARM64EC.path+"/prefixPack.tzst");
+                result = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, file, containerDir);
+                if (result) WineUtils.updateArm64ECFontPaths(containerDir);
+            }
+            else try {
                 com.winlator.contents.ContentsManager contentsManager = new com.winlator.contents.ContentsManager(context);
                 contentsManager.syncContents();
                 com.winlator.contents.ContentProfile profile = contentsManager.getProfileByEntryName(wineVersion);

@@ -33,11 +33,11 @@ public abstract class RootFSInstaller {
      * wine.tzst), so a new Wine is installed without reinstalling the rootfs. */
     public static final byte WINE_VERSION = 16; // TODO increment it on wine.tzst update
     public static final String WINE_FILENAME = "wine.tzst";
-    /* The Arm64EC Wine is a Wine package (.wcp layout: profile.json and prefixPack.tzst at the top),
-     * installed where the packages go, so it is listed like any other installed Wine. */
-    public static final byte ARM64EC_WINE_VERSION = 4; // TODO increment it on wine-arm64ec.tzst update
+    /* The built-in Arm64EC Wine (/opt/arm64ec-wine) has the layout of a Wine package (.wcp):
+     * profile.json and prefixPack.tzst at the top. */
+    public static final byte ARM64EC_WINE_VERSION = 5; // TODO increment it on wine-arm64ec.tzst update
     public static final String ARM64EC_WINE_FILENAME = "wine-arm64ec.tzst";
-    private static final String ARM64EC_WINE_PATH = "/opt/contents/Wine/11.6-arm64ec-0";
+    private static final byte ARM64EC_WINE_OWN_DIR_VERSION = 5; // older ones were installed as a Wine package
 
     private static void resetContainerRFSVersions(Context context) {
         ContainerManager manager = new ContainerManager(context);
@@ -63,6 +63,7 @@ public abstract class RootFSInstaller {
         final DownloadProgressDialog dialog = new DownloadProgressDialog(activity);
         dialog.show(R.string.installing_system_files);
         Executors.newSingleThreadExecutor().execute(() -> {
+            removeOldArm64ECWine(activity, rootFS);
             clearRootDir(rootDir);
             final long contentLength = TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir) +
                                        TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, WINE_FILENAME, rootDir) +
@@ -118,9 +119,20 @@ public abstract class RootFSInstaller {
         return FileUtils.writeString(versionFile, String.valueOf(WINE_VERSION));
     }
 
+    /* Removes the built-in Arm64EC Wine of older versions from the folder of the Wine packages. The
+     * installed version tells it apart from a .wcp installed by the user, so this must be done while
+     * the version file is still there. */
+    private static void removeOldArm64ECWine(Context context, RootFS rootFS) {
+        int version = rootFS.getArm64ECWineVersion();
+        if (version == 0 || version >= ARM64EC_WINE_OWN_DIR_VERSION) return;
+        FileUtils.delete(new File(rootFS.getRootDir(), WineInfo.OLD_ARM64EC_PATH));
+        new ContainerManager(context); // gives its containers the new name
+    }
+
     private static boolean extractArm64ECWine(Context context, RootFS rootFS, TarCompressorUtils.OnExtractFileListener listener) {
-        File wineDir = new File(rootFS.getRootDir(), ARM64EC_WINE_PATH);
+        File wineDir = new File(rootFS.getRootDir(), WineInfo.WINE_ARM64EC.path);
         File versionFile = rootFS.getArm64ECWineVersionFile();
+        removeOldArm64ECWine(context, rootFS);
         FileUtils.delete(versionFile);
         FileUtils.delete(wineDir);
         wineDir.mkdirs();

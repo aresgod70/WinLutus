@@ -17,7 +17,12 @@ import java.util.regex.Pattern;
 
 public class WineInfo implements Parcelable {
     public static final WineInfo WINE_X86_64 = new WineInfo("11.6", null, "x86_64", "/opt/x86_64-wine");
+    public static final WineInfo WINE_ARM64EC = new WineInfo("11.6", null, "arm64ec", "/opt/arm64ec-wine");
     public static final WineInfo MAIN_WINE_VERSION = WINE_X86_64;
+    /* The built-in Arm64EC Wine was first installed like a Wine package, with a package's name and
+     * folder. Only a .wcp installed by the user has them now. */
+    public static final String OLD_ARM64EC_IDENTIFIER = "Wine-11.6-arm64ec-0";
+    public static final String OLD_ARM64EC_PATH = "/opt/contents/Wine/11.6-arm64ec-0";
     /* the built-in Wines of older rootfs versions: 10.10 x86_64 now means the built-in Wine,
      * 10.14 arm64ec is shipped as a .wcp (versionName 10.14-arm64ec, versionCode 0) */
     private static final String LEGACY_X86_64 = "Wine-10.10-x86_64";
@@ -71,8 +76,13 @@ public class WineInfo implements Parcelable {
         return (this == WINE_X86_64) || (path != null && path.equals("/opt/x86_64-wine"));
     }
 
+    /* comes with the app, so it can't be removed */
+    public boolean isBuiltIn() {
+        return this == WINE_X86_64 || this == WINE_ARM64EC;
+    }
+
     public String identifier() {
-        if (this == WINE_X86_64) return "Wine-"+version+"-x86_64";
+        if (isBuiltIn()) return "Wine-"+version+"-"+arch;
         return "wine-"+fullVersion()+"-"+arch;
     }
 
@@ -114,6 +124,7 @@ public class WineInfo implements Parcelable {
         if (identifier == null) return MAIN_WINE_VERSION;
 
         if (identifier.equalsIgnoreCase(WINE_X86_64.identifier()) || identifier.equalsIgnoreCase(LEGACY_X86_64)) return WINE_X86_64;
+        if (identifier.equalsIgnoreCase(WINE_ARM64EC.identifier()) || isOldArm64ECWine(context, identifier)) return WINE_ARM64EC;
         if (identifier.equalsIgnoreCase(LEGACY_ARM64EC)) identifier = LEGACY_ARM64EC + "-0";
 
         ContentsManager contentsManager = new ContentsManager(context);
@@ -164,6 +175,12 @@ public class WineInfo implements Parcelable {
             String arch = identifier.toLowerCase().contains("arm64ec") ? "arm64ec" : "x86_64";
             return new WineInfo(ver, null, arch, path);
         }
+    }
+
+    /* whether this old name means the built-in Arm64EC Wine and not a .wcp installed by the user */
+    public static boolean isOldArm64ECWine(Context context, String wineVersion) {
+        return OLD_ARM64EC_IDENTIFIER.equalsIgnoreCase(wineVersion) &&
+               !(new File(RootFS.find(context).getRootDir(), OLD_ARM64EC_PATH)).isDirectory();
     }
 
     public static boolean isMainWineVersion(String wineVersion) {

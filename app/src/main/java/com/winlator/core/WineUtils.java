@@ -16,6 +16,7 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
 import java.util.Locale;
 
@@ -541,6 +542,27 @@ public static void setWinVersion(Container container, String winVersionIdentifie
             registryEditor.setStringValue(key64, "CurrentBuildNumber", currentBuild);
             registryEditor.setStringValue(key64, "ProductName", "Microsoft "+winVersion.description);
         }
+    }
+
+    /* The container pattern of the Arm64EC Wine has font paths in the folder of a Wine package;
+     * the built-in one is in its own folder. */
+    public static void updateArm64ECFontPaths(File containerDir) {
+        File systemRegFile = new File(containerDir, ".wine/system.reg");
+        byte[] data = systemRegFile.isFile() ? FileUtils.read(systemRegFile) : null;
+        if (data == null) return;
+
+        // one char per byte, so everything else stays as it is
+        String text = new String(data, StandardCharsets.ISO_8859_1);
+        String newText = text.replace(toRegistryPath(WineInfo.OLD_ARM64EC_PATH), toRegistryPath(WineInfo.WINE_ARM64EC.path));
+        if (newText.equals(text)) return;
+
+        File tmpFile = new File(containerDir, ".wine/system.reg.tmp");
+        if (!FileUtils.write(tmpFile, newText.getBytes(StandardCharsets.ISO_8859_1)) || !tmpFile.renameTo(systemRegFile)) tmpFile.delete();
+    }
+
+    /* a rootfs folder as it is written in a .reg file, where backslashes are doubled */
+    private static String toRegistryPath(String path) {
+        return "Z:"+path.replace("/", "\\\\")+"\\\\";
     }
 
     private static void setupSystemFonts(WineRegistryEditor registryEditor, String winePath) {

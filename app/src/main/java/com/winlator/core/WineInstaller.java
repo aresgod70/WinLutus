@@ -173,7 +173,9 @@ public abstract class WineInstaller {
     public static ArrayList<WineInfo> getInstalledWineInfos(Context context) {
         ArrayList<WineInfo> wineInfos = new ArrayList<>();
         wineInfos.add(WineInfo.WINE_X86_64);
-        File installedWineDir = RootFS.find(context).getInstalledWineDir();
+        RootFS rootFS = RootFS.find(context);
+        if ((new File(rootFS.getRootDir(), WineInfo.WINE_ARM64EC.path)).isDirectory()) wineInfos.add(WineInfo.WINE_ARM64EC);
+        File installedWineDir = rootFS.getInstalledWineDir();
 
         File[] files = installedWineDir.listFiles();
         if (files != null) {
