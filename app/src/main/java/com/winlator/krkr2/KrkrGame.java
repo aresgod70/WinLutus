@@ -39,6 +39,8 @@ public class KrkrGame {
     public boolean virtualMouse = false;
     public boolean showFps = false;
     public boolean forceDefaultFont = false;
+    /** The archives aren't encrypted, or the user starts the game natively anyway. */
+    public boolean protectionChecked = false;
 
     private Bitmap iconBitmap;
     private boolean iconLoaded;
@@ -153,6 +155,7 @@ public class KrkrGame {
             data.put("virtualMouse", virtualMouse);
             data.put("showFps", showFps);
             data.put("forceDefaultFont", forceDefaultFont);
+            data.put("protectionChecked", protectionChecked);
             FileUtils.writeString(getFile(context), data.toString(2));
         }
         catch (JSONException ignored) {}
@@ -183,6 +186,7 @@ public class KrkrGame {
             game.virtualMouse = data.optBoolean("virtualMouse", false);
             game.showFps = data.optBoolean("showFps", false);
             game.forceDefaultFont = data.optBoolean("forceDefaultFont", false);
+            game.protectionChecked = data.optBoolean("protectionChecked", false);
             return game;
         }
         catch (Exception e) {

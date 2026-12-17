@@ -272,60 +272,71 @@ public class KrkrGameScanner {
      * iff its XP3 index contains a root-level startup.tjs entry (matching TVPCheckArchive).
      */
     public static boolean xp3ContainsStartupTjs(File file) {
-        if (file == null || !file.isFile() || file.length() < XP3_MAGIC.length + 12) return false;
+        if (file == null || !file.isFile()) return false;
+        boolean[] found = {false};
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
-            long fileLen = raf.length();
-            long xp3Offset = findXp3Offset(raf, fileLen);
-            if (xp3Offset < 0 || xp3Offset + 19 > fileLen) return false;
-
-            raf.seek(xp3Offset + 11);
-            for (int iter = 0; iter < 8; iter++) {
-                if (raf.getFilePointer() + 8 > fileLen) return false;
-                long indexRelOfs = readLE64(raf);
-                long indexPos = xp3Offset + indexRelOfs;
-                if (indexRelOfs < 0 || indexPos < 0 || indexPos + 9 > fileLen) return false;
-
-                raf.seek(indexPos);
-                int indexFlag = raf.readUnsignedByte();
-                int encode = indexFlag & XP3_INDEX_ENCODE_MASK;
-                byte[] indexData;
-
-                if (encode == XP3_INDEX_ENCODE_ZLIB) {
-                    if (raf.getFilePointer() + 16 > fileLen) return false;
-                    long compSize = readLE64(raf);
-                    long rawSize = readLE64(raf);
-                    if (compSize < 0 || rawSize < 0 || compSize > MAX_INDEX_BYTES || rawSize > MAX_INDEX_BYTES ||
-                        raf.getFilePointer() + compSize > fileLen) {
-                        return false;
-                    }
-                    byte[] compressed = new byte[(int) compSize];
-                    raf.readFully(compressed);
-                    indexData = inflate(compressed, (int) rawSize);
-                    if (indexData == null) return false;
-                }
-                else if (encode == XP3_INDEX_ENCODE_RAW) {
-                    if (raf.getFilePointer() + 8 > fileLen) return false;
-                    long rawSize = readLE64(raf);
-                    if (rawSize < 0 || rawSize > MAX_INDEX_BYTES || raf.getFilePointer() + rawSize > fileLen) {
-                        return false;
-                    }
-                    indexData = new byte[(int) rawSize];
-                    if (rawSize > 0) raf.readFully(indexData);
-                }
-                else {
-                    return false;
-                }
-
-                if (indexData.length > 0 && indexContainsStartupTjs(indexData)) {
-                    return true;
-                }
-                if ((indexFlag & XP3_INDEX_CONTINUE) == 0) {
-                    break;
-                }
-            }
+            forEachIndex(raf, (xp3Offset, index) -> {
+                found[0] = indexContainsStartupTjs(index);
+                return !found[0];
+            });
         }
         catch (IOException ignored) {}
-        return false;
+        return found[0];
+    }
+
+    interface IndexCallback {
+        /** Gets an unpacked index of the archive at xp3Offset, returns false to stop. */
+        boolean onIndex(long xp3Offset, byte[] index) throws IOException;
+    }
+
+    /** Reads the indexes of a standalone .xp3 or of an .exe with an appended archive. */
+    static void forEachIndex(RandomAccessFile raf, IndexCallback callback) throws IOException {
+        long fileLen = raf.length();
+        if (fileLen < XP3_MAGIC.length + 12) return;
+        long xp3Offset = findXp3Offset(raf, fileLen);
+        if (xp3Offset < 0 || xp3Offset + 19 > fileLen) return;
+
+        raf.seek(xp3Offset + 11);
+        for (int iter = 0; iter < 8; iter++) {
+            if (raf.getFilePointer() + 8 > fileLen) return;
+            long indexRelOfs = readLE64(raf);
+            long indexPos = xp3Offset + indexRelOfs;
+            if (indexRelOfs < 0 || indexPos < 0 || indexPos + 9 > fileLen) return;
+
+            raf.seek(indexPos);
+            int indexFlag = raf.readUnsignedByte();
+            int encode = indexFlag & XP3_INDEX_ENCODE_MASK;
+            byte[] indexData;
+
+            if (encode == XP3_INDEX_ENCODE_ZLIB) {
+                if (raf.getFilePointer() + 16 > fileLen) return;
+                long compSize = readLE64(raf);
+                long rawSize = readLE64(raf);
+                if (compSize < 0 || rawSize < 0 || compSize > MAX_INDEX_BYTES || rawSize > MAX_INDEX_BYTES ||
+                    raf.getFilePointer() + compSize > fileLen) {
+                    return;
+                }
+                byte[] compressed = new byte[(int) compSize];
+                raf.readFully(compressed);
+                indexData = inflate(compressed, (int) rawSize);
+                if (indexData == null) return;
+            }
+            else if (encode == XP3_INDEX_ENCODE_RAW) {
+                if (raf.getFilePointer() + 8 > fileLen) return;
+                long rawSize = readLE64(raf);
+                if (rawSize < 0 || rawSize > MAX_INDEX_BYTES || raf.getFilePointer() + rawSize > fileLen) return;
+                indexData = new byte[(int) rawSize];
+                if (rawSize > 0) raf.readFully(indexData);
+            }
+            else {
+                return;
+            }
+
+            long nextPos = raf.getFilePointer();
+            if (indexData.length > 0 && !callback.onIndex(xp3Offset, indexData)) return;
+            if ((indexFlag & XP3_INDEX_CONTINUE) == 0) return;
+            raf.seek(nextPos);
+        }
     }
 
     private static long findXp3Offset(RandomAccessFile raf, long fileLen) throws IOException {
@@ -396,7 +407,7 @@ public class KrkrGameScanner {
         return false;
     }
 
-    private static byte[] inflate(byte[] compressed, int rawSize) {
+    static byte[] inflate(byte[] compressed, int rawSize) {
         if (rawSize == 0) return new byte[0];
         Inflater inflater = new Inflater();
         try {
@@ -420,7 +431,7 @@ public class KrkrGameScanner {
         }
     }
 
-    private static boolean matchesAt(byte[] buf, int offset, byte[] pattern) {
+    static boolean matchesAt(byte[] buf, int offset, byte[] pattern) {
         for (int i = 0; i < pattern.length; i++) {
             if (buf[offset + i] != pattern[i]) return false;
         }
@@ -433,7 +444,7 @@ public class KrkrGameScanner {
         return readLE64(b, 0);
     }
 
-    private static long readLE64(byte[] b, int o) {
+    static long readLE64(byte[] b, int o) {
         return (b[o] & 0xFFL)
             | ((b[o + 1] & 0xFFL) << 8)
             | ((b[o + 2] & 0xFFL) << 16)
@@ -444,7 +455,7 @@ public class KrkrGameScanner {
             | ((b[o + 7] & 0xFFL) << 56);
     }
 
-    private static int readLE32(byte[] b, int o) {
+    static int readLE32(byte[] b, int o) {
         return (b[o] & 0xFF)
             | ((b[o + 1] & 0xFF) << 8)
             | ((b[o + 2] & 0xFF) << 16)
@@ -547,55 +558,12 @@ public class KrkrGameScanner {
     }
 
     private static void collectXp3ImageCandidates(File file, List<Xp3ImageCandidate> out) {
-        if (file == null || !file.isFile() || file.length() < XP3_MAGIC.length + 12) return;
+        if (file == null || !file.isFile()) return;
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
-            long fileLen = raf.length();
-            long xp3Offset = findXp3Offset(raf, fileLen);
-            if (xp3Offset < 0 || xp3Offset + 19 > fileLen) return;
-
-            raf.seek(xp3Offset + 11);
-            for (int iter = 0; iter < 8; iter++) {
-                if (raf.getFilePointer() + 8 > fileLen) return;
-                long indexRelOfs = readLE64(raf);
-                long indexPos = xp3Offset + indexRelOfs;
-                if (indexRelOfs < 0 || indexPos < 0 || indexPos + 9 > fileLen) return;
-
-                raf.seek(indexPos);
-                int indexFlag = raf.readUnsignedByte();
-                int encode = indexFlag & XP3_INDEX_ENCODE_MASK;
-                byte[] indexData;
-
-                if (encode == XP3_INDEX_ENCODE_ZLIB) {
-                    if (raf.getFilePointer() + 16 > fileLen) return;
-                    long compSize = readLE64(raf);
-                    long rawSize = readLE64(raf);
-                    if (compSize < 0 || rawSize < 0 || compSize > MAX_INDEX_BYTES || rawSize > MAX_INDEX_BYTES ||
-                        raf.getFilePointer() + compSize > fileLen) {
-                        return;
-                    }
-                    byte[] compressed = new byte[(int) compSize];
-                    raf.readFully(compressed);
-                    indexData = inflate(compressed, (int) rawSize);
-                    if (indexData == null) return;
-                }
-                else if (encode == XP3_INDEX_ENCODE_RAW) {
-                    if (raf.getFilePointer() + 8 > fileLen) return;
-                    long rawSize = readLE64(raf);
-                    if (rawSize < 0 || rawSize > MAX_INDEX_BYTES || raf.getFilePointer() + rawSize > fileLen) {
-                        return;
-                    }
-                    indexData = new byte[(int) rawSize];
-                    if (rawSize > 0) raf.readFully(indexData);
-                }
-                else {
-                    return;
-                }
-
-                if (indexData.length > 0) {
-                    scanIndexForImages(file, xp3Offset, indexData, out);
-                }
-                if ((indexFlag & XP3_INDEX_CONTINUE) == 0) break;
-            }
+            forEachIndex(raf, (xp3Offset, index) -> {
+                scanIndexForImages(file, xp3Offset, index, out);
+                return true;
+            });
         }
         catch (IOException ignored) {}
     }

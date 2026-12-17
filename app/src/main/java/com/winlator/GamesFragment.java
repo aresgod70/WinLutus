@@ -61,6 +61,7 @@ import com.winlator.krkr2.KrkrGame;
 import com.winlator.krkr2.KrkrGameActivity;
 import com.winlator.krkr2.KrkrGameScanner;
 import com.winlator.krkr2.KrkrPatchDialog;
+import com.winlator.krkr2.KrkrProtection;
 import com.winlator.mkxp.MkxpEngine;
 import com.winlator.mkxp.MkxpGame;
 import com.winlator.mkxp.MkxpGameActivity;
@@ -315,6 +316,8 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         final RenPyGameScanner.Candidate renpy;
         final GodotGameScanner.Candidate godot;
         final EvbUnpacker.Candidate evb;
+        /** Only the game's own exe can read its files, so it needs Wine. */
+        boolean needsWine;
 
         ScanCandidate(Html5GameScanner.Candidate html5) {
             this.html5 = html5;
@@ -983,7 +986,9 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             for (KrkrGameScanner.Candidate c : KrkrGameScanner.scan(root, existingKrkr)) {
                 String dirKey = canonicalPath(c.gameDir);
                 if (detectedDirs.add(dirKey)) {
-                    candidates.add(new ScanCandidate(c));
+                    ScanCandidate candidate = new ScanCandidate(c);
+                    candidate.needsWine = !c.alreadyAdded && KrkrProtection.isEncrypted(c.gameDir, c.entry);
+                    candidates.add(candidate);
                 }
             }
             for (RenPyGameScanner.Candidate c : RenPyGameScanner.scan(root, existingExternal)) {
@@ -1029,10 +1034,24 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             return;
         }
 
+        if (newGames.size() == 1 && newGames.get(0).needsWine) {
+            final ScanCandidate candidate = newGames.get(0);
+            showNeedsWineDialog(candidate.getName(), candidate.getGameDir(), R.string.krkr_protected_add_anyway, () -> {
+                candidate.save(context);
+                refreshContent();
+            });
+            return;
+        }
+
         String[] labels = new String[newGames.size()];
+        boolean hasWineGames = false;
         for (int i = 0; i < labels.length; i++) {
             ScanCandidate candidate = newGames.get(i);
             labels[i] = candidate.getName() + "  (" + candidate.getEngineTitle() + ")";
+            if (candidate.needsWine) {
+                labels[i] += " - " + getString(R.string.krkr_protected_label);
+                hasWineGames = true;
+            }
         }
 
         ContentDialog dialog = new ContentDialog(context);
@@ -1041,8 +1060,9 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         listView.getLayoutParams().width = AppUtils.getPreferredDialogWidth(context);
         listView.setChoiceMode(ListView.CHOICE_MODE_MULTIPLE);
         listView.setAdapter(new ArrayAdapter<>(context, R.layout.simple_list_item_multiple_choice, labels));
-        for (int i = 0; i < labels.length; i++) listView.setItemChecked(i, true);
+        for (int i = 0; i < labels.length; i++) listView.setItemChecked(i, !newGames.get(i).needsWine);
         listView.setVisibility(View.VISIBLE);
+        if (hasWineGames) dialog.setMessage(getString(R.string.krkr_protected_scan_hint, getString(R.string.games_scan_wine)));
 
         Button btConfirm = dialog.findViewById(R.id.BTConfirm);
         btConfirm.setText(R.string.add);
@@ -1066,6 +1086,50 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             if (!evbToExtract.isEmpty()) extractAndAddEvbGames(evbToExtract);
         });
         dialog.show();
+    }
+
+    /** Suggests Wine for a game the native engine can't read; onAnyway continues without it. */
+    private void showNeedsWineDialog(String name, final File gameDir, int anywayResId, final Runnable onAnyway) {
+        final ContentDialog dialog = new ContentDialog(getContext());
+        dialog.setTitle(name);
+        dialog.setMessage(getString(R.string.krkr_protected_message));
+        Button btConfirm = dialog.findViewById(R.id.BTConfirm);
+        btConfirm.setText(R.string.krkr_protected_use_wine);
+        dialog.setOnConfirmCallback(() -> scanWineGames(gameDir.getPath()));
+        Button btAnyway = dialog.findViewById(R.id.BTReset);
+        btAnyway.setText(anywayResId);
+        btAnyway.setVisibility(View.VISIBLE);
+        btAnyway.setOnClickListener((v) -> {
+            dialog.dismiss();
+            onAnyway.run();
+        });
+        dialog.show();
+    }
+
+    /** Starts the game, the first time only after checking that the native engine can read it. */
+    private void runKrkrGame(final KrkrGame game) {
+        final FragmentActivity activity = getActivity();
+        if (activity == null) return;
+        if (game.protectionChecked) {
+            KrkrGameActivity.start(activity, game);
+            return;
+        }
+
+        preloaderDialog.show(R.string.loading);
+        Executors.newSingleThreadExecutor().execute(() -> {
+            final boolean encrypted = KrkrProtection.isEncrypted(game.gameDir, game.entry);
+            activity.runOnUiThread(() -> {
+                preloaderDialog.close();
+                if (!isAdded()) return;
+                Runnable start = () -> {
+                    game.protectionChecked = true;
+                    game.save(activity);
+                    KrkrGameActivity.start(activity, game);
+                };
+                if (encrypted) showNeedsWineDialog(game.name, game.gameDir, R.string.krkr_protected_start_anyway, start);
+                else start.run();
+            });
+        });
     }
 
     private void extractAndAddEvbGames(final List<EvbUnpacker.Candidate> evbList) {
@@ -1256,7 +1320,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             startActivityForResult(MkxpGameActivity.createIntent(getContext(), game.mkxpGame), REQUEST_MKXP_GAME);
         }
         else if (game.isKrkr()) {
-            KrkrGameActivity.start(getContext(), game.krkrGame);
+            runKrkrGame(game.krkrGame);
         }
         else if (game.isExternal()) {
             ExternalRuntimeLauncher.launch(getContext(), game.externalGame);
@@ -1623,6 +1687,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             if (pos >= 0 && pos < entries.size()) {
                 game.entry = entries.get(pos);
                 game.manualEntry = true;
+                game.protectionChecked = false;
                 game.save(context);
                 AppUtils.showToast(context, getString(R.string.krkr_launch_entry_saved, labels[pos]));
             }
@@ -1874,6 +1939,11 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
 
     /** "Scan Wine games": pick a container, then a folder; the found .exe files become shortcuts. */
     private void scanWineGames() {
+        scanWineGames(null);
+    }
+
+    /** path is the folder to scan, or null to let the user pick one. */
+    private void scanWineGames(final String path) {
         final ArrayList<Container> containers = manager.getContainers();
         if (containers.isEmpty()) {
             AppUtils.showToast(getContext(), "Please create a container first.");
@@ -1892,6 +1962,10 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             int position = sContainer.getSelectedItemPosition();
             if (position < 0) return;
             final Container container = containers.get(position);
+            if (path != null) {
+                scanFolderForWineGames(container, path);
+                return;
+            }
             MainActivity activity = (MainActivity) getActivity();
             if (activity == null) return;
             activity.setOpenFileCallback((uri) -> {

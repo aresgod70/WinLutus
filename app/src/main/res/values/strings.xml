@@ -619,6 +619,12 @@
     <string name="krkr_launch_entry_root">Game folder (startup.tjs)</string>
     <string name="krkr_launch_entry_none">No launch targets found in game folder</string>
     <string name="krkr_launch_entry_saved">Launch file set to %s</string>
+    <string name="krkr_protected_message">The files of this game are protected. Only its own .exe can read them, so it needs Wine and won\'t start in KiriKiri2.</string>
+    <string name="krkr_protected_use_wine">Add to Wine</string>
+    <string name="krkr_protected_add_anyway">Add anyway</string>
+    <string name="krkr_protected_start_anyway">Start anyway</string>
+    <string name="krkr_protected_label">protected, needs Wine</string>
+    <string name="krkr_protected_scan_hint">Protected games don\'t start in KiriKiri2. Use \"%s\" to add them.</string>
     <string name="krkr_download_patch">Download Patch</string>
     <string name="krkr_patch_add_source">Add Custom Patch Page</string>
     <string name="krkr_patch_source_name_hint">Name (optional)</string>
