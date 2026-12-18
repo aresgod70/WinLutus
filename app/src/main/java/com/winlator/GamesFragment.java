@@ -702,6 +702,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
 
     private void updateViewStyleMenuTitle(MenuItem menuItem) {
         if (menuItem == null) return;
+        refreshViewStyleMenuItem(menuItem);
         menuItem.setTitle(viewStyle == ViewStyle.GRID ? R.string.native_games_view_list : R.string.native_games_view_grid);
     }
 
