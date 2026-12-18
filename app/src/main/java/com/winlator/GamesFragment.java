@@ -299,6 +299,15 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             return NativeCoverArt.loadForHtml5(context, html5Game);
         }
 
+        NativeCoverArt.ScrapeStatus syncCoverArt(Context context) {
+            if (isFolder()) return NativeCoverArt.ScrapeStatus.SKIPPED;
+            if (isWine()) return NativeCoverArt.scrapeForShortcut(context, shortcut);
+            if (isMkxp()) return NativeCoverArt.scrapeForMkxp(context, mkxpGame);
+            if (isKrkr()) return NativeCoverArt.scrapeForKrkr(context, krkrGame);
+            if (isExternal()) return NativeCoverArt.scrapeForExternal(context, externalGame);
+            return NativeCoverArt.scrapeForHtml5(context, html5Game);
+        }
+
         void remove(Context context) {
             String key = getSelectionKey();
             ICON_CACHE.remove(key);
@@ -838,6 +847,10 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             scanWineGames();
             return true;
         }
+        else if (itemId == R.id.menu_item_sync_covers) {
+            syncCovers();
+            return true;
+        }
         else if (itemId == R.id.menu_item_mkxp_rtp) {
             showRtpFoldersDialog();
             return true;
@@ -847,6 +860,53 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             return true;
         }
         return super.onOptionsItemSelected(menuItem);
+    }
+
+    private void syncCovers() {
+        final MainActivity activity = (MainActivity) getActivity();
+        if (activity == null) return;
+        String baseUrl = NativeCoverArt.getConfiguredScraperUrl(activity);
+        if (baseUrl.isEmpty()) {
+            AppUtils.showToast(activity, R.string.games_sync_covers_no_url);
+            return;
+        }
+
+        final ArrayList<NativeGameEntry> targets = new ArrayList<>();
+        for (NativeGameEntry entry : allGames) {
+            if (!entry.isFolder()) targets.add(entry);
+        }
+        if (targets.isEmpty()) {
+            AppUtils.showToast(activity, getString(R.string.games_sync_covers_done, 0, 0, 0));
+            return;
+        }
+
+        activity.preloaderDialog.show(R.string.games_syncing_covers);
+        Executors.newSingleThreadExecutor().execute(() -> {
+            int downloaded = 0;
+            int skipped = 0;
+            int notFound = 0;
+            final int total = targets.size();
+            for (int i = 0; i < total; i++) {
+                final int idx = i + 1;
+                activity.runOnUiThread(() -> {
+                    if (isAdded()) {
+                        activity.preloaderDialog.setMessage(getString(R.string.games_syncing_covers) + " (" + idx + "/" + total + ")");
+                    }
+                });
+                NativeCoverArt.ScrapeStatus status = targets.get(i).syncCoverArt(activity);
+                if (status == NativeCoverArt.ScrapeStatus.DOWNLOADED) downloaded++;
+                else if (status == NativeCoverArt.ScrapeStatus.NOT_FOUND) notFound++;
+                else skipped++;
+            }
+            final int d = downloaded, s = skipped, nf = notFound;
+            activity.runOnUiThread(() -> {
+                activity.preloaderDialog.close();
+                if (!isAdded()) return;
+                clearIconCache();
+                refreshContent();
+                AppUtils.showToast(activity, getString(R.string.games_sync_covers_done, d, s, nf));
+            });
+        });
     }
 
     private void toggleFilter() {

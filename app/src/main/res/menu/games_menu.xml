@@ -21,6 +21,11 @@
         app:showAsAction="never" />
 
     <item
+        android:id="@+id/menu_item_sync_covers"
+        android:title="@string/games_sync_covers"
+        app:showAsAction="never" />
+
+    <item
         android:id="@+id/menu_item_view_style"
         android:title="@string/native_games_view_list"
         app:showAsAction="never" />

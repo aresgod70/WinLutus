@@ -262,6 +262,51 @@ public final class NativeCoverArt {
         return 0;
     }
 
+    public enum ScrapeStatus {
+        DOWNLOADED,
+        SKIPPED,
+        NOT_FOUND,
+        ERROR
+    }
+
+    public static String getConfiguredScraperUrl(Context context) {
+        if (context == null) return "";
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String url = prefs.getString(PREF_COVER_SCRAPER_URL, "");
+        return url != null ? url.trim() : "";
+    }
+
+    public static ScrapeStatus scrapeForKrkr(Context context, KrkrGame game) {
+        if (context == null || game == null) return ScrapeStatus.SKIPPED;
+        return scrapeRemoteCover(context, KrkrGame.getGamesDir(context), game.id, game.gameDir, game.name);
+    }
+
+    public static ScrapeStatus scrapeForMkxp(Context context, MkxpGame game) {
+        if (context == null || game == null) return ScrapeStatus.SKIPPED;
+        return scrapeRemoteCover(context, MkxpGame.getGamesDir(context), game.id, game.gameDir, game.name);
+    }
+
+    public static ScrapeStatus scrapeForHtml5(Context context, Html5Game game) {
+        if (context == null || game == null) return ScrapeStatus.SKIPPED;
+        return scrapeRemoteCover(context, Html5Game.getGamesDir(context), game.id, game.gameDir, game.name);
+    }
+
+    public static ScrapeStatus scrapeForExternal(Context context, ExternalRuntimeGame game) {
+        if (context == null || game == null) return ScrapeStatus.SKIPPED;
+        return scrapeRemoteCover(context, ExternalRuntimeGame.getGamesDir(context), game.id, game.gameDir, game.name);
+    }
+
+    public static ScrapeStatus scrapeForShortcut(Context context, Shortcut shortcut) {
+        if (context == null || shortcut == null || shortcut.file == null || shortcut.file.isDirectory()) {
+            return ScrapeStatus.SKIPPED;
+        }
+        File coversDir = getShortcutCoversDir(context);
+        String id = getShortcutCoverId(shortcut);
+        File exeFile = resolveShortcutExe(shortcut);
+        File gameDir = exeFile != null ? exeFile.getParentFile() : null;
+        return scrapeRemoteCover(context, coversDir, id, gameDir, shortcut.name);
+    }
+
     private static Result loadCustomFolderOrScrapedCover(Context context, File cacheDir, String id, File gameDir, String fallbackName) {
         File custom = customCoverFile(cacheDir, id);
         if (custom.isFile()) {
@@ -275,35 +320,35 @@ public final class NativeCoverArt {
             if (bmp != null) return new Result(bmp, true);
         }
 
-        return loadOrScrapeRemoteCover(context, cacheDir, id, gameDir, fallbackName);
+        // Only read already-synced covers from local cache; network scraping runs only on "Sync Covers".
+        File cachedImg = scrapedCoverFile(cacheDir, id);
+        if (cachedImg.isFile()) {
+            Bitmap bmp = BitmapFactory.decodeFile(cachedImg.getPath());
+            if (bmp != null) return new Result(bmp, true);
+        }
+        return null;
     }
 
-    private static Result loadOrScrapeRemoteCover(Context context, File cacheDir, String id, File gameDir, String fallbackName) {
-        if (context == null || cacheDir == null || id == null) return null;
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        String baseUrl = prefs.getString(PREF_COVER_SCRAPER_URL, "");
-        if (baseUrl == null) return null;
-        baseUrl = baseUrl.trim();
-        if (baseUrl.isEmpty()) return null;
+    private static ScrapeStatus scrapeRemoteCover(Context context, File cacheDir, String id, File gameDir, String fallbackName) {
+        if (context == null || cacheDir == null || id == null) return ScrapeStatus.SKIPPED;
+        if (customCoverFile(cacheDir, id).isFile() || findFolderCoverFile(gameDir) != null) {
+            return ScrapeStatus.SKIPPED;
+        }
+
+        String baseUrl = getConfiguredScraperUrl(context);
+        if (baseUrl.isEmpty()) return ScrapeStatus.SKIPPED;
 
         String gameId = extractGameId(gameDir, fallbackName);
-        if (gameId == null) return null;
+        if (gameId == null) return ScrapeStatus.SKIPPED;
 
         String fullUrl = buildScraperUrl(baseUrl, gameId);
-        if (fullUrl == null) return null;
+        if (fullUrl == null) return ScrapeStatus.SKIPPED;
 
         File cachedImg = scrapedCoverFile(cacheDir, id);
         File metaFile = scrapedMetaFile(cacheDir, id);
         String meta = metaFile.isFile() ? FileUtils.readString(metaFile) : null;
-        if (meta != null) {
-            String trimmed = meta.trim();
-            if (trimmed.equals("OK\n" + fullUrl) && cachedImg.isFile()) {
-                Bitmap bmp = BitmapFactory.decodeFile(cachedImg.getPath());
-                if (bmp != null) return new Result(bmp, true);
-            }
-            else if (trimmed.equals("MISS\n" + fullUrl)) {
-                return null;
-            }
+        if (meta != null && meta.trim().equals("OK\n" + fullUrl) && cachedImg.isFile()) {
+            return ScrapeStatus.SKIPPED;
         }
 
         HttpURLConnection conn = null;
@@ -319,25 +364,27 @@ public final class NativeCoverArt {
                 if (raw != null && raw.length > 0) {
                     Bitmap bmp = decodeScaled(raw, MAX_COVER_DIM);
                     if (bmp != null) {
-                        if (writeJpeg(cachedImg, bmp, 90)) {
+                        boolean saved = writeJpeg(cachedImg, bmp, 90);
+                        bmp.recycle();
+                        if (saved) {
                             FileUtils.writeString(metaFile, "OK\n" + fullUrl);
+                            return ScrapeStatus.DOWNLOADED;
                         }
-                        return new Result(bmp, true);
                     }
                 }
+                return ScrapeStatus.ERROR;
             }
             else if (code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_GONE) {
-                cachedImg.delete();
-                FileUtils.writeString(metaFile, "MISS\n" + fullUrl);
+                return ScrapeStatus.NOT_FOUND;
             }
+            return ScrapeStatus.ERROR;
         }
         catch (Exception ignored) {
-            // Network unreachable or timeout: do not cache a miss so it can retry when server is back.
+            return ScrapeStatus.ERROR;
         }
         finally {
             if (conn != null) conn.disconnect();
         }
-        return null;
     }
 
     public static String extractGameId(File gameDir, String fallbackName) {
