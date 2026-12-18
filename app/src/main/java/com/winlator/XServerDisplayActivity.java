@@ -517,6 +517,24 @@ public class XServerDisplayActivity extends AppCompatActivity {
             }
 
             @Override
+            public boolean isStretchToScreen() {
+                return xServerView != null && xServerView.getRenderer().isStretchWindows();
+            }
+
+            @Override
+            public void onStretchToScreenChanged(boolean stretch) {
+                if (xServerView == null) return;
+                GLRenderer renderer = xServerView.getRenderer();
+                renderer.setStretchWindows(stretch);
+                // the letterbox of a 4:3 desktop goes too
+                if (stretch && !renderer.isFullscreen()) renderer.setFullscreen(true);
+                if (shortcut != null) {
+                    shortcut.putExtra("stretchToScreen", stretch ? "1" : null);
+                    shortcut.saveData();
+                }
+            }
+
+            @Override
             public void onOpenResolution() {
                 showResolutionDialog();
                 drawerLayout.closeDrawers();
@@ -1320,6 +1338,11 @@ public class XServerDisplayActivity extends AppCompatActivity {
         renderer.setFullscreen(startAsFullscreen);
 
         renderer.setForceWindowsFullscreen(shortcut != null && shortcut.getExtra("forceFullscreen", "0").equals("1"));
+        boolean stretchToScreen = shortcut != null && shortcut.getExtra("stretchToScreen", "0").equals("1");
+        if (stretchToScreen) {
+            renderer.setStretchWindows(true);
+            renderer.setFullscreen(true);
+        }
         renderer.setDefaultSceneSize(screenInfo.width, screenInfo.height);
 
         xServer.setRenderer(renderer);

@@ -36,6 +36,8 @@ import java.util.List;
 public final class XServerSidePanel extends FrameLayout {
     public interface Host {
         void onToggleFullscreen();
+        boolean isStretchToScreen();
+        void onStretchToScreenChanged(boolean stretch);
         void onOpenResolution();
         void onOpenScreenEffects();
         void onEnterPip();
@@ -219,6 +221,8 @@ public final class XServerSidePanel extends FrameLayout {
         Context ctx = getContext();
         contentContainer.addView(makeTitle("Screen"));
         contentContainer.addView(makeActionButton(ctx.getString(R.string.toggle_fullscreen), host::onToggleFullscreen));
+        contentContainer.addView(makeSwitchCard(ctx.getString(R.string.stretch_to_screen),
+            host.isStretchToScreen(), host::onStretchToScreenChanged));
         String trLabel = host.isTranslatorActive()
             ? "Hide Translator"
             : ctx.getString(R.string.screen_translator);

@@ -155,6 +155,9 @@ public class ShortcutSettingsDialog extends ContentDialog {
         final CheckBox cbForceFullscreen = findViewById(R.id.CBForceFullscreen);
         cbForceFullscreen.setChecked(shortcut.getExtra("forceFullscreen", "0").equals("1"));
 
+        final CheckBox cbStretchToScreen = findViewById(R.id.CBStretchToScreen);
+        cbStretchToScreen.setChecked(shortcut.getExtra("stretchToScreen", "0").equals("1"));
+
         final CheckBox cbStartAsFullscreen = findViewById(R.id.CBStartAsFullscreen);
         String startAsFsExtra = shortcut.getExtra("startAsFullscreen");
         cbStartAsFullscreen.setChecked(!startAsFsExtra.isEmpty() ? startAsFsExtra.equals("true") : shortcut.container.isStartAsFullscreen());
@@ -229,6 +232,7 @@ public class ShortcutSettingsDialog extends ContentDialog {
                 shortcut.putExtra("audioDriver", audioDriver);
                 shortcut.putExtra("audioDriverConfig", audioDriverConfig);
                 shortcut.putExtra("forceFullscreen", cbForceFullscreen.isChecked() ? "1" : null);
+                shortcut.putExtra("stretchToScreen", cbStretchToScreen.isChecked() ? "1" : null);
                 shortcut.putExtra("startAsFullscreen", String.valueOf(cbStartAsFullscreen.isChecked()));
 
                 String wincomponents = ContainerDetailFragment.getWinComponents(getContentView());

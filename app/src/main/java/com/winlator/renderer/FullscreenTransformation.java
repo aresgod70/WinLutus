@@ -15,6 +15,18 @@ public class FullscreenTransformation {
     }
 
     public void update(ScreenInfo screenInfo, short originWidth, short originHeight) {
+        update(screenInfo, originWidth, originHeight, false);
+    }
+
+    /** stretch: fill the whole screen instead of keeping the window's aspect ratio */
+    public void update(ScreenInfo screenInfo, short originWidth, short originHeight, boolean stretch) {
+        if (stretch) {
+            x = 0;
+            y = 0;
+            width = (short)screenInfo.width;
+            height = (short)screenInfo.height;
+            return;
+        }
         short targetHeight = (short)Math.min(screenInfo.height, ((float)screenInfo.width / originWidth) * originHeight);
         short targetWidth = (short)(((float)targetHeight / originHeight) * originWidth);
         this.x = (short)((screenInfo.width - targetWidth) * 0.5f);

@@ -452,6 +452,13 @@
                         android:layout_marginTop="4dp" />
 
                     <CheckBox
+                        android:id="@+id/CBStretchToScreen"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/stretch_to_screen"
+                        android:layout_marginTop="4dp" />
+
+                    <CheckBox
                         android:id="@+id/CBStartAsFullscreen"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"

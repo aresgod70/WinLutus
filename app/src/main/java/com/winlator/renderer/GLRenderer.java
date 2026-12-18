@@ -51,6 +51,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private final Drawable rootCursorDrawable;
     private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();
     private boolean forceWindowsFullscreen;
+    /* stretch a game window that nearly fills the screen (e.g. 4:3 on 16:9) to the whole screen */
+    private boolean stretchWindows;
     private boolean fullscreen = false;
     private boolean toggleFullscreen = false;
     protected boolean viewportNeedsUpdate = true;
@@ -140,6 +142,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             fullscreen = !fullscreen;
             toggleFullscreen = false;
             viewportNeedsUpdate = true;
+            /* the touch mapping follows the viewport */
+            if (onSceneChangedListener != null) onSceneChangedListener.run();
         }
 
         if (effectComposer.hasEffects()) {
@@ -445,23 +449,34 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             Window parent = window.getParent();
             boolean transparent = window.attributes.isTransparent() || parent.attributes.isTransparent() || parent.isLayered() || window.isLayered();
 
-            if (forceWindowsFullscreen) {
+            if (forceWindowsFullscreen || stretchWindows) {
                 short width = window.getWidth();
                 short height = window.getHeight();
                 FullscreenTransformation fullscreenTransformation = null;
                 /* fill the shown desktop, not the whole (larger) X screen */
                 ScreenInfo sceneInfo = new ScreenInfo(sceneWidth, sceneHeight);
 
-                boolean inBounds = width >= ScreenInfo.MIN_WIDTH && height >= ScreenInfo.MIN_HEIGHT && width < sceneInfo.width && height < sceneInfo.height;
+                boolean inBounds;
+                if (forceWindowsFullscreen && !stretchWindows) {
+                    inBounds = width >= ScreenInfo.MIN_WIDTH && height >= ScreenInfo.MIN_HEIGHT && width < sceneInfo.width && height < sceneInfo.height;
+                }
+                else {
+                    /* stretching: also a window as tall or as wide as the screen (4:3 on 16:9);
+                       without force fullscreen only one that nearly fills the screen, not dialogs */
+                    boolean fits = width >= ScreenInfo.MIN_WIDTH && height >= ScreenInfo.MIN_HEIGHT
+                        && width <= sceneInfo.width && height <= sceneInfo.height
+                        && (width < sceneInfo.width || height < sceneInfo.height);
+                    inBounds = fits && (forceWindowsFullscreen || width >= sceneInfo.width * 0.9f || height >= sceneInfo.height * 0.9f);
+                }
                 if (window.getType() == Window.Type.NORMAL && inBounds && window.hasNoDecorations()) {
                     fullscreenTransformation = window.getFullscreenTransformation();
                     if (fullscreenTransformation == null) window.setFullscreenTransformation(fullscreenTransformation = new FullscreenTransformation(window));
-                    fullscreenTransformation.update(sceneInfo, window.getWidth(), window.getHeight());
+                    fullscreenTransformation.update(sceneInfo, window.getWidth(), window.getHeight(), stretchWindows);
 
                     if (parent != xServer.windowManager.rootWindow && parent.getChildCount() == 1 && parent.hasDecoration(Decoration.BORDER) && parent.hasDecoration(Decoration.TITLE)) {
                         FullscreenTransformation parentFullscreenTransformation = parent.getFullscreenTransformation();
                         if (parentFullscreenTransformation == null) parent.setFullscreenTransformation(parentFullscreenTransformation = new FullscreenTransformation(parent));
-                        parentFullscreenTransformation.update(sceneInfo, parent.getWidth(), parent.getHeight());
+                        parentFullscreenTransformation.update(sceneInfo, parent.getWidth(), parent.getHeight(), stretchWindows);
 
                         removeRenderableWindow(parent);
                     }
@@ -471,7 +486,11 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
                 renderableWindows.add(new RenderableWindow(window.getContent(), x, y, transparent, fullscreenTransformation));
             }
-            else renderableWindows.add(new RenderableWindow(window.getContent(), x, y, transparent, null));
+            else {
+                /* drop what an earlier stretch left, so clicks are not mapped through it */
+                window.setFullscreenTransformation(null);
+                renderableWindows.add(new RenderableWindow(window.getContent(), x, y, transparent, null));
+            }
         }
 
         if (!window.attributes.isRenderSubwindows()) syncCompositeRedirectTexture(window);
@@ -484,7 +503,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             }
 
             if (hasViewableChild && window != xServer.windowManager.rootWindow && window.attributes.isViewable()) {
-                FullscreenTransformation fullscreenTransformation = forceWindowsFullscreen ? window.getFullscreenTransformation() : null;
+                FullscreenTransformation fullscreenTransformation = forceWindowsFullscreen || stretchWindows ? window.getFullscreenTransformation() : null;
                 RenderableWindow overlay = new RenderableWindow(window.getContent(), x, y, false, fullscreenTransformation, true);
                 /* not for the desktop: its children are other programs' windows, which can move */
                 overlay.keepOverlays = !window.isDesktopWindow();
@@ -575,9 +594,21 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         this.forceWindowsFullscreen = forceWindowsFullscreen;
     }
 
+    public boolean isStretchWindows() {
+        return stretchWindows;
+    }
+
+    public void setStretchWindows(boolean stretchWindows) {
+        this.stretchWindows = stretchWindows;
+        xServerView.queueEvent(this::updateScene);
+        xServerView.requestRender();
+    }
+
     public void setFullscreen(boolean fullscreen) {
         this.fullscreen = fullscreen;
         viewportNeedsUpdate = true;
+        if (onSceneChangedListener != null) onSceneChangedListener.run();
+        if (xServerView != null) xServerView.requestRender();
     }
     
     public boolean isFullscreen() {

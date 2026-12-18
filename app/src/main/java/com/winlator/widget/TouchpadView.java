@@ -112,7 +112,8 @@ public class TouchpadView extends View implements View.OnCapturedPointerListener
             XForm.makeTranslation(xform, -viewTransformation.viewOffsetX, -viewTransformation.viewOffsetY);
             XForm.scale(xform, invAspect, invAspect);
         }
-        else XForm.makeScale(xform, invAspect, invAspect);
+        /* fullscreen stretches the scene over the whole view, each axis on its own */
+        else XForm.makeScale(xform, (float)innerWidth / outerWidth, (float)innerHeight / outerHeight);
         XForm.translate(xform, renderer.getSceneX(), renderer.getSceneY());
     }
 
