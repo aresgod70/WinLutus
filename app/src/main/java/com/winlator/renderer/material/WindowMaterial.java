@@ -10,6 +10,8 @@ public class WindowMaterial extends ShaderMaterial {
         public final Uniform noAlpha = new Uniform("noAlpha");
         public final Uniform flipY = new Uniform("flipY");
         public final Uniform uvRect = new Uniform("uvRect");
+        /* min.xy, max.xy of the texture coordinates that may be read (keeps a part's filtering inside it) */
+        public final Uniform uvClamp = new Uniform("uvClamp");
     }
 
     @Override
@@ -39,12 +41,13 @@ public class WindowMaterial extends ShaderMaterial {
 
             "uniform sampler2D windowTexture;",
             "uniform float noAlpha;",
+            "uniform vec4 uvClamp;",
             "in vec2 vUV;",
 
             "layout(location = 0) out vec4 outFragColor;",
 
             "void main() {",
-                "vec4 texelColor = texture(windowTexture, vUV);",
+                "vec4 texelColor = texture(windowTexture, clamp(vUV, uvClamp.xy, uvClamp.zw));",
                 "outFragColor = vec4(texelColor.rgb, max(texelColor.a, noAlpha));",
             "}"
         );

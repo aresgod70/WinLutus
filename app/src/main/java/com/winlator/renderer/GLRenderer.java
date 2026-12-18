@@ -282,6 +282,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             windowMaterial.setUniformFloatArray(windowMaterial.uniforms.xform, tmpXForm1);
             windowMaterial.setUniformBool(windowMaterial.uniforms.flipY, texture.isFlipY());
             windowMaterial.setUniformVec4(windowMaterial.uniforms.uvRect, 0.0f, 0.0f, 1.0f, 1.0f);
+            windowMaterial.setUniformVec4(windowMaterial.uniforms.uvClamp, 0.0f, 0.0f, 1.0f, 1.0f);
 
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, quadVertices.count());
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
@@ -325,6 +326,11 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
                 windowMaterial.setUniformFloatArray(windowMaterial.uniforms.xform, tmpXForm1);
                 windowMaterial.setUniformVec4(windowMaterial.uniforms.uvRect, rectX / drawable.width, rectY / drawable.height,
                     rectWidth / drawable.width, rectHeight / drawable.height);
+                /* scaled up, linear filtering at the rect's edge would blend in the pixels next to it
+                   (often black), leaving a thin dark line where the part ends: read only inside it */
+                windowMaterial.setUniformVec4(windowMaterial.uniforms.uvClamp,
+                    (rectX + 0.5f) / drawable.width, (rectY + 0.5f) / drawable.height,
+                    (rectX + rectWidth - 0.5f) / drawable.width, (rectY + rectHeight - 0.5f) / drawable.height);
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, quadVertices.count());
             }
             windowMaterial.setUniformVec4(windowMaterial.uniforms.uvRect, 0.0f, 0.0f, 1.0f, 1.0f);
