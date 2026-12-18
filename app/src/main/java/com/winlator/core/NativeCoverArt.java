@@ -1,9 +1,12 @@
 package com.winlator.core;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
+
+import androidx.preference.PreferenceManager;
 
 import com.winlator.container.Shortcut;
 import com.winlator.html5.Html5Game;
@@ -18,9 +21,13 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Loads card artwork for Native Games and Wine Shortcuts in strict priority order:
@@ -30,8 +37,14 @@ import java.util.Locale;
  *   4. Default icon_gamepad.png (handled by caller when null is returned)
  */
 public final class NativeCoverArt {
+    public static final String PREF_COVER_SCRAPER_URL = "cover_scraper_url";
     private static final int MAX_COVER_DIM = 512;
     private static final int MAX_CUSTOM_COVER_DIM = 640;
+    private static final int MAX_SCRAPED_BYTES = 10 * 1024 * 1024;
+    private static final int SCRAPE_CONNECT_TIMEOUT_MS = 3000;
+    private static final int SCRAPE_READ_TIMEOUT_MS = 5000;
+    private static final Pattern TRAILING_GAME_ID =
+        Pattern.compile("(?:^|[^A-Za-z0-9])((?:IG|RG|RJ|RA|VO|ST|IT|VJ|d_|v|r|G|D)\\d+)$");
 
     public static final class Result {
         public final Bitmap bitmap;
@@ -55,6 +68,14 @@ public final class NativeCoverArt {
 
     private static File legacyNoCoverMarker(File gamesDir, String id) {
         return new File(gamesDir, id + "_nocover");
+    }
+
+    private static File scrapedCoverFile(File gamesDir, String id) {
+        return new File(gamesDir, id + "_scraped_cover.jpg");
+    }
+
+    private static File scrapedMetaFile(File gamesDir, String id) {
+        return new File(gamesDir, id + "_scraped_meta.txt");
     }
 
     public static boolean hasCustomCover(File gamesDir, String id) {
@@ -88,12 +109,14 @@ public final class NativeCoverArt {
         customCoverFile(gamesDir, id).delete();
         legacyAutoCoverFile(gamesDir, id).delete();
         legacyNoCoverMarker(gamesDir, id).delete();
+        scrapedCoverFile(gamesDir, id).delete();
+        scrapedMetaFile(gamesDir, id).delete();
     }
 
     public static Result loadForKrkr(Context context, KrkrGame game) {
         if (context == null || game == null) return null;
         File gamesDir = KrkrGame.getGamesDir(context);
-        Result cover = loadCustomOrFolderCover(gamesDir, game.id, game.gameDir);
+        Result cover = loadCustomFolderOrScrapedCover(context, gamesDir, game.id, game.gameDir, game.name);
         if (cover != null) return cover;
 
         Bitmap icon = game.getIcon(context);
@@ -103,7 +126,7 @@ public final class NativeCoverArt {
     public static Result loadForMkxp(Context context, MkxpGame game) {
         if (context == null || game == null) return null;
         File gamesDir = MkxpGame.getGamesDir(context);
-        Result cover = loadCustomOrFolderCover(gamesDir, game.id, game.gameDir);
+        Result cover = loadCustomFolderOrScrapedCover(context, gamesDir, game.id, game.gameDir, game.name);
         if (cover != null) return cover;
 
         Bitmap icon = game.getIcon(context);
@@ -113,7 +136,7 @@ public final class NativeCoverArt {
     public static Result loadForHtml5(Context context, Html5Game game) {
         if (context == null || game == null) return null;
         File gamesDir = Html5Game.getGamesDir(context);
-        Result cover = loadCustomOrFolderCover(gamesDir, game.id, game.gameDir);
+        Result cover = loadCustomFolderOrScrapedCover(context, gamesDir, game.id, game.gameDir, game.name);
         if (cover != null) return cover;
 
         Bitmap icon = game.getIcon(context);
@@ -123,7 +146,7 @@ public final class NativeCoverArt {
     public static Result loadForExternal(Context context, ExternalRuntimeGame game) {
         if (context == null || game == null) return null;
         File gamesDir = ExternalRuntimeGame.getGamesDir(context);
-        Result cover = loadCustomOrFolderCover(gamesDir, game.id, game.gameDir);
+        Result cover = loadCustomFolderOrScrapedCover(context, gamesDir, game.id, game.gameDir, game.name);
         if (cover != null) return cover;
 
         Bitmap icon = game.getIcon(context);
@@ -148,7 +171,7 @@ public final class NativeCoverArt {
         File exeFile = resolveShortcutExe(shortcut);
         File gameDir = exeFile != null ? exeFile.getParentFile() : null;
 
-        Result cover = loadCustomOrFolderCover(coversDir, id, gameDir);
+        Result cover = loadCustomFolderOrScrapedCover(context, coversDir, id, gameDir, shortcut.name);
         if (cover != null) return cover;
 
         Bitmap exeIcon = extractExeIconFromFolder(gameDir, exeFile);
@@ -239,7 +262,7 @@ public final class NativeCoverArt {
         return 0;
     }
 
-    private static Result loadCustomOrFolderCover(File cacheDir, String id, File gameDir) {
+    private static Result loadCustomFolderOrScrapedCover(Context context, File cacheDir, String id, File gameDir, String fallbackName) {
         File custom = customCoverFile(cacheDir, id);
         if (custom.isFile()) {
             Bitmap bmp = BitmapFactory.decodeFile(custom.getPath());
@@ -251,7 +274,126 @@ public final class NativeCoverArt {
             Bitmap bmp = decodeCoverFile(folderCover);
             if (bmp != null) return new Result(bmp, true);
         }
+
+        return loadOrScrapeRemoteCover(context, cacheDir, id, gameDir, fallbackName);
+    }
+
+    private static Result loadOrScrapeRemoteCover(Context context, File cacheDir, String id, File gameDir, String fallbackName) {
+        if (context == null || cacheDir == null || id == null) return null;
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String baseUrl = prefs.getString(PREF_COVER_SCRAPER_URL, "");
+        if (baseUrl == null) return null;
+        baseUrl = baseUrl.trim();
+        if (baseUrl.isEmpty()) return null;
+
+        String gameId = extractGameId(gameDir, fallbackName);
+        if (gameId == null) return null;
+
+        String fullUrl = buildScraperUrl(baseUrl, gameId);
+        if (fullUrl == null) return null;
+
+        File cachedImg = scrapedCoverFile(cacheDir, id);
+        File metaFile = scrapedMetaFile(cacheDir, id);
+        String meta = metaFile.isFile() ? FileUtils.readString(metaFile) : null;
+        if (meta != null) {
+            String trimmed = meta.trim();
+            if (trimmed.equals("OK\n" + fullUrl) && cachedImg.isFile()) {
+                Bitmap bmp = BitmapFactory.decodeFile(cachedImg.getPath());
+                if (bmp != null) return new Result(bmp, true);
+            }
+            else if (trimmed.equals("MISS\n" + fullUrl)) {
+                return null;
+            }
+        }
+
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(fullUrl).openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(SCRAPE_CONNECT_TIMEOUT_MS);
+            conn.setReadTimeout(SCRAPE_READ_TIMEOUT_MS);
+            conn.setRequestProperty("User-Agent", "WinLutus/1.0");
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_OK) {
+                byte[] raw = readStreamBytes(conn.getInputStream(), MAX_SCRAPED_BYTES);
+                if (raw != null && raw.length > 0) {
+                    Bitmap bmp = decodeScaled(raw, MAX_COVER_DIM);
+                    if (bmp != null) {
+                        if (writeJpeg(cachedImg, bmp, 90)) {
+                            FileUtils.writeString(metaFile, "OK\n" + fullUrl);
+                        }
+                        return new Result(bmp, true);
+                    }
+                }
+            }
+            else if (code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_GONE) {
+                cachedImg.delete();
+                FileUtils.writeString(metaFile, "MISS\n" + fullUrl);
+            }
+        }
+        catch (Exception ignored) {
+            // Network unreachable or timeout: do not cache a miss so it can retry when server is back.
+        }
+        finally {
+            if (conn != null) conn.disconnect();
+        }
         return null;
+    }
+
+    public static String extractGameId(File gameDir, String fallbackName) {
+        if (gameDir != null) {
+            String matched = matchTrailingGameId(gameDir.getName());
+            if (matched != null) return matched;
+
+            File parent = gameDir.getParentFile();
+            if (parent != null) {
+                matched = matchTrailingGameId(parent.getName());
+                if (matched != null) return matched;
+            }
+        }
+        return matchTrailingGameId(fallbackName);
+    }
+
+    private static String matchTrailingGameId(String rawName) {
+        if (rawName == null) return null;
+        String s = rawName.trim();
+        if (s.isEmpty()) return null;
+        String lower = s.toLowerCase(Locale.ENGLISH);
+        if (lower.endsWith(".zip") || lower.endsWith(".exe") || lower.endsWith(".lnk")) {
+            s = s.substring(0, s.length() - 4).trim();
+        }
+        while (!s.isEmpty() && (s.endsWith("]") || s.endsWith(")") || s.endsWith("】") || s.endsWith("）"))) {
+            s = s.substring(0, s.length() - 1).trim();
+        }
+        Matcher m = TRAILING_GAME_ID.matcher(s);
+        return m.find() ? m.group(1) : null;
+    }
+
+    private static String buildScraperUrl(String baseUrl, String gameId) {
+        String lower = baseUrl.toLowerCase(Locale.ENGLISH);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return null;
+        String encodedId = Uri.encode(gameId);
+        if (baseUrl.contains("{id}")) {
+            return baseUrl.replace("{id}", encodedId);
+        }
+        String normalized = baseUrl.endsWith("/") ? baseUrl : baseUrl + "/";
+        return normalized + encodedId + ".jpg";
+    }
+
+    private static byte[] readStreamBytes(InputStream is, int maxBytes) throws IOException {
+        if (is == null) return null;
+        try (InputStream in = is) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int total = 0;
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > maxBytes) return null;
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
     }
 
     /** Looks for Cover.png / Cover.jpg / Cover.jpeg / Cover.webp / Cover.bmp (case-insensitive) in gameDir. */

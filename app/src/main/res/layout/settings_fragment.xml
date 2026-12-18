@@ -244,6 +244,19 @@
                         android:id="@+id/SClipboardCharset"
                         android:layout_width="match_parent"
                         android:entries="@array/clipboard_charset_entries" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/cover_scraper_url"
+                        android:layout_marginTop="8dp" />
+
+                    <EditText
+                        style="@style/EditText"
+                        android:id="@+id/ETCoverScraperUrl"
+                        android:layout_width="match_parent"
+                        android:hint="@string/cover_scraper_url_hint"
+                        android:inputType="textUri" />
                 </LinearLayout>
 
                 <TextView

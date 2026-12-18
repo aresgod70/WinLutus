@@ -104,6 +104,11 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     private static final LruCache<String, NativeCoverArt.Result> ICON_CACHE = new LruCache<>(128);
     private static final HashSet<String> MISSING_ICONS = new HashSet<>();
 
+    public static void clearIconCache() {
+        ICON_CACHE.evictAll();
+        MISSING_ICONS.clear();
+    }
+
     private final ExecutorService iconLoader = Executors.newFixedThreadPool(2);
     /** ids of the selected games (prefixed by runtime so HTML5 and mkxp ids never collide) */
     private final HashSet<String> selectedIds = new HashSet<>();

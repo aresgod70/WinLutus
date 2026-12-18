@@ -163,6 +163,10 @@ public class SettingsFragment extends Fragment {
             }
         }
 
+        final EditText etCoverScraperUrl = view.findViewById(R.id.ETCoverScraperUrl);
+        final String oldCoverScraperUrl = preferences.getString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_URL, "");
+        etCoverScraperUrl.setText(oldCoverScraperUrl);
+
         final CheckBox cbEnableBackgroundWakelock = view.findViewById(R.id.CBEnableBackgroundWakelock);
         cbEnableBackgroundWakelock.setChecked(preferences.getBoolean("enable_background_wakelock", false));
 
@@ -248,6 +252,14 @@ public class SettingsFragment extends Fragment {
             editor.putBoolean("open_android_browser_from_wine", cbOpenAndroidBrowserFromWine.isChecked());
             editor.putBoolean("use_android_clipboard_on_wine", cbUseAndroidClipboardOnWine.isChecked());
             editor.putString("clipboard_charset", sClipboardCharset.getSelectedItem().toString());
+            String newCoverScraperUrl = etCoverScraperUrl.getText().toString().trim();
+            if (!newCoverScraperUrl.isEmpty()) {
+                editor.putString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_URL, newCoverScraperUrl);
+            }
+            else editor.remove(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_URL);
+            if (!newCoverScraperUrl.equals(oldCoverScraperUrl != null ? oldCoverScraperUrl.trim() : "")) {
+                GamesFragment.clearIconCache();
+            }
             editor.putBoolean("enable_background_protection", cbEnableBackgroundProtection.isChecked());
             editor.putBoolean("enable_background_wakelock", cbEnableBackgroundWakelock.isChecked());
 
