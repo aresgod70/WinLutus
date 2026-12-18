@@ -215,6 +215,22 @@ class Win32API
   end
 end
 
+# Fallback for CACAO's IniFile helper (used by エセフルスクリーン(CACAO) when
+# WND_SIZE::FILE_INI is set without the separate IniFile script).
+unless Object.const_defined?(:IniFile) ||
+       ($RGSS_SCRIPTS.is_a?(Array) && $RGSS_SCRIPTS.any? { |s| s.is_a?(Array) && s[3].is_a?(String) && s[3] =~ /\b(?:class|module)\s+IniFile\b/ })
+  module IniFile
+    def self.read(file, section, key, default = "")
+      val = Win32API.ini_value(file.to_s, section.to_s, key.to_s)
+      val.nil? ? default : val
+    end
+
+    def self.write(_file, _section, _key, _value)
+      true
+    end
+  end
+end
+
 # Ensure missing Windows/Japanese font names fall back to an installed CJK font
 # instead of mkxp-z's built-in Latin-only Liberation font (which renders CJK as squares).
 if defined?(Font)
