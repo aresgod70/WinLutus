@@ -179,8 +179,27 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
         XForm.makeTransform(tmpXForm2, -sceneX * magnifierZoom - pointerX, -sceneY * magnifierZoom - pointerY, magnifierZoom, magnifierZoom, 0);
 
+        if (stretchWindows) checkLetterboxes();
         renderWindows();
         if (cursorVisible) renderCursor();
+    }
+
+    /* finds black bars in windows that cover the screen, see FullscreenTransformation.checkLetterbox() */
+    private void checkLetterboxes() {
+        long now = System.currentTimeMillis();
+        boolean changed = false;
+        try (XLock lock = xServer.lock(XServer.Lockable.DRAWABLE_MANAGER)) {
+            for (RenderableWindow window : renderableWindows) {
+                FullscreenTransformation ft = window.fullscreenTransformation;
+                if (ft == null || !ft.letterbox || window.inferiorOverlay) continue;
+                if (ft.checkLetterbox(window.content, now)) {
+                    ft.updateLetterbox(sceneX, sceneY, sceneWidth, sceneHeight);
+                    changed = true;
+                }
+            }
+        }
+        /* the check runs on drawn frames only; look again soon while bars are being found */
+        if (changed) xServerView.requestRender();
     }
 
     @Override
@@ -456,8 +475,11 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
                 /* fill the shown desktop, not the whole (larger) X screen */
                 ScreenInfo sceneInfo = new ScreenInfo(sceneWidth, sceneHeight);
 
+                boolean coversScene = stretchWindows && !window.isDesktopWindow() && width == sceneWidth && height == sceneHeight
+                    && x == sceneX && y == sceneY && window.getContent() != null;
                 boolean inBounds;
-                if (forceWindowsFullscreen && !stretchWindows) {
+                if (coversScene) inBounds = false;
+                else if (forceWindowsFullscreen && !stretchWindows) {
                     inBounds = width >= ScreenInfo.MIN_WIDTH && height >= ScreenInfo.MIN_HEIGHT && width < sceneInfo.width && height < sceneInfo.height;
                 }
                 else {
@@ -481,6 +503,12 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
                         removeRenderableWindow(parent);
                     }
                     else parent.setFullscreenTransformation(null);
+                }
+                else if (coversScene) {
+                    /* the game drew its own black bars around the picture: crop them */
+                    fullscreenTransformation = window.getFullscreenTransformation();
+                    if (fullscreenTransformation == null) window.setFullscreenTransformation(fullscreenTransformation = new FullscreenTransformation(window));
+                    fullscreenTransformation.updateLetterbox(sceneX, sceneY, sceneWidth, sceneHeight);
                 }
                 else window.setFullscreenTransformation(null);
 
