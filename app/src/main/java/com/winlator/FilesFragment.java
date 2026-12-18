@@ -2977,10 +2977,19 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             ContentDialog conflictDialog = new ContentDialog(getContext());
             conflictDialog.setMessage(getString(R.string.files_overwrite_existing, existing));
             Button btOverwrite = conflictDialog.findViewById(R.id.BTConfirm);
+            Button btCancel = conflictDialog.findViewById(R.id.BTCancel);
+            Button btSkip = conflictDialog.findViewById(R.id.BTReset);
+            int padH = (int) com.winlator.core.UnitUtils.dpToPx(14);
+            for (Button b : new Button[]{btSkip, btCancel, btOverwrite}) {
+                b.setTextSize(14f);
+                b.setPadding(padH, 0, padH, 0);
+                b.setMinWidth(0);
+                b.setMinimumWidth(0);
+                b.setSingleLine(true);
+            }
             btOverwrite.setText(R.string.files_overwrite);
             conflictDialog.setOnConfirmCallback(() -> runPaste(sources, location, move, false, existingNames));
 
-            Button btSkip = conflictDialog.findViewById(R.id.BTReset);
             btSkip.setText(R.string.files_skip);
             btSkip.setVisibility(View.VISIBLE);
             btSkip.setOnClickListener(v -> {
