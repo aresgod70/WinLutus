@@ -74,7 +74,7 @@ public class Drawable extends XResource {
         lastPresentTime = android.os.SystemClock.uptimeMillis();
     }
 
-    /** Time of the last GL/Vulkan frame, 0 if there was none. */
+    /** Time of the last GL/Vulkan frame or other change of the content, 0 if there was none. */
     public long getLastPresentTime() {
         return lastPresentTime;
     }
@@ -109,24 +109,45 @@ public class Drawable extends XResource {
                     return;
                 }
             }
-            if (inferiorOverlays.size() >= MAX_INFERIOR_OVERLAYS) inferiorOverlays.remove(0);
+            if (inferiorOverlays.size() >= MAX_INFERIOR_OVERLAYS) {
+                /* dropping one would let an older child frame show through there: grow the one
+                   that needs the least extra area to cover the new drawing too */
+                long[] best = null;
+                long bestGrowth = Long.MAX_VALUE;
+                for (long[] overlay : inferiorOverlays) {
+                    long left = Math.min(overlay[0], x), top = Math.min(overlay[1], y);
+                    long right = Math.max(overlay[0] + overlay[2], x + width), bottom = Math.max(overlay[1] + overlay[3], y + height);
+                    long growth = (right - left) * (bottom - top) - overlay[2] * overlay[3];
+                    if (growth < bestGrowth) {
+                        bestGrowth = growth;
+                        best = overlay;
+                    }
+                }
+                long right = Math.max(best[0] + best[2], x + width), bottom = Math.max(best[1] + best[3], y + height);
+                best[0] = Math.min(best[0], x);
+                best[1] = Math.min(best[1], y);
+                best[2] = right - best[0];
+                best[3] = bottom - best[1];
+                best[4] = now;
+                return;
+            }
             inferiorOverlays.add(new long[]{x, y, width, height, now});
         }
     }
 
     /**
-     * Returns the overlay rectangles (x, y, width, height) drawn within maxAge ms, dropping older ones.
-     * Small ones, e.g. the text of an edit box over a still picture, are kept until the child windows
-     * show a new frame. childPresentTime is the time of their last frame, 0 to only use the age.
+     * Returns the overlay rectangles (x, y, width, height). Like on an X server the latest drawing
+     * wins: they are kept until the child windows show a newer frame (e.g. a game presenting only
+     * the changed parts with GDI between full frames). childPresentTime is the time of their last
+     * frame, -1 to keep them only for maxAge ms.
      */
     public short[] getInferiorOverlays(long maxAge, long childPresentTime) {
         synchronized (inferiorOverlays) {
             if (inferiorOverlays.isEmpty()) return null;
             long now = android.os.SystemClock.uptimeMillis();
             inferiorOverlays.removeIf(overlay -> {
-                if (now - overlay[4] <= maxAge) return false;
-                boolean small = overlay[2] * overlay[3] <= (long)width * height / 4;
-                return !small || childPresentTime == 0 || childPresentTime > overlay[4] + INFERIOR_OVERLAY_PRESENT_DELAY;
+                if (childPresentTime < 0) return now - overlay[4] > maxAge;
+                return childPresentTime > overlay[4] + INFERIOR_OVERLAY_PRESENT_DELAY;
             });
             if (inferiorOverlays.isEmpty()) return null;
             short[] result = new short[inferiorOverlays.size() * 4];
@@ -328,6 +349,8 @@ public class Drawable extends XResource {
 
     public void forceUpdate() {
         awaitingFirstPresent = false;
+        /* frames of a Vulkan driver presenting in software come as plain images */
+        lastPresentTime = android.os.SystemClock.uptimeMillis();
         if (ownTexture != null) ownTexture.setNeedsUpdate(true);
         if (!offscreenStorage || useSharedData) {
             texture.setNeedsUpdate(true);

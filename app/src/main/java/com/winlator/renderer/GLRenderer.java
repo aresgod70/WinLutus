@@ -290,9 +290,8 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     }
 
     /* Shows what was drawn into a window with an IncludeInferiors GC (Wine's window DCs) above its
-     * child windows, while it keeps being redrawn: e.g. a GDI video child window over the game's
-     * GL/Vulkan client window. When the drawing stops the children show again, but small drawings
-     * (text over a still picture) stay until the children show a new frame. */
+     * child windows until they show a newer frame: e.g. a GDI video child window over the game's
+     * GL/Vulkan client window. For desktop windows only while it keeps being redrawn. */
     private static final long INFERIOR_OVERLAY_MAX_AGE = 300;
 
     private void renderInferiorOverlay(Drawable drawable, int x, int y, FullscreenTransformation fullscreenTransformation, long childPresentTime) {
@@ -341,7 +340,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     /* Time of the last frame shown by the children of the window whose overlay entry is at index */
     private long getChildPresentTime(int index) {
         RenderableWindow overlay = renderableWindows.get(index);
-        if (!overlay.keepOverlays) return 0;
+        if (!overlay.keepOverlays) return -1;
         long time = 0;
         for (int i = index - 1; i >= 0 && renderableWindows.get(i).content != overlay.content; i--) {
             time = Math.max(time, renderableWindows.get(i).content.getLastPresentTime());
