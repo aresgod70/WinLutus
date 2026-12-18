@@ -31,11 +31,11 @@ public abstract class RootFSInstaller {
     public static final String FILENAME = "rootfs.tzst";
     /* The built-in Wine (/opt/x86_64-wine) comes apart from the rootfs (tools/pack_wine.py makes
      * wine.tzst), so a new Wine is installed without reinstalling the rootfs. */
-    public static final byte WINE_VERSION = 16; // TODO increment it on wine.tzst update
+    public static final byte WINE_VERSION = 17; // TODO increment it on wine.tzst update
     public static final String WINE_FILENAME = "wine.tzst";
     /* The built-in Arm64EC Wine (/opt/arm64ec-wine) has the layout of a Wine package (.wcp):
      * profile.json and prefixPack.tzst at the top. */
-    public static final byte ARM64EC_WINE_VERSION = 7; // TODO increment it on wine-arm64ec.tzst update
+    public static final byte ARM64EC_WINE_VERSION = 8; // TODO increment it on wine-arm64ec.tzst update
     public static final String ARM64EC_WINE_FILENAME = "wine-arm64ec.tzst";
     private static final byte ARM64EC_WINE_OWN_DIR_VERSION = 5; // older ones were installed as a Wine package
 
