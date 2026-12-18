@@ -1,0 +1,937 @@
+From aec968ff430c619b69dad015436cafd83df477ab Mon Sep 17 00:00:00 2001
+From: aresgod70 <royelconsoro@hotmail.com>
+Date: Thu, 17 Dec 2026 23:17:42 -0300
+Subject: [PATCH] Add support for Inno Setup 6.4.2 to 6.7.0 setup data
+
+64-bit loader offsets, slice and block sizes, the encryption header,
+new header/file/language fields and option sets, extra wizard image
+lists, the 7-Zip library and signature keys. Fully encrypted installers
+are reported as unsupported.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ README.md               |   2 +-
+ VERSION                 |   2 +-
+ src/loader/offsets.cpp  |  31 ++++++++++--
+ src/loader/offsets.hpp  |   8 ++--
+ src/setup/component.cpp |   6 ++-
+ src/setup/data.cpp      |  19 +++++++-
+ src/setup/file.cpp      |  24 +++++++++-
+ src/setup/file.hpp      |   2 +
+ src/setup/header.cpp    | 104 ++++++++++++++++++++++++++++++++++++----
+ src/setup/header.hpp    |   9 ++++
+ src/setup/info.cpp      |  58 +++++++++++++++++++++-
+ src/setup/info.hpp      |   5 ++
+ src/setup/language.cpp  |  33 ++++++++++---
+ src/setup/task.cpp      |   6 ++-
+ src/setup/version.cpp   |   7 +++
+ src/stream/block.cpp    |  12 +++--
+ src/stream/chunk.hpp    |   4 +-
+ src/stream/slice.cpp    |  25 ++++++----
+ src/stream/slice.hpp    |   8 ++--
+ src/util/storedenum.hpp |   9 ++++
+ 20 files changed, 323 insertions(+), 51 deletions(-)
+
+diff --git a/README.md b/README.md
+index 3a5e826..f2c79ad 100644
+--- a/README.md
++++ b/README.md
+@@ -1,7 +1,7 @@
+ 
+ # innoextract - A tool to unpack installers created by Inno Setup
+ 
+-[Inno Setup](https://jrsoftware.org/isinfo.php) is a tool to create installers for Microsoft Windows applications. innoextract allows to extract such installers under non-Windows systems without running the actual installer using wine. innoextract currently supports installers created by Inno Setup 1.2.10 to 6.3.3.
++[Inno Setup](https://jrsoftware.org/isinfo.php) is a tool to create installers for Microsoft Windows applications. innoextract allows to extract such installers under non-Windows systems without running the actual installer using wine. innoextract currently supports installers created by Inno Setup 1.2.10 to 6.7.4 (setup data 6.7.0).
+ 
+ In addition to standard Inno Setup installers, innoextract also supports some modified Inno Setup variants including Martijn Laan's My Inno Setup Extensions 1.3.10 to 3.0.6.1 as well as GOG.com's Inno Setup-based game installers. innoextract is able to unpack Wadjet Eye Games installers (to play with AGS), Arx Fatalis patches (for use with Arx Libertatis) as well as various other Inno Setup executables.
+ 
+diff --git a/VERSION b/VERSION
+index e2b4fe9..46fcad8 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1,7 +1,7 @@
+ innoextract 1.10-dev
+ 
+ Known working Inno Setup versions:
+-Inno Setup 1.2.10 to 6.3.3
++Inno Setup 1.2.10 to 6.7.4
+ 
+ Bug tracker:
+ https://innoextract.constexpr.org/issues
+diff --git a/src/loader/offsets.cpp b/src/loader/offsets.cpp
+index 0c0d6a4..6fa1442 100644
+--- a/src/loader/offsets.cpp
++++ b/src/loader/offsets.cpp
+@@ -109,7 +109,7 @@ bool offsets::load_from_exe_resource(std::istream & is) {
+ 	return load_offsets_at(is, resource.offset);
+ }
+ 
+-bool offsets::load_offsets_at(std::istream & is, boost::uint32_t pos) {
++bool offsets::load_offsets_at(std::istream & is, boost::uint64_t pos) {
+ 	
+ 	if(is.seekg(pos).fail()) {
+ 		is.clear();
+@@ -142,17 +142,42 @@ bool offsets::load_offsets_at(std::istream & is, boost::uint32_t pos) {
+ 	checksum.init();
+ 	checksum.update(magic, sizeof(magic));
+ 	
++	boost::uint32_t revision = 0;
+ 	if(version >= INNO_VERSION(5, 1,  5)) {
+-		boost::uint32_t revision = checksum.load<boost::uint32_t>(is);
++		revision = checksum.load<boost::uint32_t>(is);
+ 		if(is.fail()) {
+ 			is.clear();
+ 			debug("could not read loader header revision");
+ 			return false;
+-		} else if(revision != 1) {
++		} else if(revision != 1 && revision != 2) {
+ 			log_warning << "Unexpected setup loader revision: " << revision;
+ 		}
+ 	}
+ 	
++	if(revision == 2) {
++		// Inno Setup 6.5.0+: 64-bit offsets
++		(void)checksum.load<boost::uint64_t>(is); // total size
++		exe_offset = checksum.load<boost::uint64_t>(is);
++		exe_compressed_size = 0;
++		exe_uncompressed_size = checksum.load<boost::uint32_t>(is);
++		exe_checksum.type = crypto::CRC32;
++		exe_checksum.crc32 = checksum.load<boost::uint32_t>(is);
++		message_offset = 0;
++		header_offset = checksum.load<boost::uint64_t>(is);
++		data_offset = checksum.load<boost::uint64_t>(is);
++		(void)checksum.load<boost::uint32_t>(is); // padding
++		boost::uint32_t expected = util::load<boost::uint32_t>(is);
++		if(is.fail()) {
++			is.clear();
++			debug("could not read loader header");
++			return false;
++		}
++		if(checksum.finalize() != expected) {
++			log_warning << "Setup loader checksum mismatch!";
++		}
++		return true;
++	}
++	
+ 	(void)checksum.load<boost::uint32_t>(is);
+ 	exe_offset = checksum.load<boost::uint32_t>(is);
+ 	
+diff --git a/src/loader/offsets.hpp b/src/loader/offsets.hpp
+index f49bd91..742d1b5 100644
+--- a/src/loader/offsets.hpp
++++ b/src/loader/offsets.hpp
+@@ -60,7 +60,7 @@ struct offsets {
+ 	 *
+ 	 * A value of \c 0 means there is no setup.e32 embedded in this file
+ 	 */
+-	boost::uint32_t exe_offset;
++	boost::uint64_t exe_offset;
+ 	
+ 	/*!
+ 	 * Size of `setup.e32` after compression, in bytes
+@@ -93,7 +93,7 @@ struct offsets {
+ 	 *
+ 	 * Loading the version and headers is done in \ref setup::info.
+ 	 */
+-	boost::uint32_t header_offset;
++	boost::uint64_t header_offset;
+ 	
+ 	/*!
+ 	 * Offset of embedded `setup-1.bin` data
+@@ -109,7 +109,7 @@ struct offsets {
+ 	 * The layout of the chunks and files is stored in the \ref setup::data_entry headers
+ 	 * while the \ref setup::file_entry headers provide the filenames and meta information.
+ 	 */
+-	boost::uint32_t data_offset;
++	boost::uint64_t data_offset;
+ 	
+ 	/*!
+ 	 * \brief Find the setup loader offsets in a file
+@@ -128,7 +128,7 @@ private:
+ 	
+ 	bool load_from_exe_resource(std::istream & is);
+ 	
+-	bool load_offsets_at(std::istream & is, boost::uint32_t pos);
++	bool load_offsets_at(std::istream & is, boost::uint64_t pos);
+ 	
+ };
+ 
+diff --git a/src/setup/component.cpp b/src/setup/component.cpp
+index eab4f1a..9305311 100644
+--- a/src/setup/component.cpp
++++ b/src/setup/component.cpp
+@@ -75,7 +75,11 @@ void component_entry::load(std::istream & is, const info & i) {
+ 		extra_disk_pace_required = util::load<boost::uint32_t>(is);
+ 	}
+ 	if(i.version >= INNO_VERSION(4, 0, 0) || (i.version.is_isx() && i.version >= INNO_VERSION(3, 0, 3))) {
+-		level = util::load<boost::int32_t>(is);
++		if(i.version >= INNO_VERSION(6, 7, 0)) {
++			level = util::load<boost::uint8_t>(is);
++		} else {
++			level = util::load<boost::int32_t>(is);
++		}
+ 	} else {
+ 		level = 0;
+ 	}
+diff --git a/src/setup/data.cpp b/src/setup/data.cpp
+index 4444ce2..48ecd68 100644
+--- a/src/setup/data.cpp
++++ b/src/setup/data.cpp
+@@ -56,7 +56,11 @@ void data_entry::load(std::istream & is, const info & i) {
+ 		}
+ 	}
+ 	
+-	chunk.sort_offset = chunk.offset = util::load<boost::uint32_t>(is);
++	if(i.version >= INNO_VERSION(6, 5, 2)) {
++		chunk.sort_offset = chunk.offset = util::load<boost::uint64_t>(is);
++	} else {
++		chunk.sort_offset = chunk.offset = util::load<boost::uint32_t>(is);
++	}
+ 	
+ 	if(i.version >= INNO_VERSION(4, 0, 1)) {
+ 		file.offset = util::load<boost::uint64_t>(is);
+@@ -135,6 +139,17 @@ void data_entry::load(std::istream & is, const info & i) {
+ 	
+ 	stored_flag_reader<flags> flagreader(is, i.version.bits());
+ 	
++	if(i.version >= INNO_VERSION(6, 4, 3)) {
++		// Inno Setup 6.4.3+: fewer flags and no sign mode
++		flagreader.add(VersionInfoValid);
++		flagreader.add(TimeStampInUTC);
++		flagreader.add(CallInstructionOptimized);
++		flagreader.add(ChunkEncrypted);
++		flagreader.add(ChunkCompressed);
++		options |= flagreader.finalize();
++		sign = NoSetting;
++	} else {
++	
+ 	flagreader.add(VersionInfoValid);
+ 	flagreader.add(VersionInfoNotValid);
+ 	if(i.version >= INNO_VERSION(2, 0, 17) && i.version < INNO_VERSION(4, 0, 1)) {
+@@ -181,6 +196,8 @@ void data_entry::load(std::istream & is, const info & i) {
+ 		sign = NoSetting;
+ 	}
+ 	
++	}
++	
+ 	if(options & ChunkCompressed) {
+ 		chunk.compression = i.header.compression;
+ 	} else {
+diff --git a/src/setup/file.cpp b/src/setup/file.cpp
+index a2e917e..c5338e4 100644
+--- a/src/setup/file.cpp
++++ b/src/setup/file.cpp
+@@ -92,6 +92,18 @@ void file_entry::load(std::istream & is, const info & i) {
+ 	
+ 	load_condition_data(is, i);
+ 	
++	if(i.version >= INNO_VERSION(6, 5, 0)) {
++		// Excludes, DownloadISSigSource, DownloadUserName, DownloadPassword, ExtractArchivePassword
++		for(int k = 0; k < 5; k++) {
++			util::binary_string::skip(is);
++		}
++		// Verification: ISSigAllowedKeys, SHA-256 hash, type
++		util::binary_string::skip(is);
++		char hash[32];
++		is.read(hash, std::streamsize(sizeof(hash)));
++		(void)util::load<boost::uint8_t>(is);
++	}
++	
+ 	load_version_data(is, i.version);
+ 	
+ 	location = util::load<boost::uint32_t>(is, i.version.bits());
+@@ -189,8 +201,16 @@ void file_entry::load(std::istream & is, const info & i) {
+ 	if(i.version >= INNO_VERSION(5, 2, 5)) {
+ 		flagreader.add(GacInstall);
+ 	}
++	if(i.version >= INNO_VERSION(6, 5, 0)) {
++		flagreader.add(Download);
++		flagreader.add(ExtractArchive);
++	}
+ 	
+-	options |= flagreader.finalize();
++	if(i.version >= INNO_VERSION(6, 7, 0)) {
++		options |= flagreader.finalize(8); // padded to 57 flags
++	} else {
++		options |= flagreader.finalize();
++	}
+ 	
+ 	if(i.version.bits() == 16 || i.version >= INNO_VERSION(5, 0, 0)) {
+ 		type = stored_enum<stored_file_type_0>(is).get();
+@@ -239,6 +259,8 @@ NAMES(setup::file_entry::flags, "File Option",
+ 	"set ntfs compression",
+ 	"unset ntfs compression",
+ 	"gac install",
++	"download",
++	"extract archive",
+ 	"readme",
+ )
+ 
+diff --git a/src/setup/file.hpp b/src/setup/file.hpp
+index 604b2ae..0536e4f 100644
+--- a/src/setup/file.hpp
++++ b/src/setup/file.hpp
+@@ -77,6 +77,8 @@ struct file_entry : public item {
+ 		SetNtfsCompression,
+ 		UnsetNtfsCompression,
+ 		GacInstall,
++		Download,
++		ExtractArchive,
+ 		
+ 		// obsolete options:
+ 		IsReadmeFile
+diff --git a/src/setup/header.cpp b/src/setup/header.cpp
+index bbe9df9..0342c1a 100644
+--- a/src/setup/header.cpp
++++ b/src/setup/header.cpp
+@@ -266,6 +266,23 @@ void header::load(std::istream & is, const version & version) {
+ 		is >> util::binary_string(architectures_allowed_expr);
+ 		is >> util::binary_string(architectures_installed_in_64bit_mode_expr);
+ 	}
++	if(version >= INNO_VERSION(6, 4, 2)) {
++		is >> util::binary_string(close_applications_filter_excludes);
++	} else {
++		close_applications_filter_excludes.clear();
++	}
++	if(version >= INNO_VERSION(6, 5, 0)) {
++		is >> util::binary_string(seven_zip_library_name);
++	} else {
++		seven_zip_library_name.clear();
++	}
++	if(version >= INNO_VERSION(6, 7, 0)) {
++		// UsePreviousAppDir, UsePreviousGroup, UsePreviousSetupType, UsePreviousTasks,
++		// UsePreviousUserInfo (expressions that replaced the flags)
++		for(int k = 0; k < 5; k++) {
++			util::binary_string::skip(is);
++		}
++	}
+ 	if(version >= INNO_VERSION(5, 2, 5)) {
+ 		is >> util::ansi_string(license_text);
+ 		is >> util::ansi_string(info_before);
+@@ -319,6 +336,11 @@ void header::load(std::istream & is, const version & version) {
+ 	}
+ 	
+ 	directory_count = util::load<boost::uint32_t>(is, version.bits());
++	if(version >= INNO_VERSION(6, 5, 0)) {
++		issig_key_count = util::load<boost::uint32_t>(is);
++	} else {
++		issig_key_count = 0;
++	}
+ 	file_count = util::load<boost::uint32_t>(is, version.bits());
+ 	data_entry_count = util::load<boost::uint32_t>(is, version.bits());
+ 	icon_count = util::load<boost::uint32_t>(is, version.bits());
+@@ -361,7 +383,13 @@ void header::load(std::istream & is, const version & version) {
+ 		small_image_back_color = 0;
+ 	}
+ 	
+-	if(version >= INNO_VERSION(6, 0, 0)) {
++	if(version >= INNO_VERSION(6, 6, 0)) {
++		// The modern style is a flag now, followed by the dark style
++		wizard_style = ModernStyle;
++		wizard_resize_percent_x = util::load<boost::uint32_t>(is);
++		wizard_resize_percent_y = util::load<boost::uint32_t>(is);
++		(void)util::load<boost::uint8_t>(is); // WizardDarkStyle
++	} else if(version >= INNO_VERSION(6, 0, 0)) {
+ 		wizard_style = stored_enum<stored_setup_style>(is).get();
+ 		wizard_resize_percent_x = util::load<boost::uint32_t>(is);
+ 		wizard_resize_percent_y = util::load<boost::uint32_t>(is);
+@@ -377,7 +405,30 @@ void header::load(std::istream & is, const version & version) {
+ 		image_alpha_format = AlphaIgnored;
+ 	}
+ 	
+-	if(version >= INNO_VERSION(6, 4, 0)) {
++	if(version >= INNO_VERSION(6, 7, 0)) {
++		// image, small image and background colors, light and dynamic dark
++		for(int k = 0; k < 6; k++) {
++			(void)util::load<boost::uint32_t>(is);
++		}
++		(void)util::load<boost::uint8_t>(is); // WizardImageOpacity
++		(void)util::load<boost::uint8_t>(is); // WizardBackImageOpacity
++		(void)util::load<boost::uint8_t>(is); // WizardLightControlStyling
++	} else if(version >= INNO_VERSION(6, 6, 0)) {
++		for(int k = 0; k < 4; k++) {
++			(void)util::load<boost::uint32_t>(is);
++		}
++		if(version >= INNO_VERSION(6, 6, 1)) {
++			(void)util::load<boost::uint8_t>(is); // WizardImageOpacity
++		}
++	} else if(version >= INNO_VERSION(6, 5, 2)) {
++		(void)util::load<boost::uint32_t>(is); // WizardImageBackColor
++		(void)util::load<boost::uint32_t>(is); // WizardSmallImageBackColor
++	}
++	
++	if(version >= INNO_VERSION(6, 5, 0)) {
++		// The password data moved to the encryption header in front of the compressed headers
++		password.type = crypto::PBKDF2_SHA256_XChaCha20;
++	} else if(version >= INNO_VERSION(6, 4, 0)) {
+ 		is.read(password.sha256, 4);
+ 		password.type = crypto::PBKDF2_SHA256_XChaCha20;
+ 	} else if(version >= INNO_VERSION(5, 3, 9)) {
+@@ -390,7 +441,9 @@ void header::load(std::istream & is, const version & version) {
+ 		password.crc32 = util::load<boost::uint32_t>(is);
+ 		password.type = crypto::CRC32;
+ 	}
+-	if(version >= INNO_VERSION(6, 4, 0)) {
++	if(version >= INNO_VERSION(6, 5, 0)) {
++		// set from the encryption header, see info::try_load
++	} else if(version >= INNO_VERSION(6, 4, 0)) {
+ 		password_salt.resize(44); // PBKDF2 salt + iteration count + ChaCha2 base nonce
+ 		is.read(&password_salt[0], std::streamsize(password_salt.length()));
+ 	} else if(version >= INNO_VERSION(4, 2, 2)) {
+@@ -627,26 +680,34 @@ header::flags header::load_flags(std::istream & is, const version & version) {
+ 		flagreader.add(CreateUninstallRegKey);
+ 	}
+ 	if(version >= INNO_VERSION(1, 3, 1)) {
+-		flagreader.add(UsePreviousAppDir);
++		if(version < INNO_VERSION(6, 7, 0)) {
++			flagreader.add(UsePreviousAppDir);
++		}
+ 	}
+ 	if(version >= INNO_VERSION(1, 3, 3) && version < INNO_VERSION_EXT(6, 4, 0, 1)) {
+ 		flagreader.add(BackColorHorizontal);
+ 	}
+ 	if(version >= INNO_VERSION(1, 3, 10)) {
+-		flagreader.add(UsePreviousGroup);
++		if(version < INNO_VERSION(6, 7, 0)) {
++			flagreader.add(UsePreviousGroup);
++		}
+ 	}
+ 	if(version >= INNO_VERSION(1, 3, 20)) {
+ 		flagreader.add(UpdateUninstallLogAppName);
+ 	}
+ 	if(version >= INNO_VERSION(2, 0, 0) || (version.is_isx() && version >= INNO_VERSION(1, 3, 10))) {
+-		flagreader.add(UsePreviousSetupType);
++		if(version < INNO_VERSION(6, 7, 0)) {
++			flagreader.add(UsePreviousSetupType);
++		}
+ 	}
+ 	if(version >= INNO_VERSION(2, 0, 0)) {
+ 		flagreader.add(DisableReadyMemo);
+ 		flagreader.add(AlwaysShowComponentsList);
+ 		flagreader.add(FlatComponentsList);
+ 		flagreader.add(ShowComponentSizes);
+-		flagreader.add(UsePreviousTasks);
++		if(version < INNO_VERSION(6, 7, 0)) {
++			flagreader.add(UsePreviousTasks);
++		}
+ 		flagreader.add(DisableReadyPage);
+ 	}
+ 	if(version >= INNO_VERSION(2, 0, 7)) {
+@@ -661,7 +722,9 @@ header::flags header::load_flags(std::istream & is, const version & version) {
+ 	}
+ 	if(version >= INNO_VERSION(3, 0, 0)) {
+ 		flagreader.add(UserInfoPage);
+-		flagreader.add(UsePreviousUserInfo);
++		if(version < INNO_VERSION(6, 7, 0)) {
++			flagreader.add(UsePreviousUserInfo);
++		}
+ 	}
+ 	if(version >= INNO_VERSION(3, 0, 1)) {
+ 		flagreader.add(UninstallRestartComputer);
+@@ -690,7 +753,7 @@ header::flags header::load_flags(std::istream & is, const version & version) {
+ 		flagreader.add(AppendDefaultDirName);
+ 		flagreader.add(AppendDefaultGroupName);
+ 	}
+-	if(version >= INNO_VERSION(4, 2, 2)) {
++	if(version >= INNO_VERSION(4, 2, 2) && version < INNO_VERSION(6, 5, 0)) {
+ 		flagreader.add(EncryptionUsed);
+ 	}
+ 	if(version >= INNO_VERSION(5, 0, 4) && version < INNO_VERSION(5, 6, 1)) {
+@@ -724,11 +787,26 @@ header::flags header::load_flags(std::istream & is, const version & version) {
+ 	if(version >= INNO_VERSION(6, 0, 0)) {
+ 		flagreader.add(AppNameHasConsts);
+ 		flagreader.add(UsePreviousPrivileges);
+-		flagreader.add(WizardResizable);
++		if(version < INNO_VERSION(6, 6, 0)) {
++			flagreader.add(WizardResizable);
++		}
+ 	}
+ 	if(version >= INNO_VERSION(6, 3, 0)) {
+ 		flagreader.add(UninstallLogging);
+ 	}
++	if(version >= INNO_VERSION(6, 6, 0)) {
++		flagreader.add(WizardModern);
++		flagreader.add(WizardBorderStyled);
++		flagreader.add(WizardKeepAspectRatio);
++		if(version < INNO_VERSION(6, 7, 0)) {
++			flagreader.add(WizardLightButtonsUnstyled);
++		}
++	}
++	if(version >= INNO_VERSION(6, 7, 0)) {
++		flagreader.add(RedirectionGuard);
++		flagreader.add(WizardBevelsHidden);
++		return flagreader.finalize(8); // padded to 57 flags
++	}
+ 	
+ 	return flagreader.finalize();
+ }
+@@ -823,6 +901,12 @@ NAMES(setup::header::flags, "Setup Option",
+ 	"use_previous_privileges",
+ 	"wizard_resizable",
+ 	"uninstall_logging",
++	"wizard modern",
++	"wizard border styled",
++	"wizard keep aspect ratio",
++	"wizard light buttons unstyled",
++	"redirection guard",
++	"wizard bevels hidden",
+ 	"uninstallable",
+ 	"disable dir page",
+ 	"disable program group page",
+diff --git a/src/setup/header.hpp b/src/setup/header.hpp
+index 78e5b64..a100564 100644
+--- a/src/setup/header.hpp
++++ b/src/setup/header.hpp
+@@ -102,6 +102,12 @@ struct header {
+ 		UsePreviousPrivileges,
+ 		WizardResizable,
+ 		UninstallLogging,
++		WizardModern,
++		WizardBorderStyled,
++		WizardKeepAspectRatio,
++		WizardLightButtonsUnstyled,
++		RedirectionGuard,
++		WizardBevelsHidden,
+ 		
+ 		// Obsolete flags
+ 		Uninstallable,
+@@ -167,6 +173,8 @@ struct header {
+ 	std::string changes_associations;
+ 	std::string architectures_allowed_expr;
+ 	std::string architectures_installed_in_64bit_mode_expr;
++	std::string close_applications_filter_excludes;
++	std::string seven_zip_library_name;
+ 	std::string license_text;
+ 	std::string info_before;
+ 	std::string info_after;
+@@ -182,6 +190,7 @@ struct header {
+ 	size_t component_count;
+ 	size_t task_count;
+ 	size_t directory_count;
++	size_t issig_key_count;
+ 	size_t file_count;
+ 	size_t data_entry_count;
+ 	size_t icon_count;
+diff --git a/src/setup/info.cpp b/src/setup/info.cpp
+index d696924..164ddaf 100644
+--- a/src/setup/info.cpp
++++ b/src/setup/info.cpp
+@@ -21,11 +21,13 @@
+ #include "setup/info.hpp"
+ 
+ #include <cassert>
++#include <cstring>
+ #include <istream>
+ #include <sstream>
+ 
+ #include <boost/foreach.hpp>
+ 
++#include "crypto/crc32.hpp"
+ #include "crypto/hasher.hpp"
+ #include "crypto/pbkdf2.hpp"
+ #include "crypto/sha256.hpp"
+@@ -79,7 +81,8 @@ void load_wizard_images(std::istream & is, const setup::version & version,
+ 	
+ 	size_t count = 1;
+ 	if(version >= INNO_VERSION(5, 6, 0)) {
+-		count = util::load<boost::uint32_t>(is);
++		boost::int32_t stored = util::load<boost::int32_t>(is);
++		count = stored < 0 ? 0 : size_t(stored); // -1: same as the previous list (6.6.0+)
+ 	}
+ 	
+ 	if(entries & (info::WizardImages | info::NoSkip)) {
+@@ -111,6 +114,15 @@ void load_wizard_and_decompressor(std::istream & is, const setup::version & vers
+ 		load_wizard_images(is, version, info.wizard_images_small, entries);
+ 	}
+ 	
++	if(version >= INNO_VERSION(6, 6, 0)) {
++		// background images (6.7.0+), then dynamic dark variants of each list
++		std::vector<std::string> unused;
++		size_t lists = version >= INNO_VERSION(6, 7, 0) ? 4 : 2;
++		for(size_t k = 0; k < lists; k++) {
++			load_wizard_images(is, version, unused, entries & ~(info::WizardImages | info::NoSkip));
++		}
++	}
++	
+ 	info.decompressor_dll.clear();
+ 	if(header.compression == stream::BZip2
+ 	   || (header.compression == stream::LZMA1 && version == INNO_VERSION(4, 1, 5))
+@@ -123,6 +135,10 @@ void load_wizard_and_decompressor(std::istream & is, const setup::version & vers
+ 		}
+ 	}
+ 	
++	if(version >= INNO_VERSION(6, 5, 0) && !header.seven_zip_library_name.empty()) {
++		util::binary_string::skip(is); // 7-Zip library used by the installer
++	}
++	
+ 	info.decrypt_dll.clear();
+ 	if((header.options & header::EncryptionUsed) && version < INNO_VERSION(6, 4, 0)) {
+ 		if(entries & (info::DecryptDll | info::NoSkip)) {
+@@ -153,10 +169,44 @@ void info::try_load(std::istream & is, entry_types entries, util::codepage_id fo
+ 		entries |= Languages;
+ 	}
+ 	
++	if(version >= INNO_VERSION(6, 5, 0)) {
++		// Inno Setup 6.5.0+: encryption header in front of the compressed headers
++		char data[49];
++		boost::uint32_t expected = util::load<boost::uint32_t>(is);
++		is.read(data, std::streamsize(sizeof(data)));
++		if(is.fail()) {
++			throw std::ios_base::failure("could not read encryption header");
++		}
++		crypto::crc32 checksum;
++		checksum.init();
++		checksum.update(data, sizeof(data));
++		if(checksum.finalize() != expected) {
++			throw std::ios_base::failure("encryption header checksum mismatch");
++		}
++		encryption_use = boost::uint8_t(data[0]);
++		if(encryption_use == 2) {
++			throw std::runtime_error("this installer is fully encrypted (password protected); "
++			                         "extracting it is not supported");
++		}
++		// KDF salt (16), iterations (4), base nonce (24) like the 6.4 header fields,
++		// then the password test value
++		encryption_header.assign(data + 1, 44);
++		encryption_password_test.assign(data + 45, 4);
++	} else {
++		encryption_use = 0;
++	}
++	
+ 	stream::block_reader::pointer reader = stream::block_reader::get(is, version);
+ 	
+ 	debug("loading main header");
+ 	header.load(*reader, version);
++	if(version >= INNO_VERSION(6, 5, 0)) {
++		header.password_salt = encryption_header;
++		std::memcpy(header.password.sha256, encryption_password_test.data(), 4);
++		if(encryption_use == 1) {
++			header.options |= header::EncryptionUsed;
++		}
++	}
+ 	
+ 	debug("loading languages");
+ 	load_entries(*reader, entries, header.language_count, languages, Languages);
+@@ -204,6 +254,12 @@ void info::try_load(std::istream & is, entry_types entries, util::codepage_id fo
+ 	load_entries(*reader, entries, header.task_count, tasks, Tasks);
+ 	debug("loading directories");
+ 	load_entries(*reader, entries, header.directory_count, directories, Directories);
++	if(header.issig_key_count) {
++		debug("skipping signature keys");
++		for(size_t k = 0; k < header.issig_key_count * 3; k++) {
++			util::binary_string::skip(*reader); // PublicX, PublicY, RuntimeID
++		}
++	}
+ 	debug("loading files");
+ 	load_entries(*reader, entries, header.file_count, files, Files);
+ 	debug("loading icons");
+diff --git a/src/setup/info.hpp b/src/setup/info.hpp
+index e08cfd4..3f8c53d 100644
+--- a/src/setup/info.hpp
++++ b/src/setup/info.hpp
+@@ -120,6 +120,11 @@ struct info {
+ 	//! Loading enabled by \c DecryptDll
+ 	std::string decrypt_dll;
+ 	
++	//! Inno Setup 6.5.0+: 0 = not encrypted, 1 = files encrypted, 2 = everything encrypted
++	boost::uint8_t encryption_use;
++	std::string encryption_header;
++	std::string encryption_password_test;
++	
+ 	/*!
+ 	 * Load setup headers.
+ 	 *
+diff --git a/src/setup/language.cpp b/src/setup/language.cpp
+index 6b40813..b46011a 100644
+--- a/src/setup/language.cpp
++++ b/src/setup/language.cpp
+@@ -140,9 +140,16 @@ void language_entry::load(std::istream & is, const info & i) {
+ 	}
+ 	
+ 	is >> util::binary_string(dialog_font);
+-	is >> util::binary_string(title_font);
+-	is >> util::binary_string(welcome_font);
+-	is >> util::binary_string(copyright_font);
++	if(i.version >= INNO_VERSION(6, 6, 0)) {
++		// no title and copyright fonts
++		title_font.clear();
++		is >> util::binary_string(welcome_font);
++		copyright_font.clear();
++	} else {
++		is >> util::binary_string(title_font);
++		is >> util::binary_string(welcome_font);
++		is >> util::binary_string(copyright_font);
++	}
+ 	
+ 	if(i.version >= INNO_VERSION(4, 0, 0)) {
+ 		is >> util::binary_string(data);
+@@ -156,7 +163,11 @@ void language_entry::load(std::istream & is, const info & i) {
+ 		license_text.clear(), info_before.clear(), info_after.clear();
+ 	}
+ 	
+-	language_id = util::load<boost::uint32_t>(is);
++	if(i.version >= INNO_VERSION(6, 6, 0)) {
++		language_id = util::load<boost::uint16_t>(is);
++	} else {
++		language_id = util::load<boost::uint32_t>(is);
++	}
+ 	
+ 	if(i.version < INNO_VERSION(4, 2, 2)) {
+ 		codepage = default_codepage_for_language(language_id);
+@@ -186,9 +197,17 @@ void language_entry::load(std::istream & is, const info & i) {
+ 		dialog_font_standard_height = 0;
+ 	}
+ 	
+-	title_font_size = util::load<boost::uint32_t>(is);
+-	welcome_font_size = util::load<boost::uint32_t>(is);
+-	copyright_font_size = util::load<boost::uint32_t>(is);
++	if(i.version >= INNO_VERSION(6, 6, 0)) {
++		(void)util::load<boost::uint32_t>(is); // DialogFontBaseScaleHeight
++		(void)util::load<boost::uint32_t>(is); // DialogFontBaseScaleWidth
++		title_font_size = 0;
++		welcome_font_size = util::load<boost::uint32_t>(is);
++		copyright_font_size = 0;
++	} else {
++		title_font_size = util::load<boost::uint32_t>(is);
++		welcome_font_size = util::load<boost::uint32_t>(is);
++		copyright_font_size = util::load<boost::uint32_t>(is);
++	}
+ 	
+ 	if(i.version == INNO_VERSION_EXT(5, 5, 7, 1)) {
+ 		util::load<boost::uint32_t>(is); // always 8 or 9?
+diff --git a/src/setup/task.cpp b/src/setup/task.cpp
+index a0bbdd8..276e5e2 100644
+--- a/src/setup/task.cpp
++++ b/src/setup/task.cpp
+@@ -46,7 +46,11 @@ void task_entry::load(std::istream & is, const info & i) {
+ 		check.clear();
+ 	}
+ 	if(i.version >= INNO_VERSION(4, 0, 0) || (i.version.is_isx() && i.version >= INNO_VERSION(3, 0, 3))) {
+-		level = util::load<boost::int32_t>(is);
++		if(i.version >= INNO_VERSION(6, 7, 0)) {
++			level = util::load<boost::uint8_t>(is);
++		} else {
++			level = util::load<boost::int32_t>(is);
++		}
+ 	} else {
+ 		level = 0;
+ 	}
+diff --git a/src/setup/version.cpp b/src/setup/version.cpp
+index 7f68af2..01582aa 100644
+--- a/src/setup/version.cpp
++++ b/src/setup/version.cpp
+@@ -186,6 +186,13 @@ const known_version versions[] = {
+ 	{ "Inno Setup Setup Data (6.3.0)",                      INNO_VERSION_EXT(6, 3,  0, 0), version::Unicode },
+ 	{ "Inno Setup Setup Data (6.4.0)",     /* prerelease */ INNO_VERSION_EXT(6, 4,  0, 0), version::Unicode },
+ 	{ "Inno Setup Setup Data (6.4.0.1)",        /* 6.4.0 */ INNO_VERSION_EXT(6, 4,  0, 1), version::Unicode },
++	{ "Inno Setup Setup Data (6.4.2)",                      INNO_VERSION_EXT(6, 4,  2, 0), version::Unicode },
++	{ "Inno Setup Setup Data (6.4.3)",                      INNO_VERSION_EXT(6, 4,  3, 0), version::Unicode },
++	{ "Inno Setup Setup Data (6.5.0)",                      INNO_VERSION_EXT(6, 5,  0, 0), version::Unicode },
++	{ "Inno Setup Setup Data (6.5.2)",                      INNO_VERSION_EXT(6, 5,  2, 0), version::Unicode },
++	{ "Inno Setup Setup Data (6.6.0)",                      INNO_VERSION_EXT(6, 6,  0, 0), version::Unicode },
++	{ "Inno Setup Setup Data (6.6.1)",                      INNO_VERSION_EXT(6, 6,  1, 0), version::Unicode },
++	{ "Inno Setup Setup Data (6.7.0)",                      INNO_VERSION_EXT(6, 7,  0, 0), version::Unicode },
+ };
+ 
+ } // anonymous namespace
+diff --git a/src/stream/block.cpp b/src/stream/block.cpp
+index 2a90c20..99cd2a9 100644
+--- a/src/stream/block.cpp
++++ b/src/stream/block.cpp
+@@ -158,12 +158,16 @@ block_reader::pointer block_reader::get(std::istream & base, const setup::versio
+ 	crypto::crc32 actual_checksum;
+ 	actual_checksum.init();
+ 	
+-	boost::uint32_t stored_size;
++	boost::uint64_t stored_size;
+ 	block_compression compression;
+ 	
+ 	if(version >= INNO_VERSION(4, 0, 9)) {
+ 		
+-		stored_size = actual_checksum.load<boost::uint32_t>(base);
++		if(version >= INNO_VERSION(6, 7, 0)) {
++			stored_size = actual_checksum.load<boost::uint64_t>(base);
++		} else {
++			stored_size = actual_checksum.load<boost::uint32_t>(base);
++		}
+ 		boost::uint8_t compressed = actual_checksum.load<boost::uint8_t>(base);
+ 		
+ 		compression = compressed ? (version >= INNO_VERSION(4, 1, 6) ? LZMA1 : Zlib) : Stored;
+@@ -180,7 +184,7 @@ block_reader::pointer block_reader::get(std::istream & base, const setup::versio
+ 		}
+ 		
+ 		// Add the size of a CRC32 checksum for each 4KiB subblock.
+-		stored_size += boost::uint32_t(util::ceildiv<boost::uint64_t>(stored_size, 4096) * 4);
++		stored_size += boost::uint64_t(util::ceildiv<boost::uint64_t>(stored_size, 4096) * 4);
+ 	}
+ 	
+ 	if(actual_checksum.finalize() != expected_checksum) {
+@@ -204,7 +208,7 @@ block_reader::pointer block_reader::get(std::istream & base, const setup::versio
+ 	
+ 	fis->push(inno_block_filter(), 4096);
+ 	
+-	fis->push(io::restrict(base, 0, stored_size));
++	fis->push(io::restrict(base, 0, boost::iostreams::stream_offset(stored_size)));
+ 	
+ 	fis->exceptions(std::ios_base::badbit | std::ios_base::failbit);
+ 	
+diff --git a/src/stream/chunk.hpp b/src/stream/chunk.hpp
+index fae3484..16c3ccb 100644
+--- a/src/stream/chunk.hpp
++++ b/src/stream/chunk.hpp
+@@ -81,9 +81,9 @@ struct chunk {
+ 	boost::uint32_t first_slice;    //!< Slice where the chunk starts.
+ 	boost::uint32_t last_slice;     //!< Slice where the chunk ends.
+ 	
+-	boost::uint32_t sort_offset;
++	boost::uint64_t sort_offset;
+ 	
+-	boost::uint32_t offset;         //!< Offset of the compressed chunk in firstSlice.
++	boost::uint64_t offset;         //!< Offset of the compressed chunk in firstSlice.
+ 	boost::uint64_t size;           //! Total compressed size of the chunk.
+ 	
+ 	compression_method compression; //!< Compression method used by the chunk.
+diff --git a/src/stream/slice.cpp b/src/stream/slice.cpp
+index c638f40..330e358 100644
+--- a/src/stream/slice.cpp
++++ b/src/stream/slice.cpp
+@@ -46,20 +46,19 @@ namespace {
+ const char slice_ids[][8] = {
+ 	{ 'i', 'd', 's', 'k', 'a', '1', '6', 0x1a },
+ 	{ 'i', 'd', 's', 'k', 'a', '3', '2', 0x1a },
++	{ 'i', 'd', 's', 'k', 'b', '3', '2', 0x1a }, // 6.5.2+: 64-bit slice size
+ };
+ 
+ } // anonymous namespace
+ 
+-slice_reader::slice_reader(std::istream * istream, boost::uint32_t offset)
++slice_reader::slice_reader(std::istream * istream, boost::uint64_t offset)
+ 	: data_offset(offset),
+ 	  slices_per_disk(1), current_slice(0), slice_size(0),
+ 	  is(istream) {
+ 	
+-	std::streampos max_size = std::streampos(std::numeric_limits<boost::int32_t>::max());
+-	
+ 	std::streampos file_size = is->seekg(0, std::ios_base::end).tellg();
+ 	
+-	slice_size = boost::uint32_t(std::min(file_size, max_size));
++	slice_size = boost::uint64_t(file_size);
+ 	if(is->seekg(data_offset).fail()) {
+ 		throw slice_error("could not seek to data");
+ 	}
+@@ -110,9 +109,11 @@ bool slice_reader::open_file(const path_type & file) {
+ 		throw slice_error("could not read slice magic number in \"" + file.string() + "\"");
+ 	}
+ 	bool found = false;
+-	for(size_t i = 0; boost::size(slice_ids); i++) {
++	size_t id = 0;
++	for(size_t i = 0; i < size_t(boost::size(slice_ids)); i++) {
+ 		if(!std::memcmp(magic, slice_ids[i], 8)) {
+ 			found = true;
++			id = i;
+ 			break;
+ 		}
+ 	}
+@@ -121,7 +122,11 @@ bool slice_reader::open_file(const path_type & file) {
+ 		throw slice_error("bad slice magic number in \"" + file.string() + "\"");
+ 	}
+ 	
+-	slice_size = util::load<boost::uint32_t>(ifs);
++	if(id == 2) {
++		slice_size = util::load<boost::uint64_t>(ifs);
++	} else {
++		slice_size = util::load<boost::uint32_t>(ifs);
++	}
+ 	if(ifs.fail()) {
+ 		ifs.close();
+ 		throw slice_error("could not read slice size in \"" + file.string() + "\"");
+@@ -208,7 +213,7 @@ void slice_reader::open(size_t slice) {
+ 	throw slice_error(oss.str());
+ }
+ 
+-bool slice_reader::seek(size_t slice, boost::uint32_t offset) {
++bool slice_reader::seek(size_t slice, boost::uint64_t offset) {
+ 	
+ 	seek(slice);
+ 	
+@@ -233,14 +238,14 @@ std::streamsize slice_reader::read(char * buffer, std::streamsize bytes) {
+ 	
+ 	while(bytes > 0) {
+ 		
+-		boost::uint32_t read_pos = boost::uint32_t(is->tellg());
++		boost::uint64_t read_pos = boost::uint64_t(is->tellg());
+ 		if(read_pos > slice_size) {
+ 			break;
+ 		}
+-		boost::uint32_t remaining = slice_size - read_pos;
++		boost::uint64_t remaining = slice_size - read_pos;
+ 		if(!remaining) {
+ 			seek(current_slice + 1);
+-			read_pos = boost::uint32_t(is->tellg());
++			read_pos = boost::uint64_t(is->tellg());
+ 			if(read_pos > slice_size) {
+ 				break;
+ 			}
+diff --git a/src/stream/slice.hpp b/src/stream/slice.hpp
+index b2ec52c..d0b3bc0 100644
+--- a/src/stream/slice.hpp
++++ b/src/stream/slice.hpp
+@@ -59,7 +59,7 @@ class slice_reader : public boost::iostreams::source {
+ 	typedef boost::filesystem::path path_type;
+ 	
+ 	// Information for reading embedded setup data
+-	const boost::uint32_t data_offset;
++	const boost::uint64_t data_offset;
+ 	
+ 	// Information for eading external setup data
+ 	path_type    dir;             //!< Slice directory specified at construction.
+@@ -69,7 +69,7 @@ class slice_reader : public boost::iostreams::source {
+ 	
+ 	// Information about the current slice
+ 	size_t          current_slice; //!< Number of the currently opened slice.
+-	boost::uint32_t slice_size;    //!< Size in bytes of the currently opened slice.
++	boost::uint64_t slice_size;    //!< Size in bytes of the currently opened slice.
+ 	
+ 	// Streams
+ 	util::ifstream ifs; //!< File input stream used when reading from external slices.
+@@ -97,7 +97,7 @@ public:
+ 	 * The constructed reader will allow reading the byte range [data_offset, file end)
+ 	 * from the setup executable and provide this as the range [0, file end - data_offset).
+ 	 */
+-	slice_reader(std::istream * istream, boost::uint32_t offset);
++	slice_reader(std::istream * istream, boost::uint64_t offset);
+ 	
+ 	/*!
+ 	 * Construct a \ref slice_reader to read from external data slices (aka disks).
+@@ -126,7 +126,7 @@ public:
+ 	 * \return \c false if the requested slice could not be opened, or if the requested
+ 	 *         offset is not a valid position in that slice - \c true otherwise.
+ 	 */
+-	bool seek(size_t slice, boost::uint32_t offset);
++	bool seek(size_t slice, boost::uint64_t offset);
+ 	
+ 	/*!
+ 	 * Read a number of bytes starting at the current slice and offset within that slice.
+diff --git a/src/util/storedenum.hpp b/src/util/storedenum.hpp
+index 0ccf333..b4fdfee 100644
+--- a/src/util/storedenum.hpp
++++ b/src/util/storedenum.hpp
+@@ -236,6 +236,15 @@ public:
+ 		pos = (pos + 1) % stored_bits;
+ 	}
+ 	
++	//! Finish reading a set that is stored with a fixed number of bytes.
++	flag_type finalize(size_t total_bytes) {
++		while(bytes < total_bytes) {
++			(void)util::load<stored_type>(stream);
++			bytes++;
++		}
++		return result;
++	}
++	
+ 	flag_type finalize() const {
+ 		if(bytes == 3 && pad_bits == 32) {
+ 			// 3-byte sets are padded to 4 bytes
+-- 
+2.43.0
+

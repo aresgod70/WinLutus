@@ -74,6 +74,7 @@ import com.winlator.core.AppUtils;
 import com.winlator.core.Callback;
 import com.winlator.core.FileUtils;
 import com.winlator.core.NetDrives;
+import com.winlator.core.InnoExtract;
 import com.winlator.core.SevenZip;
 import com.winlator.core.StringUtils;
 import com.winlator.core.WineShortcuts;
@@ -1903,6 +1904,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         if (single && isWineExecutable(first)) {
             menu.add(0, MENU_RUN_IN_CONTAINER, 0, R.string.files_run_in_container);
             menu.add(0, MENU_CREATE_SHORTCUT, 0, R.string.files_create_shortcut);
+            addInstallerItems(menu, first);
         }
         if (single && !first.dir && local) {
             menu.add(0, MENU_EDIT_TEXT, 0, R.string.files_edit_as_text);
@@ -1974,6 +1976,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             PopupMenu menu = new PopupMenu(getContext(), findAnchor(entry));
             menu.getMenu().add(0, MENU_RUN_IN_CONTAINER, 0, R.string.files_run_in_container);
             menu.getMenu().add(0, MENU_CREATE_SHORTCUT, 0, R.string.files_create_shortcut);
+            addInstallerItems(menu.getMenu(), entry);
             if (isTextFile(entry.file)) menu.getMenu().add(0, MENU_EDIT_TEXT, 0, R.string.files_edit_as_text);
             menu.setOnMenuItemClickListener((item) -> {
                 if (item.getItemId() == MENU_EDIT_TEXT) editText(entry.file);
@@ -2041,6 +2044,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private static final int MENU_SCAN_NATIVE = 18;
     private static final int MENU_EDIT_TEXT = 19;
     private static final int MENU_INSTALL = 20;
+    private static final int MENU_INNO_FOLDER = 21;
+    private static final int MENU_INNO_TO = 22;
 
     // ---- APKs ----
 
@@ -2260,8 +2265,66 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private boolean onWineItem(int itemId, File exe) {
         if (itemId == MENU_RUN_IN_CONTAINER) pickContainer(R.string.files_run_in_container, (container) -> runInContainer(container, exe));
         else if (itemId == MENU_CREATE_SHORTCUT) pickContainer(R.string.files_create_shortcut, (container) -> createWineShortcut(container, exe));
+        else if (itemId == MENU_INNO_FOLDER) extractInstaller(exe, new File(exe.getParentFile(), InnoExtract.getBaseName(exe)), null);
+        else if (itemId == MENU_INNO_TO) {
+            MainActivity activity = (MainActivity) getActivity();
+            if (activity == null) return true;
+            activity.setOpenFileCallback((uri) -> {
+                if (uri == null) return;
+                String path = FileUtils.getFilePathFromUri(uri);
+                if (path == null || path.isEmpty()) {
+                    AppUtils.showToast(getContext(), R.string.files_operation_failed);
+                    return;
+                }
+                extractInstaller(exe, new File(path), null);
+            });
+            activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), MainActivity.OPEN_FILE_REQUEST_CODE);
+        }
         else return false;
         return true;
+    }
+
+    /** "Unpack installer" items for Inno Setup installers (unpacked by innoextract, nothing is run). */
+    private void addInstallerItems(Menu menu, Entry exe) {
+        if (!exe.isLocal() || !InnoExtract.isInstaller(exe.file)) return;
+        menu.add(0, MENU_INNO_FOLDER, 0, getString(R.string.files_extract_installer_to_folder, InnoExtract.getBaseName(exe.file)));
+        menu.add(0, MENU_INNO_TO, 0, R.string.files_extract_installer_to);
+    }
+
+    private void extractInstaller(final File installer, final File outDir, final String password) {
+        final Context context = getContext();
+        if (!outDir.isDirectory() && !outDir.mkdirs()) {
+            AppUtils.showToast(context, R.string.files_operation_failed);
+            return;
+        }
+        final SevenZip.Task task = new SevenZip.Task();
+        if (!beginLongOperation(R.string.files_extracting, task::cancel)) return;
+        worker.execute(() -> {
+            transfer.setPaths(displayPath(installer), displayPath(outDir));
+            SevenZip.Result result = InnoExtract.extract(context, installer, outDir, password, task,
+                (percent) -> transfer.setPercent(percent));
+            endLongOperation();
+            runOnUi(() -> {
+                if (result.isWrongPassword() && !result.canceled) {
+                    if (password != null) AppUtils.showToast(context, R.string.files_wrong_password);
+                    askInstallerPassword(installer, outDir);
+                }
+                else if (result.canceled) AppUtils.showToast(context, R.string.files_canceled);
+                else if (result.isSuccess()) AppUtils.showToast(context, getString(R.string.files_extracted_to, outDir.getPath()));
+                else showErrors(result);
+                refreshContent();
+            });
+        });
+    }
+
+    private void askInstallerPassword(File installer, File outDir) {
+        final ContentDialog dialog = new ContentDialog(getContext());
+        dialog.setTitle(R.string.files_password);
+        final EditText editText = dialog.findViewById(R.id.EditText);
+        editText.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        editText.setVisibility(View.VISIBLE);
+        dialog.setOnConfirmCallback(() -> extractInstaller(installer, outDir, editText.getText().toString()));
+        dialog.show();
     }
 
     /** One container: used directly; more: a picker that starts on the last one used here. */
@@ -2409,6 +2472,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         final boolean local = item.isLocal();
         final boolean shareList = item.isRemote() && item.remoteParent().isEmpty();
         if (single && !item.dir && SevenZip.isArchive(new File(item.name))) addExtractItems(menu, item);
+        if (single && isWineExecutable(item)) addInstallerItems(menu, item);
         if (single && !item.dir && local) menu.add(0, MENU_OPEN_WITH, 0, R.string.files_open_with);
         menu.add(0, MENU_COPY, 0, R.string.copy);
         if (!shareList) {
@@ -2421,7 +2485,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
         popup.setOnMenuItemClickListener((menuItem) -> {
             int id = menuItem.getItemId();
-            if (onExtractItem(id, item)) return true;
+            if (onExtractItem(id, item) || onWineItem(id, item.file)) return true;
             if (id == MENU_OPEN_WITH) openWith(item.file);
             else if (id == MENU_COPY || id == MENU_CUT) setClip(targets, id == MENU_CUT);
             else if (id == MENU_COMPRESS) showCompressDialog(targets);

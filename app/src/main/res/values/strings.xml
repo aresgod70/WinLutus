@@ -516,6 +516,8 @@
     <string name="files_extract_here">Extract here</string>
     <string name="files_extract_to_folder">Extract to \"%1$s/\"</string>
     <string name="files_extract_to">Extract to…</string>
+    <string name="files_extract_installer_to_folder">Unpack installer to \"%1$s/\"</string>
+    <string name="files_extract_installer_to">Unpack installer to…</string>
     <string name="files_open_with">Open with…</string>
     <string name="files_compress">Compress</string>
     <string name="files_archive_name">Archive name</string>

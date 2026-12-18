@@ -40,6 +40,12 @@ public final class SevenZip {
             }
         }
 
+        void setProcess(Process process) {
+            synchronized (this) {
+                this.process = process;
+            }
+        }
+
         public boolean isCanceled() {
             return canceled;
         }
