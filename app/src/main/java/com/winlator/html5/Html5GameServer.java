@@ -221,7 +221,19 @@ class Html5GameServer {
         String patch = "\n;(function(){try{if(typeof Utils!=='undefined'){" +
             "Utils.isMobileDevice=function(){return false;};" +
             "Utils.isMobileSafari=function(){return false;};" +
-            "Utils.isAndroidChrome=function(){return false;};}}catch(e){}})();\n";
+            "Utils.isAndroidChrome=function(){return false;};}" +
+            // RPG Maker MV/MZ's TouchInput._onTouchStart calls event.preventDefault() whenever
+            // the touch coordinates fall inside the canvas, even if the touch hit an interactive
+            // HTML DOM overlay (e.g. DomMenu, custom HTML title/menu/desktop UIs) sitting above
+            // the canvas. That preventDefault() cancels synthetic mouse/click events on touchscreens.
+            // Let touches on non-canvas DOM elements pass through so DOM click/drag handlers work.
+            "if(typeof TouchInput!=='undefined'&&typeof TouchInput._onTouchStart==='function'){" +
+            "var _origTouchStart=TouchInput._onTouchStart;" +
+            "TouchInput._onTouchStart=function(event){" +
+            "var t=event&&event.target;" +
+            "var tag=t&&t.tagName?t.tagName.toUpperCase():'';" +
+            "if(tag&&tag!=='CANVAS'&&tag!=='BODY'&&tag!=='HTML'&&tag!=='VIDEO')return;" +
+            "return _origTouchStart.call(this,event);};}}catch(e){}})();\n";
         byte[] extra = patch.getBytes(StandardCharsets.UTF_8);
         byte[] out = new byte[data.length + extra.length];
         System.arraycopy(data, 0, out, 0, data.length);
