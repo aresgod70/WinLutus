@@ -104,7 +104,7 @@ class Win32API
       when 1 then (Graphics.height rescue 480).to_i
       else 0
       end
-    when "GetCursorPos", "ScreenToClient"
+    when "GetCursorPos", "ScreenToClient", "getMouseCursorPos"
       buf = a.find { |x| x.is_a?(String) }
       if buf && buf.bytesize >= 8
         mx = (Input.mouse_x rescue 0).to_i
@@ -262,13 +262,30 @@ if defined?(Font)
   end
 end
 
-# Ruby 1.9 only warned about a begin/def body with else but no rescue; Ruby 3
-# refuses to compile it. Give such an else the rescue that re-raises, which
-# keeps the old meaning: the else part runs when nothing was raised.
+# Ruby 1.8/1.9 script compatibility rewrites before game scripts execute:
+# 1. WF-RGSS (RPG Maker XP/VX) checks `defined? BasicObject` to detect VX Ace,
+#    which is always true on Ruby 3.x and causes ICON-EX / Main to call rgss_main.
+#    Rewrite that check to `defined? rgss_main` on RGSS1/2, neutralize Ruby 1.8
+#    `$! = nil` (read-only in Ruby 3), and adapt WFInput byte indexing on Strings.
+# 2. Ruby 1.9 only warned about a begin/def body with else but no rescue; Ruby 3
+#    refuses to compile it. Give such an else the rescue that re-raises, which
+#    keeps the old meaning: the else part runs when nothing was raised.
 if $RGSS_SCRIPTS.is_a?(Array) && defined?(RubyVM::InstructionSequence)
+  is_rgss1_or_2 = !defined?(rgss_main)
   $RGSS_SCRIPTS.each do |script|
     next unless script.is_a?(Array) && script[3].is_a?(String)
     code = script[3]
+    if is_rgss1_or_2
+      if code.include?("def rpgvxace?") && code.include?("BasicObject")
+        code = code.gsub(/(def\s+rpgvxace\?\s*\r?\n\s*)defined\?\s*\(?\s*BasicObject\s*\)?/, '\1defined?(rgss_main)')
+      end
+      if code.include?("$!")
+        code = code.gsub(/\$!\s*=\s*nil\b/, 'nil')
+      end
+      if code.include?("@@keyboard") && code.include?("@@old_keyboard")
+        code = code.gsub(/(@@(?:old_)?keyboard\s*\[[^\]\r\n]+\])(?=\s*(?:>=|<=|==|!=|<|>|&))/, '(\1.getbyte(0) || 0)')
+      end
+    end
     20.times do
       begin
         RubyVM::InstructionSequence.compile(code)
