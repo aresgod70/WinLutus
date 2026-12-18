@@ -547,7 +547,9 @@
     <string name="files_wrong_password">Wrong password</string>
     <string name="files_operation_failed">Operation failed</string>
     <string name="files_finished_with_warnings">Finished with warnings; some files may be missing.</string>
-    <string name="files_overwrite_existing">%1$d items already exist here. Overwrite them?</string>
+    <string name="files_overwrite_existing">%1$d items already exist here. Overwrite them or skip existing files?</string>
+    <string name="files_overwrite">Overwrite</string>
+    <string name="files_skip">Skip</string>
     <string name="files_cannot_paste_into_itself">A folder cannot be pasted into itself</string>
     <string name="files_delete_one">Delete \"%1$s\"?</string>
     <string name="files_delete_many">Delete %1$d items?</string>

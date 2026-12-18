@@ -428,6 +428,11 @@ public final class NetDrives {
      */
     public void copy(String srcDirFs, String dstDirFs, String name, boolean isDir, boolean move,
                      Job job, ProgressListener listener) throws NetException {
+        copy(srcDirFs, dstDirFs, name, isDir, move, false, job, listener);
+    }
+
+    public void copy(String srcDirFs, String dstDirFs, String name, boolean isDir, boolean move,
+                     boolean skipExisting, Job job, ProgressListener listener) throws NetException {
         try {
             JSONObject body = new JSONObject();
             String method;
@@ -439,6 +444,9 @@ public final class NetDrives {
             else {
                 method = move ? "operations/movefile" : "operations/copyfile";
                 body.put("srcFs", srcDirFs).put("srcRemote", name).put("dstFs", dstDirFs).put("dstRemote", name);
+            }
+            if (skipExisting) {
+                body.put("_config", new JSONObject().put("IgnoreExisting", true));
             }
             runJob(method, body, job, listener);
             if (isDir && move) {

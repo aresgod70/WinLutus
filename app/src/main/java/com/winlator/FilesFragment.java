@@ -2973,20 +2973,51 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         }
 
         if (existing > 0) {
-            ContentDialog.confirm(getContext(), getString(R.string.files_overwrite_existing, existing),
-                () -> runPaste(sources, location, move));
+            final HashSet<String> existingNames = new HashSet<>(names);
+            ContentDialog conflictDialog = new ContentDialog(getContext());
+            conflictDialog.setMessage(getString(R.string.files_overwrite_existing, existing));
+            Button btOverwrite = conflictDialog.findViewById(R.id.BTConfirm);
+            btOverwrite.setText(R.string.files_overwrite);
+            conflictDialog.setOnConfirmCallback(() -> runPaste(sources, location, move, false, existingNames));
+
+            Button btSkip = conflictDialog.findViewById(R.id.BTReset);
+            btSkip.setText(R.string.files_skip);
+            btSkip.setVisibility(View.VISIBLE);
+            btSkip.setOnClickListener(v -> {
+                conflictDialog.dismiss();
+                runPaste(sources, location, move, true, existingNames);
+            });
+            conflictDialog.show();
         }
-        else runPaste(sources, location, move);
+        else runPaste(sources, location, move, false, null);
     }
 
-    private void runPaste(final List<Entry> sources, final Entry location, final boolean move) {
+    private void runPaste(final List<Entry> sources, final Entry location, final boolean move,
+                          final boolean skipExisting, @Nullable final Set<String> existingNames) {
         final Context context = getContext();
         final File localDir = location.isLocal() ? location.file : null;
+
+        // Filter out top-level files that already exist when skipping existing files.
+        final ArrayList<Entry> activeSources = new ArrayList<>();
+        for (Entry source : sources) {
+            if (skipExisting && !source.dir) {
+                boolean exists = localDir != null
+                    ? new File(localDir, source.name).exists()
+                    : (existingNames != null && existingNames.contains(source.name));
+                if (exists) continue;
+            }
+            activeSources.add(source);
+        }
+        if (activeSources.isEmpty()) {
+            clearClipboard();
+            refreshContent();
+            return;
+        }
 
         // Fast path: handle instant same-storage local renames without spinning up the transfer service/dialog.
         final ArrayList<Entry> remaining = new ArrayList<>();
         if (move && localDir != null) {
-            for (Entry source : sources) {
+            for (Entry source : activeSources) {
                 if (source.isLocal() && source.file != null) {
                     File target = new File(localDir, source.name);
                     if (!target.exists() && source.file.renameTo(target)) continue;
@@ -3000,7 +3031,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             }
         }
         else {
-            remaining.addAll(sources);
+            remaining.addAll(activeSources);
         }
 
         final CopyTask task = new CopyTask();
@@ -3027,11 +3058,14 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             byte[] buffer = new byte[1 << 20];
             for (Entry source : localCopies) {
                 if (task.canceled) break;
-                if (!copyRecursive(source.file, new File(localDir, source.name), buffer, done, task, targetDir + "/" + source.name)) {
+                if (!copyRecursive(source.file, new File(localDir, source.name), buffer, done, task, targetDir + "/" + source.name, skipExisting, move && skipExisting)) {
                     if (!task.canceled) error = getString(R.string.files_operation_failed) + ": " + source.name;
                     break;
                 }
-                if (move) FileUtils.delete(source.file);
+                if (move) {
+                    if (skipExisting) deleteEmptyDirs(source.file);
+                    else FileUtils.delete(source.file);
+                }
             }
 
             String dstFs = localDir != null ? NetDrives.localFs(localDir) : NetDrives.serverFs(location.server, location.path);
@@ -3092,7 +3126,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                     final long baseFiles = filesDone[0];
                     filesSeen[0] = 0;
                     if (!useKnownTotals) transfer.setFiles(baseFiles, baseFiles + count - index);
-                    netDrives.copy(srcFs, dstFs, source.name, source.dir, move, task.job, (bytes, all, files, allFiles) -> {
+                    netDrives.copy(srcFs, dstFs, source.name, source.dir, move, skipExisting, task.job, (bytes, all, files, allFiles) -> {
                         if (useKnownTotals) {
                             long overallBytes = totalNetBytes > 0 ? Math.min(totalNetBytes, baseBytes + bytes) : baseBytes + bytes;
                             long overallFiles = totalNetFiles > 0 ? Math.min(totalNetFiles, baseFiles + files) : baseFiles + files;
@@ -3163,16 +3197,24 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     /** done: [0] bytes copied, [1] total bytes, [2] files copied, [3] total files. */
-    private boolean copyRecursive(File source, File target, byte[] buffer, long[] done, CopyTask task, String targetLabel) {
+    private boolean copyRecursive(File source, File target, byte[] buffer, long[] done, CopyTask task,
+                                  String targetLabel, boolean skipExisting, boolean deleteMovedFiles) {
         if (task.canceled) return false;
         if (source.isDirectory()) {
             if (!target.isDirectory() && !target.mkdirs()) return false;
             File[] children = source.listFiles();
             boolean ok = true;
             if (children != null) {
-                for (File child : children) ok &= copyRecursive(child, new File(target, child.getName()), buffer, done, task, targetLabel + "/" + child.getName());
+                for (File child : children) ok &= copyRecursive(child, new File(target, child.getName()), buffer, done, task, targetLabel + "/" + child.getName(), skipExisting, deleteMovedFiles);
             }
             return ok;
+        }
+        if (skipExisting && target.exists()) {
+            done[0] += source.length();
+            done[2]++;
+            transfer.setBytes(done[0], done[1]);
+            transfer.setFiles(done[2], done[3]);
+            return true;
         }
         transfer.setPaths(displayPath(source), targetLabel);
         transfer.setFiles(done[2], done[3]);
@@ -3195,6 +3237,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             return false;
         }
         target.setLastModified(source.lastModified());
+        if (deleteMovedFiles) source.delete();
         done[2]++;
         transfer.setFiles(done[2], done[3]);
         return true;
