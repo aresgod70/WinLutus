@@ -4,8 +4,9 @@
 # native library dir, like lib7zz.so.
 #
 # Sources: innoextract (zlib license, see LICENSE.txt) at a fixed upstream commit, plus
-# inno-6.7.patch (Inno Setup 6.4.2 to 6.7 setup data). Linked statically against Boost
-# (Boost license, with zlib and bzip2 sources) and liblzma from xz (0BSD).
+# inno-6.7.patch (Inno Setup 6.4.2 to 6.7 setup data, Shift-JIS names without iconv).
+# Linked statically against Boost (Boost license, with zlib and bzip2 sources) and
+# liblzma from xz (0BSD).
 #
 # Needs a Linux NDK (cmake toolchain) and a host C++ compiler for Boost's b2:
 #   NDK=/path/to/android-ndk-r28c tools/innoextract/build-innoextract.sh
