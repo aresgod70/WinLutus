@@ -136,9 +136,14 @@ public class MkxpGame {
                 ZipEntry entry = entries.nextElement();
                 if (entry.isDirectory()) continue;
                 String raw = entry.getName().replace('\\', '/');
+                while (raw.startsWith("./")) raw = raw.substring(2);
                 while (raw.startsWith("/")) raw = raw.substring(1);
-                if (raw.contains("/")) continue;
-                String lower = raw.toLowerCase(Locale.ENGLISH);
+                int firstSlash = raw.indexOf('/');
+                int lastSlash = raw.lastIndexOf('/');
+                // Accept root .exe or 1-level subfolder <folder>/*.exe
+                if (firstSlash != lastSlash) continue;
+                String fileName = firstSlash >= 0 ? raw.substring(firstSlash + 1) : raw;
+                String lower = fileName.toLowerCase(Locale.ENGLISH);
                 if (!lower.endsWith(".exe")) continue;
                 if (lower.startsWith("unins") || lower.startsWith("setup") ||
                     lower.startsWith("crash") || lower.startsWith("config")) continue;

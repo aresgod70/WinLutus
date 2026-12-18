@@ -87,8 +87,8 @@ public class MkxpGameScanner {
     /**
      * Detects a .zip archive that mkxp-z / PhysFS can run directly without extraction:
      * - Valid unencrypted UTF-8 ZIP (no Shift-JIS/mojibake entry names)
-     * - Flat root layout with loose Data/Scripts.{rvdata2,rvdata,rxdata} at root
-     *   (skips nested wrapper folders and encrypted-only .rgssad/.rgss2a/.rgss3a zips)
+     * - Flat root layout (Data/Scripts.*) or 1-level wrapper subfolder (<folder>/Data/Scripts.*)
+     *   (skips deeper nesting and encrypted-only .rgssad/.rgss2a/.rgss3a zips)
      */
     public static Candidate detectZip(File zipFile, Set<String> existing) {
         if (zipFile == null || !zipFile.isFile()) return null;
@@ -97,6 +97,7 @@ public class MkxpGameScanner {
         try (ZipFile zf = new ZipFile(zipFile, StandardCharsets.UTF_8)) {
             MkxpEngine engine = null;
             ZipEntry scriptsEntry = null;
+            boolean foundAtRoot = false;
             Enumeration<? extends ZipEntry> entries = zf.entries();
             while (entries.hasMoreElements()) {
                 ZipEntry entry = entries.nextElement();
@@ -107,19 +108,39 @@ public class MkxpGameScanner {
                 }
                 if (entry.isDirectory()) continue;
                 String norm = name.replace('\\', '/');
-                if (norm.startsWith("./")) norm = norm.substring(2);
+                while (norm.startsWith("./")) norm = norm.substring(2);
+                while (norm.startsWith("/")) norm = norm.substring(1);
                 String lower = norm.toLowerCase(Locale.ENGLISH);
-                if (lower.equals("data/scripts.rvdata2")) {
-                    engine = MkxpEngine.RPG_MAKER_VX_ACE;
-                    scriptsEntry = entry;
+
+                // Match "data/scripts.*" at root OR "<singleFolder>/data/scripts.*" (1 level deep).
+                String relLower = lower;
+                boolean isRoot = true;
+                if (!lower.startsWith("data/")) {
+                    int slash = lower.indexOf('/');
+                    if (slash <= 0) continue;
+                    String rest = lower.substring(slash + 1);
+                    if (!rest.startsWith("data/")) continue;
+                    relLower = rest;
+                    isRoot = false;
                 }
-                else if (lower.equals("data/scripts.rvdata") && engine == null) {
-                    engine = MkxpEngine.RPG_MAKER_VX;
-                    scriptsEntry = entry;
+                if (!isRoot && foundAtRoot) continue;
+
+                MkxpEngine candidateEngine = null;
+                if (relLower.equals("data/scripts.rvdata2")) {
+                    candidateEngine = MkxpEngine.RPG_MAKER_VX_ACE;
                 }
-                else if (lower.equals("data/scripts.rxdata") && engine == null) {
-                    engine = MkxpEngine.RPG_MAKER_XP;
-                    scriptsEntry = entry;
+                else if (relLower.equals("data/scripts.rvdata")) {
+                    candidateEngine = MkxpEngine.RPG_MAKER_VX;
+                }
+                else if (relLower.equals("data/scripts.rxdata")) {
+                    candidateEngine = MkxpEngine.RPG_MAKER_XP;
+                }
+                if (candidateEngine != null) {
+                    if (isRoot || engine == null) {
+                        engine = candidateEngine;
+                        scriptsEntry = entry;
+                        if (isRoot) foundAtRoot = true;
+                    }
                 }
             }
             if (engine == null || scriptsEntry == null) return null;

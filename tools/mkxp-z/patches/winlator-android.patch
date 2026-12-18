@@ -43,3 +43,53 @@ diff --git a/src/main.cpp b/src/main.cpp
  #ifdef GLES2_HEADER
  	// Use OpenGL ES
  	SDL_SetHint(SDL_HINT_OPENGL_ES_DRIVER, "1");
+diff --git a/src/filesystem/filesystem.cpp b/src/filesystem/filesystem.cpp
+--- a/src/filesystem/filesystem.cpp
++++ b/src/filesystem/filesystem.cpp
+@@ -371,6 +371,46 @@ void FileSystem::addPath(const char *path, const char *mountpoint, bool reload)
+         PHYSFS_ErrorCode err = PHYSFS_getLastErrorCode();
+         throw Exception(Exception::PHYSFSError, "Failed to mount %s (%s)", path, PHYSFS_getErrorByCode(err));
+     }
++
++    /* If a mounted .zip wraps the game inside a 1-level subfolder (e.g. GameDir/Data/...),
++     * re-root the archive to that subfolder so PhysFS sees Data/Graphics/Audio at root. */
++    if (path && (!mountpoint || !mountpoint[0] || strcmp(mountpoint, "/") == 0)) {
++        size_t plen = strlen(path);
++        if (plen > 4 && strcasecmp(path + plen - 4, ".zip") == 0) {
++            auto hasDataDir = [](const std::string &prefix) -> bool {
++                char **list = PHYSFS_enumerateFiles(prefix.c_str());
++                if (!list) return false;
++                bool found = false;
++                for (char **i = list; *i != nullptr; ++i) {
++                    if (strcasecmp(*i, "Data") == 0) {
++                        std::string full = prefix.empty() ? std::string(*i) : (prefix + "/" + *i);
++                        PHYSFS_Stat st;
++                        if (PHYSFS_stat(full.c_str(), &st) && st.filetype == PHYSFS_FILETYPE_DIRECTORY) {
++                            found = true;
++                            break;
++                        }
++                    }
++                }
++                PHYSFS_freeList(list);
++                return found;
++            };
++            if (!hasDataDir("")) {
++                char **top = PHYSFS_enumerateFiles("");
++                if (top) {
++                    std::string subRoot;
++                    for (char **i = top; *i != nullptr; ++i) {
++                        PHYSFS_Stat st;
++                        if (PHYSFS_stat(*i, &st) && st.filetype == PHYSFS_FILETYPE_DIRECTORY && hasDataDir(*i)) {
++                            subRoot = std::string("/") + *i;
++                            break;
++                        }
++                    }
++                    PHYSFS_freeList(top);
++                    if (!subRoot.empty()) PHYSFS_setRoot(path, subRoot.c_str());
++                }
++            }
++        }
++    }
+     
+     if (reload) reloadPathCache();
+ }
