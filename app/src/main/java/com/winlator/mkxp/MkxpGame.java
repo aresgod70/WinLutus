@@ -14,9 +14,13 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Enumeration;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 /**
  * A game run natively by the mkxp-z (RGSS1/2/3) runtime. The game stays
@@ -100,9 +104,17 @@ public class MkxpGame {
             if (iconBitmap != null) return iconBitmap;
         }
 
-        if (gameDir == null || !gameDir.isDirectory()) return null;
+        if (gameDir == null) return null;
 
-        iconBitmap = com.winlator.core.NativeCoverArt.extractExeIconFromFolder(gameDir, null);
+        if (gameDir.isDirectory()) {
+            iconBitmap = com.winlator.core.NativeCoverArt.extractExeIconFromFolder(gameDir, null);
+        }
+        else if (isZipArchive()) {
+            iconBitmap = extractExeIconFromZip(context, gameDir);
+        }
+        else {
+            return null;
+        }
         if (iconBitmap != null) {
             try (FileOutputStream output = new FileOutputStream(cached)) {
                 iconBitmap.compress(Bitmap.CompressFormat.PNG, 100, output);
@@ -111,6 +123,63 @@ public class MkxpGame {
             new File(getGamesDir(context), id + "_icon32.png").delete();
         }
         return iconBitmap;
+    }
+
+    private Bitmap extractExeIconFromZip(Context context, File zipFile) {
+        final long maxExeBytes = 64L * 1024L * 1024L;
+        String zipBase = zipFile.getName().toLowerCase(Locale.ENGLISH).replaceAll("\\.zip$", "");
+        try (ZipFile zf = new ZipFile(zipFile)) {
+            ZipEntry preferred = null;
+            ZipEntry largest = null;
+            Enumeration<? extends ZipEntry> entries = zf.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry entry = entries.nextElement();
+                if (entry.isDirectory()) continue;
+                String raw = entry.getName().replace('\\', '/');
+                while (raw.startsWith("/")) raw = raw.substring(1);
+                if (raw.contains("/")) continue;
+                String lower = raw.toLowerCase(Locale.ENGLISH);
+                if (!lower.endsWith(".exe")) continue;
+                if (lower.startsWith("unins") || lower.startsWith("setup") ||
+                    lower.startsWith("crash") || lower.startsWith("config")) continue;
+                long size = entry.getSize();
+                if (size > maxExeBytes) continue;
+
+                String base = lower.substring(0, lower.length() - 4);
+                if (base.equals("game") || base.equals(zipBase)) {
+                    preferred = entry;
+                    break;
+                }
+                if (largest == null || size > largest.getSize()) {
+                    largest = entry;
+                }
+            }
+
+            ZipEntry target = preferred != null ? preferred : largest;
+            if (target == null) return null;
+
+            File tmpExe = new File(context.getCacheDir(), "mkxp_zip_icon_" + id + ".exe");
+            try {
+                try (InputStream in = zf.getInputStream(target);
+                     FileOutputStream out = new FileOutputStream(tmpExe)) {
+                    byte[] buf = new byte[16384];
+                    long total = 0;
+                    int read;
+                    while ((read = in.read(buf)) > 0) {
+                        total += read;
+                        if (total > maxExeBytes) return null;
+                        out.write(buf, 0, read);
+                    }
+                }
+                return PEParser.extractIcon(tmpExe);
+            }
+            finally {
+                tmpExe.delete();
+            }
+        }
+        catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private File findExe() {
