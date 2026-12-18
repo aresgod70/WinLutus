@@ -1,5 +1,9 @@
 /*
- * Recreates the PulseAudio AAudio sink after an audio route change.
+ * Reopens or recreates the PulseAudio AAudio sink after an audio route change.
+ *
+ * reopenSink suspends and resumes the sink: WinLutus's module-aaudio-sink then
+ * closes its AAudio stream and opens one on the current route, and the playing
+ * streams stay where they are. recreateSink is the fallback described below.
  *
  * When the Android output route changes (Bluetooth, USB or wired headset
  * connected or removed), AAudio disconnects the sink's output stream and a
@@ -78,6 +82,7 @@ static struct {
     operation *(*context_get_sink_input_info_list)(context *c, sink_input_info_cb cb, void *userdata);
     operation *(*context_move_sink_input_by_index)(context *c, uint32_t idx, uint32_t sink_idx, success_cb cb, void *userdata);
     operation *(*context_set_default_sink)(context *c, const char *name, success_cb cb, void *userdata);
+    operation *(*context_suspend_sink_by_name)(context *c, const char *name, int suspend, success_cb cb, void *userdata);
 } pa;
 
 static int load_libpulse(void) {
@@ -108,6 +113,7 @@ static int load_libpulse(void) {
     LOAD(context_get_sink_input_info_list, "pa_context_get_sink_input_info_list");
     LOAD(context_move_sink_input_by_index, "pa_context_move_sink_input_by_index");
     LOAD(context_set_default_sink, "pa_context_set_default_sink");
+    LOAD(context_suspend_sink_by_name, "pa_context_suspend_sink_by_name");
 #undef LOAD
 
     loaded = 1;
@@ -160,28 +166,58 @@ static int is_aaudio_sink(const char *name) {
     return strncmp(name, "AAudioSink", 10) == 0;
 }
 
-static int recreate_sink(const char *server, const char *module_args) {
+static context *connect_context(mainloop *m, const char *server) {
+    context *c = pa.context_new(pa.mainloop_get_api(m), "WinLutus");
+    if (!c) return NULL;
+
+    if (pa.context_connect(c, server, CTX_NOAUTOSPAWN, NULL) >= 0) {
+        int i, ctx_state = CTX_CONNECTING;
+        for (i = 0; i < MAX_ITERATIONS; i++) {
+            ctx_state = pa.context_get_state(c);
+            if (ctx_state == CTX_READY || ctx_state == CTX_FAILED || ctx_state == CTX_TERMINATED) break;
+            if (pa.mainloop_iterate(m, 1, NULL) < 0) break;
+        }
+        if (ctx_state == CTX_READY) return c;
+    }
+
+    LOGW("cannot connect to %s", server);
+    pa.context_disconnect(c);
+    pa.context_unref(c);
+    return NULL;
+}
+
+static int reopen_sink(const char *server, const char *sink_name) {
     int result = 0;
     mainloop *m = pa.mainloop_new();
     if (!m) return 0;
 
-    context *c = pa.context_new(pa.mainloop_get_api(m), "WinLutus");
+    context *c = connect_context(m, server);
     if (!c) {
         pa.mainloop_free(m);
         return 0;
     }
 
-    if (pa.context_connect(c, server, CTX_NOAUTOSPAWN, NULL) < 0) goto out;
-
-    int i, ctx_state = CTX_CONNECTING;
-    for (i = 0; i < MAX_ITERATIONS; i++) {
-        ctx_state = pa.context_get_state(c);
-        if (ctx_state == CTX_READY || ctx_state == CTX_FAILED || ctx_state == CTX_TERMINATED) break;
-        if (pa.mainloop_iterate(m, 1, NULL) < 0) break;
+    if (wait_operation(m, pa.context_suspend_sink_by_name(c, sink_name, 1, on_success, "suspend sink")) &&
+        wait_operation(m, pa.context_suspend_sink_by_name(c, sink_name, 0, on_success, "resume sink"))) {
+        LOGI("sink %s reopened", sink_name);
+        result = 1;
     }
-    if (ctx_state != CTX_READY) {
-        LOGW("cannot connect to %s", server);
-        goto out;
+
+    pa.context_disconnect(c);
+    pa.context_unref(c);
+    pa.mainloop_free(m);
+    return result;
+}
+
+static int recreate_sink(const char *server, const char *module_args) {
+    int i, result = 0;
+    mainloop *m = pa.mainloop_new();
+    if (!m) return 0;
+
+    context *c = connect_context(m, server);
+    if (!c) {
+        pa.mainloop_free(m);
+        return 0;
     }
 
     state s;
@@ -241,5 +277,17 @@ Java_com_winlator_xenvironment_components_PulseAudioComponent_recreateSink(JNIEn
     int result = recreate_sink(server_str, args_str);
     (*env)->ReleaseStringUTFChars(env, server, server_str);
     (*env)->ReleaseStringUTFChars(env, moduleArgs, args_str);
+    return result ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_winlator_xenvironment_components_PulseAudioComponent_reopenSink(JNIEnv *env, jclass cls, jstring server, jstring sinkName) {
+    if (!load_libpulse()) return JNI_FALSE;
+
+    const char *server_str = (*env)->GetStringUTFChars(env, server, NULL);
+    const char *name_str = (*env)->GetStringUTFChars(env, sinkName, NULL);
+    int result = reopen_sink(server_str, name_str);
+    (*env)->ReleaseStringUTFChars(env, server, server_str);
+    (*env)->ReleaseStringUTFChars(env, sinkName, name_str);
     return result ? JNI_TRUE : JNI_FALSE;
 }

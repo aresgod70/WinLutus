@@ -13,6 +13,7 @@ import com.winlator.contentdialog.AudioDriverConfigDialog;
 import com.winlator.core.EnvVars;
 import com.winlator.core.FileUtils;
 import com.winlator.core.ProcessHelper;
+import com.winlator.core.TarCompressorUtils;
 import com.winlator.xconnector.UnixSocketConfig;
 import com.winlator.xenvironment.EnvironmentComponent;
 
@@ -26,6 +27,9 @@ public class PulseAudioComponent extends EnvironmentComponent {
     private static int pid = -1;
     private float volume = AudioDriverConfigDialog.DEFAULT_VOLUME;
     private byte performanceMode = AudioDriverConfigDialog.DEFAULT_PERFORMANCE_MODE;
+    private int latencyMillis = AudioDriverConfigDialog.DEFAULT_LATENCY_MILLIS;
+    /* bump when assets/pulseaudio.tzst changes, so installed copies are replaced */
+    private static final String PACKAGE_VERSION = "2";
     private static final Object lock = new Object();
     private static final int ROUTE_CHANGE_DELAY = 1000;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -33,12 +37,15 @@ public class PulseAudioComponent extends EnvironmentComponent {
     private boolean paused = false;
     private boolean routeChangePending = false;
     private int sinkGeneration = 0;
+    private String sinkName = "AAudioSink";
 
     static {
         System.loadLibrary("pulsectl");
     }
 
     private static native boolean recreateSink(String server, String moduleArgs);
+
+    private static native boolean reopenSink(String server, String sinkName);
 
     public PulseAudioComponent(UnixSocketConfig socketConfig) {
         this.socketConfig = socketConfig;
@@ -80,13 +87,18 @@ public class PulseAudioComponent extends EnvironmentComponent {
         this.performanceMode = (byte)performanceMode;
     }
 
-    private String getSinkArgs(String sinkName) {
-        return "sink_name="+sinkName+" volume="+volume+" performance_mode="+performanceMode;
+    public void setLatencyMillis(int latencyMillis) {
+        this.latencyMillis = latencyMillis;
     }
 
-    /* AAudio disconnects the sink's stream when the output route changes (Bluetooth,
-     * USB or wired headset) and a disconnected stream can't be restarted, so the
-     * sink is recreated on the new route. */
+    private String getSinkArgs(String sinkName) {
+        return "sink_name="+sinkName+" volume="+volume+" performance_mode="+performanceMode+" latency_msec="+latencyMillis;
+    }
+
+    /* On an output route change (Bluetooth, USB or wired headset) the sink's AAudio stream
+     * may be disconnected, or kept with the buffer sizes of the old device. Suspending and
+     * resuming the sink makes the module open a stream on the new route while the game's
+     * stream stays connected; recreating the sink is the fallback. */
     private void registerAudioDeviceCallback() {
         AudioManager audioManager = (AudioManager)environment.getContext().getSystemService(Context.AUDIO_SERVICE);
         if (audioManager == null || audioDeviceCallback != null) return;
@@ -134,10 +146,17 @@ public class PulseAudioComponent extends EnvironmentComponent {
                 routeChangePending = true;
                 return;
             }
-            final String sinkArgs = getSinkArgs("AAudioSink_"+(++sinkGeneration));
+            final String currentSink = sinkName;
+            final String newSink = "AAudioSink_"+(sinkGeneration + 1);
+            final String sinkArgs = getSinkArgs(newSink);
             final String server = "unix:"+socketConfig.path;
             new Thread(() -> {
-                if (pid != -1 && !recreateSink(server, sinkArgs)) Log.w("PulseAudioComponent", "Failed to recreate the AAudio sink");
+                if (pid == -1 || reopenSink(server, currentSink)) return;
+                if (recreateSink(server, sinkArgs)) {
+                    sinkGeneration++;
+                    sinkName = newSink;
+                }
+                else Log.w("PulseAudioComponent", "Failed to recreate the AAudio sink");
             }).start();
         }, ROUTE_CHANGE_DELAY);
     }
@@ -149,6 +168,12 @@ public class PulseAudioComponent extends EnvironmentComponent {
         if (!workingDir.isDirectory()) {
             workingDir.mkdirs();
             FileUtils.chmod(workingDir, 0771);
+        }
+
+        File packageVersionFile = new File(workingDir, ".package-version");
+        if (!packageVersionFile.isFile() || !PACKAGE_VERSION.equals(FileUtils.readString(packageVersionFile).trim())) {
+            TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, context, "pulseaudio.tzst", workingDir);
+            FileUtils.writeString(packageVersionFile, PACKAGE_VERSION);
         }
 
         File configFile = new File(workingDir, "default.pa");
