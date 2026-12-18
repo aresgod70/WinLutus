@@ -98,6 +98,16 @@ class Win32API
         Win32API.write_bytes(buf, [0, 0, w, h].pack("llll"), 16)
       end
       1
+    when "SystemParametersInfo", "SystemParametersInfoA", "SystemParametersInfoW"
+      if a[0].to_i == 0x30 # SPI_GETWORKAREA
+        buf = a.find { |x| x.is_a?(String) }
+        if buf && buf.bytesize >= 16
+          w = [(Graphics.width rescue 640).to_i, 1920].max
+          h = [(Graphics.height rescue 480).to_i, 1080].max
+          Win32API.write_bytes(buf, [0, 0, w, h].pack("llll"), 16)
+        end
+      end
+      1
     when "GetSystemMetrics"
       case a[0].to_i
       when 0 then (Graphics.width rescue 640).to_i
