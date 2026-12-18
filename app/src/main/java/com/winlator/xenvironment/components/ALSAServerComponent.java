@@ -25,6 +25,7 @@ public class ALSAServerComponent extends EnvironmentComponent {
     public void start() {
         if (connector != null) return;
         ALSAClient.assignFramesPerBuffer(environment.getContext());
+        ALSAClient.resetLearnedBuffering();
         connector = new XConnectorEpoll(socketConfig, new ALSAClientConnectionHandler(options), new ALSARequestHandler());
         connector.setMultithreadedClients(true);
         connector.start();

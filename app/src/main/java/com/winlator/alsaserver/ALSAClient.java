@@ -3,8 +3,11 @@ package com.winlator.alsaserver;
 import android.content.Context;
 import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioRouting;
 import android.media.AudioTrack;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 
 import com.winlator.contentdialog.AudioDriverConfigDialog;
 import com.winlator.core.KeyValueSet;
@@ -18,12 +21,24 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
+/* One ALSA playback stream of the guest. Wine's data goes into a ring buffer right away and a
+ * writer thread feeds the AudioTrack, so requests never wait for the device. When playback runs
+ * short repeatedly (the game's audio thread came late), the stream keeps more audio queued: the
+ * reported hardware pointer runs up to extraFrames ahead of what was played, so Wine hands its
+ * data over sooner. */
 public class ALSAClient {
     public static final boolean USE_SHARED_MEMORY = true;
     public static final byte BUFFER_OFFSET = 4;
     /* Below this the ALSA buffer can't cover Wine's 10 ms period plus scheduling delays. */
     public static final byte MIN_LATENCY_MILLIS = 32;
     private static final int POINTER_UPDATE_INTERVAL_MILLIS = 2;
+    /* extra buffering: grows in steps after UNDERRUN_COUNT underruns within UNDERRUN_WINDOW */
+    private static final int MAX_EXTRA_MILLIS = 250;
+    private static final int EXTRA_STEP_MILLIS = 20;
+    private static final int UNDERRUN_COUNT = 2;
+    private static final long UNDERRUN_WINDOW_NANOS = 5000000000L;
+    /* what the streams of this session learned, new streams start with it */
+    private static volatile int learnedExtraMillis = 0;
     public enum DataType {
         U8(1), S16LE(2), S16BE(2), FLOATLE(4), FLOATBE(4);
         public final byte byteCount;
@@ -33,14 +48,25 @@ public class ALSAClient {
         }
     }
     private DataType dataType = DataType.U8;
-    private AudioTrack audioTrack = null;
+    private volatile AudioTrack audioTrack = null;
     private byte channels = 2;
     private int sampleRate = 0;
-    private volatile long framesWritten;
     private int bufferSize;
     private byte frameBytes;
     private volatile ByteBuffer sharedBuffer;
     private Thread pointerThread;
+    /* ring of frames accepted from Wine and not yet given to the track */
+    private final Object ringLock = new Object();
+    private ByteBuffer ring;
+    private int ringFrames;
+    private long framesAccepted;
+    private long framesToTrack;
+    private int generation;
+    private Thread writerThread;
+    private volatile int extraFrames;
+    private int lastUnderrunCount;
+    private int underrunsInWindow;
+    private long underrunWindowStart;
     /* Statistics for the debug log */
     private long lastWriteTime;
     private volatile long maxWriteGapNanos;
@@ -86,8 +112,14 @@ public class ALSAClient {
         this.options = options;
     }
 
+    /* A new session (container start) learns its buffering anew. */
+    public static void resetLearnedBuffering() {
+        learnedExtraMillis = 0;
+    }
+
     public void release() {
         stopPointerUpdates();
+        stopWriter();
         closeDump();
 
         if (sharedBuffer != null) {
@@ -126,12 +158,25 @@ public class ALSAClient {
         if (audioTrack != null) audioTrack.setVolume(volume);
     }
 
+    private int millisToFrames(int millis) {
+        return (int)((long)sampleRate * millis / 1000);
+    }
+
     public void prepare() {
-        framesWritten = 0;
         frameBytes = (byte)(channels * dataType.byteCount);
         release();
 
         if (!isValidBufferSize()) return;
+
+        int maxExtraFrames = millisToFrames(MAX_EXTRA_MILLIS);
+        extraFrames = Math.min(millisToFrames(learnedExtraMillis), maxExtraFrames);
+        synchronized (ringLock) {
+            ringFrames = bufferSize + maxExtraFrames;
+            ring = ByteBuffer.allocateDirect(ringFrames * frameBytes).order(ByteOrder.LITTLE_ENDIAN);
+            framesAccepted = 0;
+            framesToTrack = 0;
+            generation++;
+        }
 
         AudioFormat format = new AudioFormat.Builder()
             .setEncoding(getPCMEncoding(dataType))
@@ -139,27 +184,39 @@ public class ALSAClient {
             .setChannelMask(getChannelConfig(channels))
             .build();
 
-        audioTrack = new AudioTrack.Builder()
+        /* room for the largest buffering, used as it grows */
+        final AudioTrack track = new AudioTrack.Builder()
             .setPerformanceMode(options.performanceMode)
             .setAudioFormat(format)
-            .setBufferSizeInBytes(getBufferSizeInBytes())
+            .setBufferSizeInBytes((bufferSize + maxExtraFrames) * frameBytes)
             .build();
 
+        int trackBufferSize = track.setBufferSizeInFrames(bufferSize + extraFrames);
         /* The track must start once the ALSA buffer is full, so its start
          * threshold can't be more than the ALSA buffer. */
-        int trackBufferSize = audioTrack.setBufferSizeInFrames(bufferSize);
-        if (trackBufferSize > bufferSize && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            audioTrack.setStartThresholdInFrames(bufferSize);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            track.setStartThresholdInFrames(Math.min(bufferSize, trackBufferSize));
         }
+        lastUnderrunCount = track.getUnderrunCount();
+        underrunsInWindow = 0;
 
-        if (options.volume != 1.0f) audioTrack.setVolume(options.volume);
-        audioTrack.play();
+        /* a new output device (e.g. Bluetooth) may bring other buffer sizes: keep ours */
+        track.addOnRoutingChangedListener((AudioRouting router) -> {
+            if (audioTrack != track) return;
+            int size = track.setBufferSizeInFrames(bufferSize + extraFrames);
+            ProcessHelper.debugLog("ALSAClient: output route changed, track buffer "+size+" capacity "+track.getBufferCapacityInFrames());
+        }, new Handler(Looper.getMainLooper()));
+
+        if (options.volume != 1.0f) track.setVolume(options.volume);
+        audioTrack = track;
+        track.play();
+        startWriter();
 
         if (options.debugLevel >= 2) openDump();
         if (options.debugLevel >= 1) {
             ProcessHelper.debugLog("ALSAClient: prepare rate="+sampleRate+" channels="+channels+" format="+dataType+" alsaBuffer="+bufferSize+
-                " trackBuffer="+trackBufferSize+" capacity="+audioTrack.getBufferCapacityInFrames()+
-                " performanceMode="+audioTrack.getPerformanceMode()+" framesPerBuffer="+framesPerBuffer);
+                " trackBuffer="+trackBufferSize+" capacity="+track.getBufferCapacityInFrames()+" extra="+extraFrames+
+                " performanceMode="+track.getPerformanceMode()+" framesPerBuffer="+framesPerBuffer);
         }
     }
 
@@ -170,6 +227,11 @@ public class ALSAClient {
     }
 
     public void stop() {
+        synchronized (ringLock) {
+            generation++;
+            framesToTrack = framesAccepted;
+            ringLock.notifyAll();
+        }
         if (audioTrack != null) {
             audioTrack.stop();
             audioTrack.flush();
@@ -181,53 +243,174 @@ public class ALSAClient {
     }
 
     public void drain() {
-        /* stop() plays out what is still queued; flush() would discard it */
-        if (audioTrack != null) audioTrack.stop();
-    }
-
-    public void writeDataToTrack(ByteBuffer data) {
-        if (dataType == DataType.S16LE || dataType == DataType.FLOATLE) {
-            data.order(ByteOrder.LITTLE_ENDIAN);
-        }
-        else if (dataType == DataType.S16BE || dataType == DataType.FLOATBE) {
-            data.order(ByteOrder.BIG_ENDIAN);
-        }
-
-        if (audioTrack != null) {
-            int bytesWritten;
-            data.position(0);
-            if (dumpStream != null) writeDump(data);
-            long startTime = System.nanoTime();
-            if (lastWriteTime != 0) maxWriteGapNanos = Math.max(maxWriteGapNanos, startTime - lastWriteTime);
-            lastWriteTime = startTime;
-
-            do {
+        /* play out what is still queued: wait for the ring to empty (a second at most),
+         * then stop() plays out the track; flush() would discard it */
+        long deadline = System.currentTimeMillis() + 1000;
+        synchronized (ringLock) {
+            while (framesToTrack < framesAccepted && writerThread != null) {
+                long left = deadline - System.currentTimeMillis();
+                if (left <= 0) break;
                 try {
-                    bytesWritten = audioTrack.write(data, data.remaining(), AudioTrack.WRITE_BLOCKING);
-                    if (bytesWritten < 0) break;
+                    ringLock.wait(left);
                 }
-                catch (Exception e) {
+                catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
                     break;
                 }
             }
-            while (data.position() != data.limit());
-
-            framesWritten += data.position() / frameBytes;
-            maxWriteBlockNanos = Math.max(maxWriteBlockNanos, System.nanoTime() - startTime);
-            writeCount++;
-            data.rewind();
         }
+        if (audioTrack != null) audioTrack.stop();
     }
 
-    /* The ALSA hardware pointer is the number of frames the track has played,
-     * not written: reporting written frames makes the buffer look empty all the
-     * time, so Wine writes everything at once and stalls in the blocking write
-     * while holding its stream lock, which breaks sound in streaming games. */
+    /* Takes Wine's data into the ring; the writer thread gives it to the track. */
+    public void writeDataToTrack(ByteBuffer data) {
+        if (audioTrack == null || ring == null) return;
+
+        data.position(0);
+        if (dumpStream != null) writeDump(data);
+        long startTime = System.nanoTime();
+        if (lastWriteTime != 0) maxWriteGapNanos = Math.max(maxWriteGapNanos, startTime - lastWriteTime);
+        lastWriteTime = startTime;
+
+        int frames = data.limit() / frameBytes;
+        int done = 0;
+        synchronized (ringLock) {
+            while (done < frames) {
+                int free = ringFrames - (int)(framesAccepted - framesToTrack);
+                if (free == 0) {
+                    /* only if Wine queues more than it may: wait a little for the writer */
+                    try {
+                        ringLock.wait(20);
+                    }
+                    catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                    if (ringFrames - (int)(framesAccepted - framesToTrack) == 0) break;
+                    continue;
+                }
+                int index = (int)(framesAccepted % ringFrames);
+                int count = Math.min(Math.min(frames - done, free), ringFrames - index);
+                ByteBuffer src = data.duplicate();
+                src.limit((done + count) * frameBytes).position(done * frameBytes);
+                ByteBuffer dst = ring.duplicate();
+                dst.position(index * frameBytes);
+                dst.put(src);
+                done += count;
+                framesAccepted += count;
+                ringLock.notifyAll();
+            }
+        }
+
+        maxWriteBlockNanos = Math.max(maxWriteBlockNanos, System.nanoTime() - startTime);
+        writeCount++;
+        data.rewind();
+    }
+
+    private void startWriter() {
+        stopWriter();
+        final AudioTrack track = audioTrack;
+        final int chunkFrames = Math.max(framesPerBuffer, 64);
+        writerThread = new Thread(() -> {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO);
+            while (!Thread.currentThread().isInterrupted()) {
+                ByteBuffer chunk;
+                int gen, count;
+                synchronized (ringLock) {
+                    while (framesToTrack >= framesAccepted) {
+                        try {
+                            ringLock.wait(50);
+                        }
+                        catch (InterruptedException e) {
+                            return;
+                        }
+                    }
+                    int index = (int)(framesToTrack % ringFrames);
+                    count = (int)Math.min(Math.min(framesAccepted - framesToTrack, chunkFrames), ringFrames - index);
+                    chunk = ring.duplicate();
+                    chunk.limit((index + count) * frameBytes).position(index * frameBytes);
+                    gen = generation;
+                }
+
+                /* blocks while the track is full, outside of the lock */
+                while (chunk.hasRemaining()) {
+                    int written;
+                    try {
+                        written = track.write(chunk, chunk.remaining(), AudioTrack.WRITE_BLOCKING);
+                    }
+                    catch (Exception e) {
+                        written = -1;
+                    }
+                    if (written <= 0 || Thread.currentThread().isInterrupted()) break;
+                }
+
+                synchronized (ringLock) {
+                    /* stop() dropped the queued data in the meantime */
+                    if (gen == generation) framesToTrack += count;
+                    ringLock.notifyAll();
+                }
+                checkUnderruns(track);
+            }
+        }, "ALSAClientWriter");
+        writerThread.start();
+    }
+
+    private void stopWriter() {
+        Thread thread = writerThread;
+        if (thread == null) return;
+        thread.interrupt();
+        AudioTrack track = audioTrack;
+        /* a blocking write returns once the track is paused and flushed */
+        if (track != null) {
+            track.pause();
+            track.flush();
+        }
+        try {
+            thread.join(1000);
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        writerThread = null;
+    }
+
+    /* The track ran dry: after repeated underruns keep more audio queued. */
+    private void checkUnderruns(AudioTrack track) {
+        int underruns = track.getUnderrunCount();
+        if (underruns == lastUnderrunCount) return;
+        lastUnderrunCount = underruns;
+        /* the very start (track not filled yet) doesn't count */
+        if (track.getPlaybackHeadPosition() == 0) return;
+
+        long now = System.nanoTime();
+        if (now - underrunWindowStart > UNDERRUN_WINDOW_NANOS) {
+            underrunWindowStart = now;
+            underrunsInWindow = 0;
+        }
+        if (++underrunsInWindow < UNDERRUN_COUNT) return;
+        underrunsInWindow = 0;
+
+        int maxExtraFrames = millisToFrames(MAX_EXTRA_MILLIS);
+        if (extraFrames >= maxExtraFrames) return;
+        extraFrames = Math.min(extraFrames + millisToFrames(EXTRA_STEP_MILLIS), maxExtraFrames);
+        int size = track.setBufferSizeInFrames(bufferSize + extraFrames);
+        int extraMillis = (int)((long)extraFrames * 1000 / sampleRate);
+        if (extraMillis > learnedExtraMillis) learnedExtraMillis = extraMillis;
+        ProcessHelper.debugLog("ALSAClient: underruns, keeping "+extraMillis+" ms more queued (track buffer "+size+")");
+    }
+
+    /* The ALSA hardware pointer: the frames the track has played, plus the extra buffering
+     * (see the class comment), never more than Wine has written. Reporting all written frames
+     * as played would make Wine write everything at once. */
     public int pointer() {
         AudioTrack track = audioTrack;
         if (track == null) return 0;
         long played = track.getPlaybackHeadPosition() & 0xffffffffL;
-        return (int)Math.min(played, framesWritten);
+        long accepted;
+        synchronized (ringLock) {
+            accepted = framesAccepted;
+        }
+        return (int)Math.min(played + extraFrames, accepted);
     }
 
     /* With WINLUTUS_ALSA_DEBUG=2, the first seconds of each stream are saved
@@ -291,8 +474,14 @@ public class ALSAClient {
                     if (now - lastLogTime >= 1000000000L) {
                         AudioTrack track = audioTrack;
                         int underruns = track != null ? track.getUnderrunCount() : 0;
+                        long accepted, inRing;
+                        synchronized (ringLock) {
+                            accepted = framesAccepted;
+                            inRing = framesAccepted - framesToTrack;
+                        }
                         ProcessHelper.debugLog("ALSAClient: writes="+writeCount+" maxWriteGap="+(maxWriteGapNanos / 1000000)+"ms maxWriteBlock="+
-                            (maxWriteBlockNanos / 1000000)+"ms maxPointerStep="+maxPointerStep+" queued="+(framesWritten - pointer)+
+                            (maxWriteBlockNanos / 1000000)+"ms maxPointerStep="+maxPointerStep+" queued="+(accepted - pointer)+
+                            " inRing="+inRing+" extra="+extraFrames+
                             " underruns="+underruns+(underruns != lastUnderruns ? " (+"+(underruns - lastUnderruns)+")" : ""));
                         lastUnderruns = underruns;
                         lastLogTime = now;
