@@ -26,7 +26,7 @@ public final class WinlutusConfigStore {
         "soundfont", "midi_input_device", "box64_preset", "fex_preset",
         "clipboard_charset", "wine_debug_channels", "log_file",
         "gamepad_player0", "gamepad_player1", "gamepad_player2", "gamepad_player3",
-        "files_search_history"
+        "files_search_history", NativeCoverArt.PREF_COVER_SCRAPER_URL
     };
 
     private static final String[] INT_KEYS = {
@@ -53,9 +53,25 @@ public final class WinlutusConfigStore {
         File dir = new File(ext, "Winlutus");
         if (!dir.isDirectory()) {
             File alt = new File(ext, "WinLutus");
-            if (alt.isDirectory()) return alt;
+            if (alt.isDirectory()) {
+                ensureNoMedia(alt);
+                return alt;
+            }
+        }
+        else {
+            ensureNoMedia(dir);
         }
         return dir;
+    }
+
+    public static void ensureNoMedia(File dir) {
+        if (dir == null) return;
+        try {
+            if (!dir.isDirectory()) dir.mkdirs();
+            File nomedia = new File(dir, ".nomedia");
+            if (!nomedia.exists()) nomedia.createNewFile();
+        }
+        catch (Exception ignored) {}
     }
 
     private static File getSettingsFile() {
@@ -73,6 +89,7 @@ public final class WinlutusConfigStore {
      */
     public static boolean restoreOrBackup(Context context) {
         if (context == null) return false;
+        ensureNoMedia(getBaseDir());
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         boolean initialized = prefs.getBoolean(PREF_INITIALIZED, false);
         File settingsFile = getSettingsFile();
