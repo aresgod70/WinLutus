@@ -147,7 +147,7 @@
     <string name="drives">Drives</string>
     <string name="drive">Drive</string>
     <string name="force_fullscreen">Force Fullscreen</string>
-    <string name="stretch_to_screen">Stretch to Screen (no black borders)</string>
+    <string name="stretch_to_screen">Stretch Screen</string>
     <string name="range">Range</string>
     <string name="enable">Enable</string>
     <string name="disable">Disable</string>
