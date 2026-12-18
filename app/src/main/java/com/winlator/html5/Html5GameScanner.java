@@ -610,6 +610,11 @@ public class Html5GameScanner {
             entry = "index.html";
             icon = "icon/icon.png";
         }
+        else if (tree.isFile("www/js/rmmz_core.js") && tree.isFile("www/index.html")) {
+            engine = Html5Engine.RPGMAKER_MZ;
+            entry = "www/index.html";
+            icon = "www/icon/icon.png";
+        }
         else if (tree.isFile("js/rmmz_core.js") && tree.isFile("index.html")) {
             engine = Html5Engine.RPGMAKER_MZ;
             entry = "index.html";

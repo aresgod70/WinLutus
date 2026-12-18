@@ -204,7 +204,6 @@ class Html5GameServer {
     }
 
     private boolean isRpgMakerCore(String path) {
-        if (game.engine != Html5Engine.RPGMAKER_MV && game.engine != Html5Engine.RPGMAKER_MZ) return false;
         String lower = path.toLowerCase(Locale.ENGLISH);
         return lower.endsWith("/js/rpg_core.js") || lower.endsWith("/js/rmmz_core.js");
     }
