@@ -35,6 +35,7 @@ class Win32API
 
   def call(*a)
     return Win32API.tktk_bitmap(@func, a) if @dll =~ TKTK_DLLS
+    return Win32API.wfcrypt(@func, a) if @dll =~ WFCRYPT_DLLS
     case @func
     when "MultiByteToWideChar"
       cp, _flags, src, src_len, dst, dst_chars = a
@@ -211,6 +212,27 @@ class Win32API
       0
     else
       log_unhandled("tktk_bitmap", func, a)
+      0
+    end
+  end
+
+  # wfcrypt.dll: Rijndael-CBC used by some save/data encryption scripts.
+  # encrypt/decrypt(data, nb, nk, iv, key, len) work in place and return
+  # nonzero on success; encrypt also fills iv with a fresh random value.
+  WFCRYPT_DLLS = /\Awfcrypt(\.dll)?\z/
+
+  def self.wfcrypt(func, a)
+    data, nb, nk, iv, key, len = a
+    return 0 unless data.is_a?(String) && iv.is_a?(String) && key.is_a?(String)
+    return 0 unless Android.respond_to?(:wl_rijndael)
+    case func
+    when "encrypt"
+      write_bytes(iv, Random.new.bytes(nb.to_i * 4), nb.to_i * 4)
+      Android.wl_rijndael(data, nb.to_i, nk.to_i, iv, key, len.to_i, true) ? 1 : 0
+    when "decrypt"
+      Android.wl_rijndael(data, nb.to_i, nk.to_i, iv, key, len.to_i, false) ? 1 : 0
+    else
+      log_unhandled("wfcrypt", func, a)
       0
     end
   end

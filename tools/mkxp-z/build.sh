@@ -121,6 +121,11 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     patch -p1 --forward < "$SCRIPT_DIR/patches/encoding-fallback.patch"
     # dispose / disposed? on a sprite whose initialize skipped super
     patch -p1 --forward < "$SCRIPT_DIR/patches/disposable-no-super.patch"
+    # Rijndael-CBC for games that encrypt data/saves through wfcrypt.dll
+    rm -f binding/wl-rijndael.h
+    patch -p1 --forward < "$SCRIPT_DIR/patches/wfcrypt-rijndael.patch"
+    # log how long the startup file walk takes and when game scripts start
+    patch -p1 --forward < "$SCRIPT_DIR/patches/startup-log.patch"
     sh make_xxd.sh
 )
 (

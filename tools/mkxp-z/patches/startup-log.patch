@@ -1,0 +1,57 @@
+--- a/src/sharedstate.cpp
++++ b/src/sharedstate.cpp
+@@ -36,6 +36,7 @@
+ #include "quad.h"
+ #include "binding.h"
+ #include "exception.h"
++#include "debugwriter.h"
+ #include "sharedmidistate.h"
+ 
+ #include <unistd.h>
+@@ -138,10 +139,20 @@
+ 		for (size_t i = 0; i < config.rtps.size(); ++i)
+ 			fileSystem.addPath(config.rtps[i].c_str());
+ 
+-		if (config.pathCache)
+-			fileSystem.createPathCache();
+-
+-		fileSystem.initFontSets(fontState);
++		{
++			/* the startup file walk can take long on phone storage */
++			auto t0 = std::chrono::steady_clock::now();
++			if (config.pathCache)
++				fileSystem.createPathCache();
++			auto t1 = std::chrono::steady_clock::now();
++			fileSystem.initFontSets(fontState);
++			auto t2 = std::chrono::steady_clock::now();
++			Debug() << "Startup: path cache"
++			        << (int)std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count()
++			        << "ms, fonts"
++			        << (int)std::chrono::duration_cast<std::chrono::milliseconds>(t2 - t1).count()
++			        << "ms";
++		}
+ 
+ 		globalTexW = 128;
+ 		globalTexH = 64;
+--- a/binding/binding-mri.cpp
++++ b/binding/binding-mri.cpp
+@@ -982,14 +982,18 @@
+         rb_ary_store(script, 3, rb_utf8_str_new_cstr(decodeBuffer.c_str()));
+     }
+     
++    Debug() << "Startup: running" << scriptCount << "game scripts";
++
+     /* Execute preloaded scripts */
+     for (std::vector<std::string>::const_iterator i = conf.preloadScripts.begin();
+          i != conf.preloadScripts.end(); ++i)
+         runCustomScript(*i);
+     
+     VALUE exc = rb_gv_get("$!");
+-    if (exc != Qnil)
++    if (exc != Qnil) {
++        Debug() << "Startup: preload script failed";
+         return;
++    }
+     
+     while (true) {
+         for (long i = 0; i < scriptCount; ++i) {

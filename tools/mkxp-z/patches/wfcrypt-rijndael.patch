@@ -1,0 +1,251 @@
+--- a/binding/android-binding.cpp
++++ b/binding/android-binding.cpp
+@@ -5,6 +5,7 @@
+ #include <SDL.h>
+ #include <jni.h>
+ #include <zlib.h>
++#include "wl-rijndael.h"
+ #include <ruby/thread.h>
+ 
+ #include <atomic>
+@@ -128,6 +129,34 @@
+ 	return ULONG2NUM((unsigned long)crc);
+ }
+ 
++/* Android.wl_rijndael(data, nb, nk, iv, key, len, encrypt) -> true/false
++ * Rijndael-CBC over the first len bytes of data, in place. nb/nk are the
++ * block and key sizes in 32-bit words. Stands in for a Windows DLL that some
++ * games use for their data and save files. */
++RB_METHOD(androidWlRijndael)
++{
++	RB_UNUSED_PARAM;
++
++	VALUE data, nb, nk, iv, key, len, encrypt;
++	rb_scan_args(argc, argv, "7", &data, &nb, &nk, &iv, &key, &len, &encrypt);
++	Check_Type(data, T_STRING);
++	Check_Type(iv, T_STRING);
++	Check_Type(key, T_STRING);
++
++	const int nbi = NUM2INT(nb), nki = NUM2INT(nk);
++	if (RSTRING_LEN(iv) < nbi * 4 || RSTRING_LEN(key) < nki * 4)
++		return Qfalse;
++	long n = NUM2LONG(len);
++	if (n < 0 || n > RSTRING_LEN(data))
++		return Qfalse;
++
++	rb_str_modify(data);
++	bool ok = wl_rijndael::cbc(reinterpret_cast<uint8_t *>(RSTRING_PTR(data)), (size_t)n,
++	                           reinterpret_cast<const uint8_t *>(RSTRING_PTR(key)), nbi, nki,
++	                           reinterpret_cast<const uint8_t *>(RSTRING_PTR(iv)), RTEST(encrypt));
++	return rb_bool_new(ok);
++}
++
+ /* Android.quit_requested? -> true once after the player picked
+  * "Quit" in the Android in-game menu (consumes the request). */
+ RB_METHOD(androidQuitRequested)
+@@ -346,6 +375,7 @@
+ 	// Generic Java bridge (used by the OneShot compatibility layer)
+ 	_rb_define_module_function(module, "bridge", androidBridge);
+ 	_rb_define_module_function(module, "crc32", androidCrc32);
++	_rb_define_module_function(module, "wl_rijndael", androidWlRijndael);
+ 	_rb_define_module_function(module, "quit_requested?", androidQuitRequested);
+ 	_rb_define_module_function(module, "touches", androidTouches);
+ }
+\ No newline at end of file
+--- /dev/null
++++ b/binding/wl-rijndael.h
+@@ -0,0 +1,194 @@
++/*
++** wl-rijndael.h
++**
++** Rijndael with 128/192/256-bit blocks and keys, CBC mode. Some RPG Maker
++** games encrypt their data and saves through a Windows DLL with this
++** cipher (256-bit blocks, so plain AES code does not fit).
++*/
++
++#ifndef WL_RIJNDAEL_H
++#define WL_RIJNDAEL_H
++
++#include <stdint.h>
++#include <string.h>
++
++namespace wl_rijndael {
++
++static uint8_t sbox[256], isbox[256];
++static uint8_t m9[256], m11[256], m13[256], m14[256];
++static bool tablesReady = false;
++
++static inline uint8_t xtime(uint8_t a)
++{
++	return (uint8_t)((a << 1) ^ ((a & 0x80) ? 0x1b : 0));
++}
++
++static uint8_t mul(uint8_t a, uint8_t b)
++{
++	uint8_t r = 0;
++	while (b) {
++		if (b & 1)
++			r ^= a;
++		a = xtime(a);
++		b >>= 1;
++	}
++	return r;
++}
++
++static void initTables()
++{
++	if (tablesReady)
++		return;
++	uint8_t p = 1, q = 1;
++	sbox[0] = 0x63;
++	do {
++		p = p ^ (uint8_t)(p << 1) ^ ((p & 0x80) ? 0x1b : 0);
++		q ^= q << 1;
++		q ^= q << 2;
++		q ^= q << 4;
++		if (q & 0x80)
++			q ^= 0x09;
++		uint8_t x = q ^ (uint8_t)((q << 1) | (q >> 7)) ^ (uint8_t)((q << 2) | (q >> 6))
++		              ^ (uint8_t)((q << 3) | (q >> 5)) ^ (uint8_t)((q << 4) | (q >> 4));
++		sbox[p] = x ^ 0x63;
++	} while (p != 1);
++	for (int i = 0; i < 256; ++i) {
++		isbox[sbox[i]] = (uint8_t)i;
++		m9[i] = mul((uint8_t)i, 9);
++		m11[i] = mul((uint8_t)i, 11);
++		m13[i] = mul((uint8_t)i, 13);
++		m14[i] = mul((uint8_t)i, 14);
++	}
++	tablesReady = true;
++}
++
++struct Cipher {
++	int nb, nr;
++	uint8_t rk[15][32];   /* round keys, up to 14 rounds of 8 words */
++	int shift[4];
++
++	/* nb, nk: block and key size in 32-bit words (4, 6 or 8) */
++	bool init(const uint8_t *key, int nb_, int nk)
++	{
++		if ((nb_ != 4 && nb_ != 6 && nb_ != 8) || (nk != 4 && nk != 6 && nk != 8))
++			return false;
++		initTables();
++		nb = nb_;
++		nr = (nb > nk ? nb : nk) + 6;
++		shift[0] = 0;
++		shift[1] = 1;
++		shift[2] = nb == 8 ? 3 : 2;
++		shift[3] = nb == 8 ? 4 : 3;
++
++		uint8_t w[120][4];
++		int total = nb * (nr + 1);
++		memcpy(w, key, nk * 4);
++		uint8_t rcon = 1;
++		for (int i = nk; i < total; ++i) {
++			uint8_t t[4];
++			memcpy(t, w[i - 1], 4);
++			if (i % nk == 0) {
++				uint8_t t0 = t[0];
++				t[0] = sbox[t[1]] ^ rcon;
++				t[1] = sbox[t[2]];
++				t[2] = sbox[t[3]];
++				t[3] = sbox[t0];
++				rcon = xtime(rcon);
++			} else if (nk > 6 && i % nk == 4) {
++				for (int j = 0; j < 4; ++j)
++					t[j] = sbox[t[j]];
++			}
++			for (int j = 0; j < 4; ++j)
++				w[i][j] = w[i - nk][j] ^ t[j];
++		}
++		for (int r = 0; r <= nr; ++r)
++			memcpy(rk[r], w[r * nb], nb * 4);
++		return true;
++	}
++
++	/* state is column-major: s[4 * column + row] */
++	void encryptBlock(uint8_t *s) const
++	{
++		const int n = nb * 4;
++		uint8_t t[32];
++		for (int i = 0; i < n; ++i)
++			s[i] ^= rk[0][i];
++		for (int r = 1; r <= nr; ++r) {
++			for (int c = 0; c < nb; ++c)
++				for (int row = 0; row < 4; ++row)
++					t[4 * c + row] = sbox[s[4 * ((c + shift[row]) % nb) + row]];
++			if (r != nr) {
++				for (int c = 0; c < nb; ++c) {
++					uint8_t *a = t + 4 * c;
++					uint8_t a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3];
++					uint8_t all = a0 ^ a1 ^ a2 ^ a3;
++					a[0] ^= all ^ xtime(a0 ^ a1);
++					a[1] ^= all ^ xtime(a1 ^ a2);
++					a[2] ^= all ^ xtime(a2 ^ a3);
++					a[3] ^= all ^ xtime(a3 ^ a0);
++				}
++			}
++			for (int i = 0; i < n; ++i)
++				s[i] = t[i] ^ rk[r][i];
++		}
++	}
++
++	void decryptBlock(uint8_t *s) const
++	{
++		const int n = nb * 4;
++		uint8_t t[32];
++		for (int i = 0; i < n; ++i)
++			s[i] ^= rk[nr][i];
++		for (int r = nr - 1; r >= 0; --r) {
++			for (int c = 0; c < nb; ++c)
++				for (int row = 0; row < 4; ++row)
++					t[4 * ((c + shift[row]) % nb) + row] = isbox[s[4 * c + row]];
++			for (int i = 0; i < n; ++i)
++				s[i] = t[i] ^ rk[r][i];
++			if (r != 0) {
++				for (int c = 0; c < nb; ++c) {
++					uint8_t *a = s + 4 * c;
++					uint8_t a0 = a[0], a1 = a[1], a2 = a[2], a3 = a[3];
++					a[0] = m14[a0] ^ m11[a1] ^ m13[a2] ^ m9[a3];
++					a[1] = m9[a0] ^ m14[a1] ^ m11[a2] ^ m13[a3];
++					a[2] = m13[a0] ^ m9[a1] ^ m14[a2] ^ m11[a3];
++					a[3] = m11[a0] ^ m13[a1] ^ m9[a2] ^ m14[a3];
++				}
++			}
++		}
++	}
++};
++
++/* In-place CBC over len bytes (a multiple of the block size). */
++static bool cbc(uint8_t *data, size_t len, const uint8_t *key, int nb, int nk,
++                const uint8_t *iv, bool encrypt)
++{
++	Cipher c;
++	if (!c.init(key, nb, nk))
++		return false;
++	const size_t bs = nb * 4;
++	if (len % bs)
++		return false;
++	uint8_t prev[32], cur[32];
++	memcpy(prev, iv, bs);
++	for (size_t off = 0; off < len; off += bs) {
++		uint8_t *b = data + off;
++		if (encrypt) {
++			for (size_t i = 0; i < bs; ++i)
++				b[i] ^= prev[i];
++			c.encryptBlock(b);
++			memcpy(prev, b, bs);
++		} else {
++			memcpy(cur, b, bs);
++			c.decryptBlock(b);
++			for (size_t i = 0; i < bs; ++i)
++				b[i] ^= prev[i];
++			memcpy(prev, cur, bs);
++		}
++	}
++	return true;
++}
++
++} // namespace wl_rijndael
++
++#endif // WL_RIJNDAEL_H
