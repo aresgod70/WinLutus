@@ -482,3 +482,324 @@ at_exit do
     System.puts("Game ended by #{e.class}: #{e.message} at #{(e.backtrace || []).first(5).join(' <- ')}") rescue nil
   end
 end
+
+# Zipped games: data is mounted from the .zip in the engine, but Ruby's
+# File/Dir only see the real folder next to it (Game.ini, saves). Scripts
+# that read their own files with File.open, File.read, FileTest or
+# Dir.glob would miss them, so fall back to the zip when the real file
+# does not exist. Only entries that come from the zip are used, never RTP.
+begin
+  require "stringio"
+rescue LoadError
+end
+
+module WlZipFs
+  def self.enabled?
+    @enabled = !!(defined?(StringIO) && defined?(Android) &&
+                  Android.respond_to?(:wl_zip_lookup) && Android.respond_to?(:wl_zip_list)) if @enabled.nil?
+    @enabled
+  end
+
+  # path relative to the game folder, or nil for paths elsewhere
+  def self.rel(path)
+    return nil unless path.is_a?(String) || path.respond_to?(:to_path)
+    p = (path.respond_to?(:to_path) ? path.to_path : path).tr("\\", "/")
+    cwd = (Dir.pwd rescue nil)
+    if cwd && p.start_with?(cwd + "/")
+      p = p[(cwd.size + 1)..-1]
+    elsif p.start_with?("/") || p =~ /\A[A-Za-z]:/
+      return nil
+    end
+    p = p.sub(/\A(\.\/)+/, "")
+    p.empty? ? nil : p
+  end
+
+  # [resolved, is_dir] for an entry in the zip, else nil
+  def self.lookup(path)
+    return nil unless enabled?
+    r = rel(path)
+    return nil unless r
+    Android.wl_zip_lookup(r) rescue nil
+  end
+
+  def self.file(path)
+    res = lookup(path)
+    res && !res[1] ? res[0] : nil
+  end
+
+  def self.dir?(path)
+    res = lookup(path)
+    res ? res[1] : false
+  end
+
+  def self.read(path)
+    name = file(path)
+    return nil unless name
+    data = load_data("__wlzip/" + name, true) rescue nil
+    data && data.dup.force_encoding(Encoding::BINARY)
+  end
+
+  def self.list(dir)
+    return [] unless enabled?
+    (Android.wl_zip_list(dir) rescue nil) || []
+  end
+
+  def self.text_mode(mode, opts)
+    m = mode.is_a?(String) ? mode : (opts[:mode] || "r").to_s
+    return nil if mode.is_a?(Integer) || m =~ /[wa+]/
+    binary = m.include?("b") || opts[:binmode]
+    enc = (m[/:([^:]+)/, 1] || opts[:encoding] || opts[:external_encoding]).to_s
+    bom = !!(enc =~ /\Abom\|/i)
+    enc = enc.sub(/\Abom\|/i, "")
+    [binary, enc.empty? ? nil : enc, bom]
+  end
+
+  # StringIO for a zip file opened for reading, or nil to use the real File
+  def self.open_io(name, mode = nil, opts = {})
+    return nil unless enabled?
+    tm = text_mode(mode, opts)
+    return nil unless tm
+    real = (name.respond_to?(:to_path) ? name.to_path : name)
+    return nil if !real.is_a?(String) || File.__wl_real_exist?(real)
+    data = read(real)
+    return nil unless data
+    binary, enc, bom = tm
+    unless binary
+      data.force_encoding(enc ? (Encoding.find(enc.to_s) rescue Encoding::UTF_8) : Encoding.default_external)
+      data = data.byteslice(3..-1).force_encoding(data.encoding) if bom && data.b.start_with?("\xEF\xBB\xBF".b)
+    end
+    StringIO.new(data, "r")
+  end
+
+  def self.with_io(io)
+    return io unless block_given?
+    begin
+      yield io
+    ensure
+      io.close unless io.closed?
+    end
+  end
+
+  # glob in the zip for a relative pattern; returns relative names
+  def self.glob(pattern, flags)
+    out = []
+    walk("", pattern.split("/").reject(&:empty?), flags, out)
+    out
+  end
+
+  def self.join(base, name)
+    base.empty? ? name : base + "/" + name
+  end
+
+  def self.walk(base, comps, flags, out)
+    return if comps.empty?
+    c = comps[0]
+    rest = comps[1..-1]
+    if c == "**"
+      walk(base, rest, flags, out)
+      list(base).each { |n, d| walk(join(base, n), comps, flags, out) if d }
+    elsif c == "." || c == ".."
+      walk(c == "." ? base : join(base, c), rest, flags, out)
+    elsif c !~ /[*?\[{]/
+      res = (Android.wl_zip_lookup(join(base, c)) rescue nil)
+      return unless res
+      name = res[0]
+      if rest.empty?
+        out << name
+      elsif res[1]
+        walk(name, rest, flags, out)
+      end
+    else
+      fl = File::FNM_CASEFOLD | File::FNM_EXTGLOB | (flags & File::FNM_DOTMATCH)
+      list(base).each do |n, d|
+        next unless File.fnmatch(c, n, fl)
+        if rest.empty?
+          out << join(base, n)
+        elsif d
+          walk(join(base, n), rest, flags, out)
+        end
+      end
+    end
+  end
+end
+
+class << File
+  alias_method :__wl_real_exist?, :exist?
+  alias_method :__wl_real_file?, :file?
+  alias_method :__wl_real_directory?, :directory?
+  alias_method :__wl_real_size, :size
+  alias_method :__wl_real_open, :open
+  alias_method :__wl_real_read, :read
+  alias_method :__wl_real_binread, :binread
+  alias_method :__wl_real_readlines, :readlines
+  alias_method :__wl_real_foreach, :foreach
+
+  def exist?(name)
+    __wl_real_exist?(name) || !WlZipFs.lookup(name).nil?
+  end
+  alias_method :exists?, :exist?
+
+  def file?(name)
+    __wl_real_file?(name) || (!__wl_real_exist?(name) && !WlZipFs.file(name).nil?)
+  end
+
+  def directory?(name)
+    __wl_real_directory?(name) || (!__wl_real_exist?(name) && WlZipFs.dir?(name))
+  end
+
+  def size(name)
+    return __wl_real_size(name) if __wl_real_exist?(name)
+    data = WlZipFs.read(name)
+    data ? data.bytesize : __wl_real_size(name)
+  end
+
+  def size?(name)
+    s = (size(name) rescue nil)
+    s && s > 0 ? s : nil
+  end
+
+  def open(name, mode = nil, *rest, **opts, &block)
+    io = WlZipFs.open_io(name, mode, opts)
+    return WlZipFs.with_io(io, &block) if io
+    args = mode.nil? ? [name] : [name, mode]
+    __wl_real_open(*args, *rest, **opts, &block)
+  end
+
+  def read(name, *args, **opts)
+    io = WlZipFs.open_io(name, opts[:mode] || "r", opts)
+    if io
+      len, off = args
+      io.seek(off) if off
+      return len ? io.read(len) : io.read
+    end
+    __wl_real_read(name, *args, **opts)
+  end
+
+  def binread(name, *args)
+    io = WlZipFs.open_io(name, "rb")
+    if io
+      len, off = args
+      io.seek(off) if off
+      return len ? io.read(len) : io.read
+    end
+    __wl_real_binread(name, *args)
+  end
+
+  def readlines(name, *args, **opts)
+    io = WlZipFs.open_io(name, "r", opts)
+    return io.readlines(*args) if io
+    __wl_real_readlines(name, *args, **opts)
+  end
+
+  def foreach(name, *args, **opts, &block)
+    io = WlZipFs.open_io(name, "r", opts)
+    if io
+      return io.each_line(*args) unless block
+      io.each_line(*args, &block)
+      return nil
+    end
+    __wl_real_foreach(name, *args, **opts, &block)
+  end
+end
+
+module FileTest
+  class << self
+    def exist?(name) File.exist?(name) end
+    alias_method :exists?, :exist?
+    def file?(name) File.file?(name) end
+    def directory?(name) File.directory?(name) end
+    def size(name) File.size(name) end
+    def size?(name) File.size?(name) end
+  end
+end
+
+module Kernel
+  alias_method :__wl_real_kernel_open, :open
+  private :__wl_real_kernel_open
+
+  def open(name, *args, **opts, &block)
+    if name.is_a?(String) && !name.start_with?("|")
+      io = WlZipFs.open_io(name, args[0], opts)
+      return WlZipFs.with_io(io, &block) if io
+    end
+    __wl_real_kernel_open(name, *args, **opts, &block)
+  end
+  private :open
+end
+
+class << Dir
+  alias_method :__wl_real_glob, :glob
+  alias_method :__wl_real_entries, :entries
+  alias_method :__wl_real_exist?, :exist?
+
+  def glob(pattern, flags = 0, base: nil, sort: true, &block)
+    real = base ? __wl_real_glob(pattern, flags, base: base, sort: sort) : __wl_real_glob(pattern, flags, sort: sort)
+    if WlZipFs.enabled? && base.nil?
+      seen = {}
+      real.each { |r| seen[r.downcase] = true }
+      Array(pattern).each do |pat|
+        pat = pat.to_s
+        cwd = (Dir.pwd rescue nil)
+        prefix = (cwd && pat.tr("\\", "/").start_with?(cwd + "/")) ? cwd + "/" : ""
+        rel = WlZipFs.rel(pat)
+        next unless rel
+        WlZipFs.glob(rel, flags).each do |m|
+          full = prefix + m
+          next if seen[full.downcase]
+          seen[full.downcase] = true
+          real << full
+        end
+      end
+      real.sort! if sort
+    end
+    return real unless block
+    real.each(&block)
+    nil
+  end
+
+  def [](*patterns, base: nil, sort: true)
+    glob(patterns.flatten, 0, base: base, sort: sort)
+  end
+
+  def exist?(name)
+    __wl_real_exist?(name) || WlZipFs.dir?(name)
+  end
+  alias_method :exists?, :exist?
+
+  def entries(name, **opts)
+    real = __wl_real_exist?(name) ? __wl_real_entries(name, **opts) : nil
+    extra = []
+    if WlZipFs.enabled?
+      d = name.to_s.tr("\\", "/").sub(/\A(\.\/)+/, "").sub(/\/+\z/, "")
+      dir = nil
+      if d.empty? || d == "." || d == (Dir.pwd rescue nil)
+        dir = ""
+      elsif (dirres = WlZipFs.lookup(d)) && dirres[1]
+        dir = dirres[0]
+      end
+      extra = WlZipFs.list(dir).map(&:first) if dir
+    end
+    return __wl_real_entries(name, **opts) if real.nil? && extra.empty?
+    out = real || [".", ".."]
+    seen = {}
+    out.each { |e| seen[e.downcase] = true }
+    extra.each { |e| out << e unless seen[e.downcase] }
+    out
+  end
+
+  def children(name, **opts)
+    entries(name, **opts) - [".", ".."]
+  end
+
+  def each_child(name, **opts, &block)
+    return children(name, **opts).each unless block
+    children(name, **opts).each(&block)
+    nil
+  end
+
+  def foreach(name, **opts, &block)
+    return entries(name, **opts).each unless block
+    entries(name, **opts).each(&block)
+    nil
+  end
+end

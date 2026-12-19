@@ -130,6 +130,8 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     patch -p1 --forward < "$SCRIPT_DIR/patches/draw-text-nil.patch"
     # path cache: entry types from readdir instead of one stat per file
     patch -p1 --forward < "$SCRIPT_DIR/patches/path-cache-readdir.patch"
+    # zip lookups for compat.rb, so File/Dir calls also find files in a zipped game
+    patch -p1 --forward < "$SCRIPT_DIR/patches/zip-file-access.patch"
     sh make_xxd.sh
 )
 (

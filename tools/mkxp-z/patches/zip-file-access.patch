@@ -1,0 +1,166 @@
+--- a/binding/android-binding.cpp
++++ b/binding/android-binding.cpp
+@@ -6,6 +6,8 @@
+ #include <jni.h>
+ #include <zlib.h>
+ #include "wl-rijndael.h"
++#include <physfs.h>
++#include <strings.h>
+ #include <ruby/thread.h>
+ 
+ #include <atomic>
+@@ -157,6 +159,144 @@
+ 	return rb_bool_new(ok);
+ }
+ 
++/* Zipped games are mounted in PhysFS, but Ruby's File/Dir only see the real
++ * folder next to the zip, so compat.rb falls back to these. The zip is
++ * mounted a second time under ZIP_VIEW, first in the search path, so that
++ * lookups there never touch the (slow) storage folders. */
++#define ZIP_VIEW "__wlzip"
++
++static bool zipViewReady()
++{
++	static int state = 0; /* 0 unknown, 1 mounted, -1 no zip */
++	if (state)
++		return state > 0;
++	state = -1;
++	char **paths = PHYSFS_getSearchPath();
++	for (char **i = paths; paths && *i; ++i) {
++		std::string path(*i);
++		size_t n = path.size();
++		size_t slash = path.rfind('/');
++		if (n <= 4 || strcasecmp(path.c_str() + n - 4, ".zip") || slash == std::string::npos)
++			continue;
++		/* a different spelling of the same file, as PhysFS refuses to mount
++		 * one name twice */
++		std::string alias = path.substr(0, slash) + "/." + path.substr(slash);
++		if (PHYSFS_mount(alias.c_str(), ZIP_VIEW, 0))
++			state = 1;
++		break;
++	}
++	PHYSFS_freeList(paths);
++	return state > 0;
++}
++
++static std::string zipNormalize(const char *path)
++{
++	std::string out;
++	for (const char *c = path; *c; ++c) {
++		char ch = *c == '\\' ? '/' : *c;
++		if (ch == '/' && (out.empty() || out.back() == '/'))
++			continue;
++		out += ch;
++	}
++	while (out.compare(0, 2, "./") == 0)
++		out.erase(0, 2);
++	if (out == ".")
++		out.clear();
++	while (!out.empty() && out.back() == '/')
++		out.pop_back();
++	return out;
++}
++
++/* Case-insensitive lookup inside the zip view, one component at a time;
++ * resolved is relative to the zip root. */
++static bool zipResolve(const std::string &path, std::string &resolved)
++{
++	resolved.clear();
++	size_t start = 0;
++	while (start < path.size()) {
++		size_t end = path.find('/', start);
++		if (end == std::string::npos)
++			end = path.size();
++		std::string part = path.substr(start, end - start);
++		start = end + 1;
++		if (part.empty() || part == ".")
++			continue;
++		std::string dir = resolved.empty() ? std::string(ZIP_VIEW) : ZIP_VIEW "/" + resolved;
++		std::string exact = dir + "/" + part;
++		std::string match;
++		if (PHYSFS_exists(exact.c_str())) {
++			match = part;
++		} else {
++			char **list = PHYSFS_enumerateFiles(dir.c_str());
++			for (char **i = list; list && *i; ++i) {
++				if (!strcasecmp(*i, part.c_str())) {
++					match = *i;
++					break;
++				}
++			}
++			PHYSFS_freeList(list);
++			if (match.empty())
++				return false;
++		}
++		resolved = resolved.empty() ? match : resolved + "/" + match;
++	}
++	return true;
++}
++
++static bool zipIsDir(const std::string &resolved)
++{
++	std::string full = resolved.empty() ? std::string(ZIP_VIEW) : ZIP_VIEW "/" + resolved;
++	PHYSFS_Stat st;
++	return PHYSFS_stat(full.c_str(), &st) && st.filetype == PHYSFS_FILETYPE_DIRECTORY;
++}
++
++/* Android.wl_zip_lookup(path) -> [resolved, is_dir] or nil.
++ * Read a file with load_data("__wlzip/" + resolved, true). */
++RB_METHOD(androidWlZipLookup)
++{
++	RB_UNUSED_PARAM;
++
++	VALUE path;
++	rb_scan_args(argc, argv, "1", &path);
++	SafeStringValue(path);
++
++	std::string resolved;
++	if (!zipViewReady() || !zipResolve(zipNormalize(RSTRING_PTR(path)), resolved) || resolved.empty())
++		return Qnil;
++
++	VALUE res = rb_ary_new();
++	rb_ary_push(res, rb_utf8_str_new_cstr(resolved.c_str()));
++	rb_ary_push(res, rb_bool_new(zipIsDir(resolved)));
++	return res;
++}
++
++/* Android.wl_zip_list(dir) -> [[name, is_dir], ...] or nil */
++RB_METHOD(androidWlZipList)
++{
++	RB_UNUSED_PARAM;
++
++	VALUE path;
++	rb_scan_args(argc, argv, "1", &path);
++	SafeStringValue(path);
++
++	std::string resolved;
++	if (!zipViewReady() || !zipResolve(zipNormalize(RSTRING_PTR(path)), resolved) || !zipIsDir(resolved))
++		return Qnil;
++
++	std::string dir = resolved.empty() ? std::string(ZIP_VIEW) : ZIP_VIEW "/" + resolved;
++	VALUE res = rb_ary_new();
++	char **list = PHYSFS_enumerateFiles(dir.c_str());
++	for (char **i = list; list && *i; ++i) {
++		std::string rel = resolved.empty() ? std::string(*i) : resolved + "/" + *i;
++		VALUE entry = rb_ary_new();
++		rb_ary_push(entry, rb_utf8_str_new_cstr(*i));
++		rb_ary_push(entry, rb_bool_new(zipIsDir(rel)));
++		rb_ary_push(res, entry);
++	}
++	PHYSFS_freeList(list);
++	return res;
++}
++
+ /* Android.quit_requested? -> true once after the player picked
+  * "Quit" in the Android in-game menu (consumes the request). */
+ RB_METHOD(androidQuitRequested)
+@@ -376,6 +516,8 @@
+ 	_rb_define_module_function(module, "bridge", androidBridge);
+ 	_rb_define_module_function(module, "crc32", androidCrc32);
+ 	_rb_define_module_function(module, "wl_rijndael", androidWlRijndael);
++	_rb_define_module_function(module, "wl_zip_lookup", androidWlZipLookup);
++	_rb_define_module_function(module, "wl_zip_list", androidWlZipList);
+ 	_rb_define_module_function(module, "quit_requested?", androidQuitRequested);
+ 	_rb_define_module_function(module, "touches", androidTouches);
+ }
+\ No newline at end of file
