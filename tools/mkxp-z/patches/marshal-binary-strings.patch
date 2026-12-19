@@ -1,0 +1,17 @@
+--- a/binding/filesystem-binding.cpp
++++ b/binding/filesystem-binding.cpp
+@@ -222,8 +222,13 @@
+ static VALUE stringForceUTF8(RB_BLOCK_CALL_FUNC_ARGLIST(arg, callback_arg))
+ #endif
+ {
+-    if (RB_TYPE_P(arg, RUBY_T_STRING) && ENCODING_IS_ASCII8BIT(arg))
++    if (RB_TYPE_P(arg, RUBY_T_STRING) && ENCODING_IS_ASCII8BIT(arg)) {
+         rb_enc_associate_index(arg, rb_utf8_encindex());
++        /* Keep binary data binary, as RGSS does: games slice and
++         * unpack such strings by byte (compressed or encrypted blobs) */
++        if (rb_enc_str_coderange(arg) == ENC_CODERANGE_BROKEN)
++            rb_enc_associate_index(arg, rb_ascii8bit_encindex());
++    }
+     
+     return arg;
+ }
