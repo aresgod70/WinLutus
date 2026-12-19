@@ -1,0 +1,75 @@
+--- a/src/filesystem/filesystem.cpp
++++ b/src/filesystem/filesystem.cpp
+@@ -39,6 +39,8 @@
+ #include <string.h>
+ #include <unistd.h>
+ #include <vector>
++#include <dirent.h>
++#include <unordered_map>
+ 
+ #ifdef __APPLE__
+ #include <iconv.h>
+@@ -425,9 +427,35 @@
+     if (reload) reloadPathCache();
+ }
+ 
++/* Entry types of the game folder, read with readdir. On phone storage a
++ * stat per file makes the path cache take many seconds for big games;
++ * readdir already reports whether an entry is a directory. */
++typedef std::unordered_map<std::string, bool> TypeHints;
++
++static void collectTypeHints(const std::string &dir, const std::string &rel,
++                             TypeHints &hints) {
++  DIR *d = opendir(dir.c_str());
++  if (!d)
++    return;
++  while (struct dirent *e = readdir(d)) {
++    if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
++      continue;
++    std::string relPath = rel.empty() ? e->d_name : rel + "/" + e->d_name;
++    if (e->d_type == DT_DIR) {
++      hints[relPath] = true;
++      collectTypeHints(dir + "/" + e->d_name, relPath, hints);
++    } else if (e->d_type == DT_REG) {
++      hints[relPath] = false;
++    }
++    /* other types (links, unknown): leave to PHYSFS_stat */
++  }
++  closedir(d);
++}
++
+ struct CacheEnumData {
+   FileSystemPrivate *p;
+   std::stack<std::vector<std::string> *> fileLists;
++  TypeHints hints;
+ 
+ #ifdef __APPLE__
+   iconv_t nfd2nfc;
+@@ -484,10 +512,16 @@
+   std::string lowerCase = mixedCase;
+   strTolower(lowerCase);
+ 
+-  PHYSFS_Stat stat;
+-  PHYSFS_stat(fullPath, &stat);
++  bool isDir;
++  TypeHints::const_iterator hint = data.hints.find(mixedCase);
++  if (hint != data.hints.end()) {
++    isDir = hint->second;
++  } else {
++    PHYSFS_Stat stat;
++    isDir = PHYSFS_stat(fullPath, &stat) && stat.filetype == PHYSFS_FILETYPE_DIRECTORY;
++  }
+ 
+-  if (stat.filetype == PHYSFS_FILETYPE_DIRECTORY) {
++  if (isDir) {
+     /* Create a new list for this directory */
+     std::vector<std::string> &list = data.p->fileLists[lowerCase];
+ 
+@@ -513,6 +547,7 @@
+ 
+ void FileSystem::createPathCache() {
+   CacheEnumData data(p);
++  collectTypeHints(".", "", data.hints);
+   data.fileLists.push(&p->fileLists[""]);
+   PHYSFS_enumerate("", cacheEnumCB, &data);
+ 

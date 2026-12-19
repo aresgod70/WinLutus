@@ -126,6 +126,10 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     patch -p1 --forward < "$SCRIPT_DIR/patches/wfcrypt-rijndael.patch"
     # log how long the startup file walk takes and when game scripts start
     patch -p1 --forward < "$SCRIPT_DIR/patches/startup-log.patch"
+    # Bitmap#draw_text returns nil like RGSS (menus that insert the result as text)
+    patch -p1 --forward < "$SCRIPT_DIR/patches/draw-text-nil.patch"
+    # path cache: entry types from readdir instead of one stat per file
+    patch -p1 --forward < "$SCRIPT_DIR/patches/path-cache-readdir.patch"
     sh make_xxd.sh
 )
 (

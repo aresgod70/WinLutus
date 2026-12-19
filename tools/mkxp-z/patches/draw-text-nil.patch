@@ -1,0 +1,12 @@
+--- a/binding/bitmap-binding.cpp
++++ b/binding/bitmap-binding.cpp
+@@ -277,7 +277,8 @@
+         GFX_GUARD_EXC(b->drawText(x, y, width, height, str, align););
+     }
+     
+-    return self;
++    /* RGSS returns nil; some menu scripts insert the result as text */
++    return Qnil;
+ }
+ 
+ RB_METHOD(bitmapTextSize) {
