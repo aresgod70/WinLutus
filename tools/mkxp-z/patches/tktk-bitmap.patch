@@ -1,5 +1,5 @@
 diff --git a/binding/bitmap-binding.cpp b/binding/bitmap-binding.cpp
-index b8c7b08..b7c72f8 100644
+index b8c7b08..ff350c3 100644
 --- a/binding/bitmap-binding.cpp
 +++ b/binding/bitmap-binding.cpp
 @@ -19,6 +19,7 @@
@@ -10,13 +10,14 @@ index b8c7b08..b7c72f8 100644
  #include "binding-types.h"
  #include "binding-util.h"
  #include "bitmap.h"
-@@ -387,6 +388,112 @@ RB_METHOD(bitmapRadialBlur) {
+@@ -387,6 +388,114 @@ RB_METHOD(bitmapRadialBlur) {
      return Qnil;
  }
  
 +/* WinLutus: pixel operations of tktk_bitmap.dll (a Windows add-on used by many
-+ * RPG Maker games, e.g. lighting scripts), done on the CPU. compat.rb maps the
-+ * game's Win32API calls onto these. */
++ * RPG Maker games, e.g. lighting scripts). compat.rb maps the game's Win32API
++ * calls onto these. Blending runs on the GPU (Bitmap::wlBlendBlt); the CPU
++ * version below is for software (mega) surfaces. */
 +static inline uint8_t wlClamp(int v) { return (uint8_t) (v < 0 ? 0 : (v > 255 ? 255 : v)); }
 +
 +/* type: 0 normal, 1 add, 2 subtract, 3 multiply, 4 screen */
@@ -108,7 +109,8 @@ index b8c7b08..b7c72f8 100644
 +        return self;
 +    if (opacity > 255)
 +        opacity = 255;
-+    GFX_GUARD_EXC(wlBlendBlt(b, x, y, src, srcRect->toIntRect(), type, opacity););
++    GFX_GUARD_EXC(if (!b->wlBlendBlt(x, y, *src, srcRect->toIntRect(), type, opacity))
++                      wlBlendBlt(b, x, y, src, srcRect->toIntRect(), type, opacity););
 +    return self;
 +}
 +
@@ -123,7 +125,7 @@ index b8c7b08..b7c72f8 100644
  RB_METHOD(bitmapGetRawData) {
      RB_UNUSED_PARAM;
      
-@@ -745,6 +852,8 @@ void bitmapBindingInit() {
+@@ -745,6 +854,8 @@ void bitmapBindingInit() {
      _rb_define_method(klass, "text_size", bitmapTextSize);
      
      _rb_define_method(klass, "raw_data", bitmapGetRawData);
@@ -132,3 +134,224 @@ index b8c7b08..b7c72f8 100644
      _rb_define_method(klass, "raw_data=", bitmapSetRawData);
      _rb_define_method(klass, "to_file", bitmapSaveToFile);
      
+diff --git a/shader/wlBlend.frag b/shader/wlBlend.frag
+new file mode 100644
+index 0000000..67345e7
+--- /dev/null
++++ b/shader/wlBlend.frag
+@@ -0,0 +1,50 @@
++/* WinLutus: blt with the blend types of tktk_bitmap.dll
++ * (0 normal, 1 add, 2 subtract, 3 multiply, 4 screen) */
++
++uniform sampler2D source;
++uniform sampler2D destination;
++
++uniform vec4 subRect;
++
++uniform lowp float opacity;
++uniform float blendType;
++
++varying vec2 v_texCoord;
++
++void main()
++{
++	vec2 coor = v_texCoord;
++	vec2 dstCoor = (coor - subRect.xy) * subRect.zw;
++
++	vec4 srcFrag = texture2D(source, coor);
++	vec4 dstFrag = texture2D(destination, dstCoor);
++
++	float a = srcFrag.a * opacity;
++	vec4 resFrag;
++
++	if (blendType < 0.5)
++	{
++		float co2 = dstFrag.a * (1.0 - a);
++		resFrag.a = a + co2;
++		if (resFrag.a == 0.0)
++			resFrag.rgb = srcFrag.rgb;
++		else
++			resFrag.rgb = (a*srcFrag.rgb + co2*dstFrag.rgb) / resFrag.a;
++	}
++	else
++	{
++		vec3 v;
++		if (blendType < 1.5)
++			v = dstFrag.rgb + srcFrag.rgb;
++		else if (blendType < 2.5)
++			v = dstFrag.rgb - srcFrag.rgb;
++		else if (blendType < 3.5)
++			v = dstFrag.rgb * srcFrag.rgb;
++		else
++			v = 1.0 - (1.0 - dstFrag.rgb) * (1.0 - srcFrag.rgb);
++		resFrag.rgb = mix(dstFrag.rgb, clamp(v, 0.0, 1.0), a);
++		resFrag.a = dstFrag.a;
++	}
++
++	gl_FragColor = resFrag;
++}
+diff --git a/src/display/bitmap.cpp b/src/display/bitmap.cpp
+index 2948f6f..1dff291 100644
+--- a/src/display/bitmap.cpp
++++ b/src/display/bitmap.cpp
+@@ -950,6 +950,61 @@ void Bitmap::stretchBlt(const IntRect &destRect,
+     p->onModified();
+ }
+ 
++bool Bitmap::wlBlendBlt(int x, int y, const Bitmap &source, const IntRect &rect,
++                        int type, int opacity)
++{
++    guardDisposed();
++
++    if (source.isDisposed())
++        return true;
++
++    if (megaSurface() || source.megaSurface())
++        return false;
++
++    opacity = clamp(opacity, 0, 255);
++    if (opacity == 0 || rect.w <= 0 || rect.h <= 0)
++        return true;
++
++    IntRect destRect(x, y, rect.w, rect.h);
++    float normOpacity = (float) opacity / 255.0f;
++
++    /* same fragment pipeline as stretchBlt, without scaling */
++    TEXFBO &gpTex = shState->gpTexFBO(destRect.w, destRect.h);
++
++    GLMeta::blitBegin(gpTex);
++    GLMeta::blitSource(getGLTypes());
++    GLMeta::blitRectangle(destRect, Vec2i());
++    GLMeta::blitEnd();
++
++    FloatRect bltSubRect((float) rect.x / source.width(),
++                         (float) rect.y / source.height(),
++                         ((float) source.width() / rect.w) * ((float) destRect.w / gpTex.width),
++                         ((float) source.height() / rect.h) * ((float) destRect.h / gpTex.height));
++
++    WlBlendShader &shader = shState->shaders().wlBlend;
++    shader.bind();
++    shader.setDestination(gpTex.tex);
++    shader.setSubRect(bltSubRect);
++    shader.setOpacity(normOpacity);
++    shader.setBlendType(type);
++
++    Quad &quad = shState->gpQuad();
++    quad.setTexPosRect(rect, destRect);
++    quad.setColor(Vec4(1, 1, 1, normOpacity));
++
++    source.p->bindTexture(shader);
++    p->bindFBO();
++    p->pushSetViewport(shader);
++
++    p->blitQuad(quad);
++
++    p->popViewport();
++
++    p->addTaintedArea(destRect);
++    p->onModified();
++    return true;
++}
++
+ void Bitmap::fillRect(int x, int y,
+                       int width, int height,
+                       const Vec4 &color)
+diff --git a/src/display/bitmap.h b/src/display/bitmap.h
+index 8d51d77..faa7097 100644
+--- a/src/display/bitmap.h
++++ b/src/display/bitmap.h
+@@ -62,6 +62,11 @@ public:
+ 	                const Bitmap &source, const IntRect &sourceRect,
+ 	                int opacity = 255);
+ 
++	/* WinLutus: blt with a tktk_bitmap blend type on the GPU.
++	 * Returns false for software (mega) surfaces, done by the caller then. */
++	bool wlBlendBlt(int x, int y, const Bitmap &source, const IntRect &rect,
++	                int type, int opacity);
++
+ 	void fillRect(int x, int y,
+ 	              int width, int height,
+ 	              const Vec4 &color);
+diff --git a/src/display/gl/shader.cpp b/src/display/gl/shader.cpp
+index a8bd527..bb86d79 100644
+--- a/src/display/gl/shader.cpp
++++ b/src/display/gl/shader.cpp
+@@ -35,6 +35,7 @@
+ #include "trans.frag.xxd"
+ #include "transSimple.frag.xxd"
+ #include "bitmapBlit.frag.xxd"
++#include "wlBlend.frag.xxd"
+ #include "plane.frag.xxd"
+ #include "gray.frag.xxd"
+ #include "flatColor.frag.xxd"
+@@ -744,3 +745,36 @@ void BltShader::setOpacity(float value)
+ {
+ 	gl.Uniform1f(u_opacity, value);
+ }
++
++WlBlendShader::WlBlendShader()
++{
++	INIT_SHADER(simple, wlBlend, WlBlendShader);
++
++	ShaderBase::init();
++
++	GET_U(source);
++	GET_U(destination);
++	GET_U(subRect);
++	GET_U(opacity);
++	GET_U(blendType);
++}
++
++void WlBlendShader::setDestination(const TEX::ID value)
++{
++	setTexUniform(u_destination, 1, value);
++}
++
++void WlBlendShader::setSubRect(const FloatRect &value)
++{
++	gl.Uniform4f(u_subRect, value.x, value.y, value.w, value.h);
++}
++
++void WlBlendShader::setOpacity(float value)
++{
++	gl.Uniform1f(u_opacity, value);
++}
++
++void WlBlendShader::setBlendType(int value)
++{
++	gl.Uniform1f(u_blendType, (float) value);
++}
+diff --git a/src/display/gl/shader.h b/src/display/gl/shader.h
+index 6024d21..281270b 100644
+--- a/src/display/gl/shader.h
++++ b/src/display/gl/shader.h
+@@ -326,6 +326,21 @@ private:
+ 	GLint u_source, u_destination, u_subRect, u_opacity;
+ };
+ 
++/* WinLutus: BltShader with tktk_bitmap blend types */
++class WlBlendShader : public ShaderBase
++{
++public:
++	WlBlendShader();
++
++	void setDestination(const TEX::ID value);
++	void setSubRect(const FloatRect &value);
++	void setOpacity(float value);
++	void setBlendType(int value);
++
++private:
++	GLint u_source, u_destination, u_subRect, u_opacity, u_blendType;
++};
++
+ /* Global object containing all available shaders */
+ struct ShaderSet
+ {
+@@ -344,6 +359,7 @@ struct ShaderSet
+ 	SimpleTransShader simpleTrans;
+ 	HueShader hue;
+ 	BltShader blt;
++	WlBlendShader wlBlend;
+ 	SimpleMatrixShader simpleMatrix;
+ 	BlurShader blur;
+ 	TilemapVXShader tilemapVX;

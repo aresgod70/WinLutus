@@ -109,6 +109,7 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     cd "$SRC_DIR/app/jni/mkxp-z"
     patch -p1 --forward < "$SCRIPT_DIR/patches/winlator-android.patch"
     # native blend/invert for scripts that use tktk_bitmap.dll (see compat.rb)
+    rm -f shader/wlBlend.frag
     patch -p1 --forward < "$SCRIPT_DIR/patches/tktk-bitmap.patch"
     sh make_xxd.sh
 )
