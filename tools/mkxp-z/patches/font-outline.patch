@@ -1,0 +1,112 @@
+--- a/src/display/font.h
++++ b/src/display/font.h
+@@ -47,8 +47,10 @@
+ 	void initFontSetCB(SDL_RWops &ops,
+ 	                   const std::string &filename);
+ 
++	/* outline > 0: a separate handle with that outline set once, because
++	 * TTF_SetFontOutline empties the glyph cache on every call */
+ 	TTF_Font *getFont(std::string family,
+-	                   int size);
++	                   int size, int outline = 0);
+ 
+ 	bool fontPresent(std::string family) const;
+ 
+@@ -113,7 +115,7 @@
+ 	static void initDefaults(const SharedFontState &sfs);
+ 
+ 	/* internal */
+-	TTF_Font *getSdlFont();
++	TTF_Font *getSdlFont(int outline = 0);
+ 
+ private:
+ 	FontPrivate *p;
+--- a/src/display/font.cpp
++++ b/src/display/font.cpp
+@@ -155,7 +155,7 @@
+ }
+ 
+ TTF_Font *SharedFontState::getFont(std::string family,
+-                                    int size)
++                                    int size, int outline)
+ {
+     
+     if (family.empty())
+@@ -174,7 +174,8 @@
+ 		family = "";
+ 	}
+ 
+-	FontKey key(family, size);
++	/* outlined handles get their own pool entry */
++	FontKey key(outline > 0 ? family + "\x01outline" + std::to_string(outline) : family, size);
+ 
+ 	TTF_Font *font = p->pool.value(key);
+ 
+@@ -208,6 +209,9 @@
+ 	if (!font)
+ 		throw Exception(Exception::SDLError, "%s", SDL_GetError());
+ 
++	if (outline > 0)
++		TTF_SetFontOutline(font, outline);
++
+ 	p->pool.insert(key, font);
+ 
+ 	return font;
+@@ -474,12 +478,26 @@
+ 	FontPrivate::defaultShadow  = (rgssVer == 2 ? true : false);
+ }
+ 
+-TTF_Font *Font::getSdlFont()
++TTF_Font *Font::getSdlFont(int outline)
+ {
+ 	if (!p->sdlFont)
+ 		p->sdlFont = shState->fontState().getFont(p->name.c_str(),
+ 		                                          p->size);
+ 
++	if (outline > 0)
++	{
++		/* same family/size with the outline set once (see getFont) */
++		TTF_Font *outFont = shState->fontState().getFont(p->name.c_str(),
++		                                                 p->size, outline);
++		int outStyle = TTF_STYLE_NORMAL;
++		if (p->bold)
++			outStyle |= TTF_STYLE_BOLD;
++		if (p->italic)
++			outStyle |= TTF_STYLE_ITALIC;
++		TTF_SetFontStyle(outFont, outStyle);
++		return outFont;
++	}
++
+ 	int style = TTF_STYLE_NORMAL;
+ 
+ 	if (p->bold)
+--- a/src/display/bitmap.cpp
++++ b/src/display/bitmap.cpp
+@@ -1631,12 +1631,14 @@
+         SDL_Color co = outColor.toSDLColor();
+         co.a = 255;
+         SDL_Surface *outline;
+-        /* set the next font render to render the outline */
+-        TTF_SetFontOutline(font, OUTLINE_SIZE);
++        /* WinLutus: a separate outlined font handle; switching the outline
++         * on one handle emptied its glyph cache twice per call, so every
++         * glyph was rendered from scratch (slow pages when skipping text) */
++        TTF_Font *outFont = p->font->getSdlFont(OUTLINE_SIZE);
+         if (shState->rtData().config.solidFonts)
+-            outline = TTF_RenderUTF8_Solid(font, str, co);
++            outline = TTF_RenderUTF8_Solid(outFont, str, co);
+         else
+-            outline = TTF_RenderUTF8_Blended(font, str, co);
++            outline = TTF_RenderUTF8_Blended(outFont, str, co);
+         
+         p->ensureFormat(outline, SDL_PIXELFORMAT_ABGR8888);
+         SDL_Rect outRect = {OUTLINE_SIZE, OUTLINE_SIZE, txtSurf->w, txtSurf->h};
+@@ -1645,8 +1647,6 @@
+         SDL_BlitSurface(txtSurf, NULL, outline, &outRect);
+         SDL_FreeSurface(txtSurf);
+         txtSurf = outline;
+-        /* reset outline to 0 */
+-        TTF_SetFontOutline(font, 0);
+     }
+     
+     int alignX = rect.x;

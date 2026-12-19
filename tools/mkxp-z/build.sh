@@ -115,6 +115,8 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     patch -p1 --forward < "$SCRIPT_DIR/patches/menu-switches.patch"
     # text drawing without GPU stalls on phones (+ slow frame log)
     patch -p1 --forward < "$SCRIPT_DIR/patches/text-upload.patch"
+    # outlined text from its own font handle, so glyphs stay cached
+    patch -p1 --forward < "$SCRIPT_DIR/patches/font-outline.patch"
     sh make_xxd.sh
 )
 (
