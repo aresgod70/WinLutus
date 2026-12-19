@@ -3195,6 +3195,95 @@ def patch_flash_overlay(root: pathlib.Path) -> None:
     print(f"Patched {path} (.swf movies use FlashOverlay)")
 
 
+def patch_android_stretch(root: pathlib.Path) -> None:
+    """Stretch Screen: fill the screen instead of letterboxing (switch in the
+    app's game menu, set through JNI). Touch mapping follows automatically,
+    since it goes through SDL_RenderCoordinatesFromWindow."""
+    sdl_host = root / "cpp" / "core" / "environ" / "sdl3" / "SdlHost.cpp"
+    text = sdl_host.read_text(encoding="utf-8")
+    if "g_winlutusStretchScreen" not in text:
+        first_include = text.index("#include")
+        text = (text[:first_include]
+                + "#ifdef __ANDROID__\n#include <atomic>\n"
+                  "extern std::atomic<bool> g_winlutusStretchScreen;\n"
+                  "extern std::atomic<bool> g_winlutusStretchScreenChanged;\n"
+                  "#endif\n"
+                + text[first_include:])
+        old_sync = """            if(session->presentedWidth != w || session->presentedHeight != h) {
+                check(SDL_SetRenderLogicalPresentation(
+                    session->sharedRenderer.get(), w, h,
+                    SDL_LOGICAL_PRESENTATION_LETTERBOX));
+                session->presentedWidth = w;
+                session->presentedHeight = h;
+            }"""
+        new_sync = """            static int presentedStretch = -1;
+            const int stretch = g_winlutusStretchScreen.load() ? 1 : 0;
+            if(session->presentedWidth != w || session->presentedHeight != h ||
+               presentedStretch != stretch) {
+                check(SDL_SetRenderLogicalPresentation(
+                    session->sharedRenderer.get(), w, h,
+                    stretch ? SDL_LOGICAL_PRESENTATION_STRETCH
+                            : SDL_LOGICAL_PRESENTATION_LETTERBOX));
+                session->presentedWidth = w;
+                session->presentedHeight = h;
+                presentedStretch = stretch;
+            }"""
+        old_dirty = """            bool needsRender =
+                session->compositionDirty || base->UpdateFpsCounter(swap);"""
+        new_dirty = """            bool needsRender =
+                session->compositionDirty || base->UpdateFpsCounter(swap);
+            needsRender |= g_winlutusStretchScreenChanged.exchange(false);"""
+        for old, new in ((old_sync, new_sync), (old_dirty, new_dirty)):
+            if old not in text:
+                raise RuntimeError(f"Expected presentation block in {sdl_host}")
+            text = text.replace(old, new, 1)
+        sdl_host.write_text(text, encoding="utf-8")
+        print(f"Patched {sdl_host}")
+
+    native_host = root / "cpp" / "core" / "environ" / "sdl3" / "android" / "NativeHost.cpp"
+    ntext = native_host.read_text(encoding="utf-8")
+    if "g_winlutusStretchScreen" not in ntext:
+        ntext += """
+#include <atomic>
+#include <jni.h>
+std::atomic<bool> g_winlutusStretchScreen{false};
+std::atomic<bool> g_winlutusStretchScreenChanged{false};
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_winlator_krkr2_KrkrGameActivity_setStretchScreen(JNIEnv *, jclass,
+                                                           jboolean on) {
+    g_winlutusStretchScreen = on == JNI_TRUE;
+    g_winlutusStretchScreenChanged = true;
+}
+"""
+        native_host.write_text(ntext, encoding="utf-8")
+        print(f"Patched {native_host}")
+
+
+def patch_async_close_query(root: pathlib.Path) -> None:
+    """Allow games that defer super.onCloseQuery(true) (e.g. after a fade-out animation)
+    to actually close the window instead of being silently dropped by !closePending."""
+    sdl_host = root / "cpp" / "core" / "environ" / "sdl3" / "SdlHost.cpp"
+    text = sdl_host.read_text(encoding="utf-8")
+    marker = "// Winlator: allow deferred super.onCloseQuery(true)"
+    if marker in text:
+        return
+
+    old = """            void OnCloseQueryCalled(bool allowed) override {
+                if(!closePending)
+                    return;
+                closePending = false;"""
+    new = f"""            void OnCloseQueryCalled(bool allowed) override {{
+                {marker}
+                if(!Live())
+                    return;
+                closePending = false;"""
+    if old not in text:
+        raise RuntimeError(f"Expected OnCloseQueryCalled block in {sdl_host}")
+    sdl_host.write_text(text.replace(old, new, 1), encoding="utf-8")
+    print(f"Patched {sdl_host}")
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit("Usage: patch_sources.py <krkr2_source_dir>")
@@ -3206,6 +3295,7 @@ def main() -> None:
     patch_android_case_paths(root)
     patch_android_window_props(root)
     patch_android_multi_window(root)
+    patch_android_stretch(root)
     patch_android_exit(root)
     patch_transition_fallback(root)
     patch_json_empty_key(root)
@@ -3215,6 +3305,7 @@ def main() -> None:
     patch_render_performance(root)
     patch_flash_overlay(root)
     patch_old_kirikiri_class_vars(root)
+    patch_async_close_query(root)
 
 
 if __name__ == "__main__":
