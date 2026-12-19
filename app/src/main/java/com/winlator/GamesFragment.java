@@ -81,6 +81,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
@@ -100,16 +101,23 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     private static final int REQUEST_MKXP_GAME = 201;
     /** Engine filter key and subtitle fallback of the Wine shortcuts. */
     static final String WINE_ENGINE = "Wine";
-    /** Process-wide cover/icon cache so scrolling and switching tabs never flash back to the default icon. */
-    private static final LruCache<String, NativeCoverArt.Result> ICON_CACHE = new LruCache<>(128);
+    /** Process-wide cover/icon cache (KB-sized) so scrolling and switching tabs never flash back to the default icon. */
+    private static final int ICON_CACHE_MAX_KB = (int) Math.min(128 * 1024, Math.max(32 * 1024, Runtime.getRuntime().maxMemory() / 1024 / 6));
+    private static final LruCache<String, NativeCoverArt.Result> ICON_CACHE = new LruCache<String, NativeCoverArt.Result>(ICON_CACHE_MAX_KB) {
+        @Override
+        protected int sizeOf(String key, NativeCoverArt.Result value) {
+            if (value == null || value.bitmap == null) return 1;
+            return Math.max(1, value.bitmap.getAllocationByteCount() / 1024);
+        }
+    };
     private static final HashSet<String> MISSING_ICONS = new HashSet<>();
 
     public static void clearIconCache() {
         ICON_CACHE.evictAll();
-        MISSING_ICONS.clear();
+        synchronized (MISSING_ICONS) { MISSING_ICONS.clear(); }
     }
 
-    private final ExecutorService iconLoader = Executors.newFixedThreadPool(2);
+    private final ExecutorService iconLoader = Executors.newFixedThreadPool(4);
     /** ids of the selected games (prefixed by runtime so HTML5 and mkxp ids never collide) */
     private final HashSet<String> selectedIds = new HashSet<>();
     private List<NativeGameEntry> allGames = new ArrayList<>();
@@ -132,6 +140,8 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         final KrkrGame krkrGame;
         final ExternalRuntimeGame externalGame;
         final Shortcut shortcut;
+        final boolean folder;
+        private volatile Boolean cachedExists;
 
         NativeGameEntry(Html5Game html5Game) {
             this.html5Game = html5Game;
@@ -139,6 +149,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             this.krkrGame = null;
             this.externalGame = null;
             this.shortcut = null;
+            this.folder = false;
         }
 
         NativeGameEntry(MkxpGame mkxpGame) {
@@ -147,6 +158,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             this.krkrGame = null;
             this.externalGame = null;
             this.shortcut = null;
+            this.folder = false;
         }
 
         NativeGameEntry(KrkrGame krkrGame) {
@@ -155,6 +167,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             this.krkrGame = krkrGame;
             this.externalGame = null;
             this.shortcut = null;
+            this.folder = false;
         }
 
         NativeGameEntry(ExternalRuntimeGame externalGame) {
@@ -163,6 +176,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             this.krkrGame = null;
             this.externalGame = externalGame;
             this.shortcut = null;
+            this.folder = false;
         }
 
         NativeGameEntry(Shortcut shortcut) {
@@ -171,6 +185,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             this.krkrGame = null;
             this.externalGame = null;
             this.shortcut = shortcut;
+            this.folder = shortcut != null && shortcut.file.isDirectory();
         }
 
         boolean isWine() {
@@ -179,7 +194,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
 
         /** A folder of Wine shortcuts (opened in place, never launched). */
         boolean isFolder() {
-            return shortcut != null && shortcut.file.isDirectory();
+            return folder;
         }
 
         String getContainerName() {
@@ -263,6 +278,21 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         }
 
         boolean exists() {
+            Boolean cached = cachedExists;
+            return cached != null ? cached : existsFresh();
+        }
+
+        boolean existsFresh() {
+            boolean result = computeExists();
+            cachedExists = result;
+            return result;
+        }
+
+        void preloadExists() {
+            cachedExists = computeExists();
+        }
+
+        private boolean computeExists() {
             if (isWine()) return true;
             if (isMkxp()) return mkxpGame.exists();
             if (isKrkr()) return krkrGame.exists();
@@ -599,6 +629,9 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                     int value = Boolean.compare(b.isFolder(), a.isFolder());
                     return value != 0 ? value : a.getName().compareToIgnoreCase(b.getName());
                 });
+                for (NativeGameEntry entry : merged) {
+                    entry.preloadExists();
+                }
             }
             catch (Throwable ignored) {}
 
@@ -1378,7 +1411,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             runShortcut(game);
             return;
         }
-        if (!game.exists()) {
+        if (!game.existsFresh()) {
             AppUtils.showToast(getContext(), R.string.html5_game_not_found);
             return;
         }
@@ -2177,6 +2210,9 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
 
     private class GamesAdapter extends RecyclerView.Adapter<GamesAdapter.ViewHolder> {
         private final List<NativeGameEntry> data;
+        private final boolean darkMode;
+        /** UI-thread map of selectionKey -> currently bound ImageView for in-flight icon loads. */
+        private final HashMap<String, ImageView> inFlightIcons = new HashMap<>();
 
         private class ViewHolder extends RecyclerView.ViewHolder {
             private final View cardView;
@@ -2211,6 +2247,8 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
 
         GamesAdapter(List<NativeGameEntry> data) {
             this.data = data;
+            this.darkMode = preferences != null
+                && preferences.getInt("app_theme", SettingsFragment.APP_THEME_DARK) == SettingsFragment.APP_THEME_DARK;
         }
 
         @Override
@@ -2279,7 +2317,6 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                 int pad = (int) UnitUtils.dpToPx(isGridCard ? 56 : 8);
                 imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 imageView.setPadding(pad, pad, pad, pad);
-                boolean darkMode = preferences.getInt("app_theme", SettingsFragment.APP_THEME_DARK) == SettingsFragment.APP_THEME_DARK;
                 if (darkMode) imageView.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
                 else imageView.clearColorFilter();
                 imageView.setImageResource(R.drawable.icon_gamepad);
@@ -2305,20 +2342,25 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                 boolean knownMissing;
                 synchronized (MISSING_ICONS) { knownMissing = MISSING_ICONS.contains(selectionKey); }
                 if (!knownMissing) {
-                    final Context context = holder.imageView.getContext().getApplicationContext();
-                    iconLoader.execute(() -> {
-                        NativeCoverArt.Result art = game.getCoverArt(context);
-                        if (art == null || art.bitmap == null) {
-                            synchronized (MISSING_ICONS) { MISSING_ICONS.add(selectionKey); }
-                            return;
-                        }
-                        ICON_CACHE.put(selectionKey, art);
-                        holder.imageView.post(() -> {
-                            if (selectionKey.equals(holder.imageView.getTag())) {
-                                bindArt(holder.imageView, art, isGridCard);
-                            }
+                    boolean alreadyLoading = inFlightIcons.containsKey(selectionKey);
+                    inFlightIcons.put(selectionKey, holder.imageView);
+                    if (!alreadyLoading) {
+                        final Context context = holder.imageView.getContext().getApplicationContext();
+                        iconLoader.execute(() -> {
+                            NativeCoverArt.Result art = game.getCoverArt(context);
+                            holder.imageView.post(() -> {
+                                ImageView target = inFlightIcons.remove(selectionKey);
+                                if (art == null || art.bitmap == null) {
+                                    synchronized (MISSING_ICONS) { MISSING_ICONS.add(selectionKey); }
+                                    return;
+                                }
+                                ICON_CACHE.put(selectionKey, art);
+                                if (target != null && selectionKey.equals(target.getTag())) {
+                                    bindArt(target, art, isGridCard);
+                                }
+                            });
                         });
-                    });
+                    }
                 }
             }
 

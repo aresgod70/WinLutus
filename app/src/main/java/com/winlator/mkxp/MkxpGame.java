@@ -87,7 +87,9 @@ public class MkxpGame {
     }
 
     public boolean exists() {
-        return gameDir != null && (gameDir.isDirectory() || isZipArchive()) && MkxpGameScanner.isValidGameDir(gameDir);
+        if (gameDir == null) return false;
+        if (isZipArchive()) return gameDir.length() > 0;
+        return gameDir.isDirectory() && MkxpGameScanner.isValidGameDir(gameDir);
     }
 
     /**
