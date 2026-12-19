@@ -1,15 +1,16 @@
 --- a/binding/android-binding.cpp
 +++ b/binding/android-binding.cpp
-@@ -6,6 +6,8 @@
+@@ -6,6 +6,9 @@
  #include <jni.h>
  #include <zlib.h>
  #include "wl-rijndael.h"
 +#include <physfs.h>
++#include "util/debugwriter.h"
 +#include <strings.h>
  #include <ruby/thread.h>
  
  #include <atomic>
-@@ -157,6 +159,144 @@
+@@ -157,6 +160,189 @@
  	return rb_bool_new(ok);
  }
  
@@ -18,6 +19,49 @@
 + * mounted a second time under ZIP_VIEW, first in the search path, so that
 + * lookups there never touch the (slow) storage folders. */
 +#define ZIP_VIEW "__wlzip"
++
++static bool zipHasDataDir(const std::string &dir)
++{
++	bool found = false;
++	char **list = PHYSFS_enumerateFiles(dir.c_str());
++	for (char **i = list; list && *i; ++i) {
++		if (strcasecmp(*i, "Data"))
++			continue;
++		PHYSFS_Stat st;
++		std::string full = dir + "/" + *i;
++		if (PHYSFS_stat(full.c_str(), &st) && st.filetype == PHYSFS_FILETYPE_DIRECTORY) {
++			found = true;
++			break;
++		}
++	}
++	PHYSFS_freeList(list);
++	return found;
++}
++
++/* Same as FileSystem::addPath: a zip that wraps the game in one top-level
++ * folder is re-rooted to that folder. */
++static void reRootZipView(const char *alias)
++{
++	if (zipHasDataDir(ZIP_VIEW)) {
++		Debug() << "Zip view mounted, root /";
++		return;
++	}
++	char **top = PHYSFS_enumerateFiles(ZIP_VIEW);
++	std::string subRoot;
++	for (char **i = top; top && *i; ++i) {
++		std::string full = std::string(ZIP_VIEW "/") + *i;
++		PHYSFS_Stat st;
++		if (PHYSFS_stat(full.c_str(), &st) && st.filetype == PHYSFS_FILETYPE_DIRECTORY &&
++		    zipHasDataDir(full)) {
++			subRoot = std::string("/") + *i;
++			break;
++		}
++	}
++	PHYSFS_freeList(top);
++	if (!subRoot.empty())
++		PHYSFS_setRoot(alias, subRoot.c_str());
++	Debug() << "Zip view mounted, root" << (subRoot.empty() ? std::string("/") : subRoot);
++}
 +
 +static bool zipViewReady()
 +{
@@ -35,8 +79,10 @@
 +		/* a different spelling of the same file, as PhysFS refuses to mount
 +		 * one name twice */
 +		std::string alias = path.substr(0, slash) + "/." + path.substr(slash);
-+		if (PHYSFS_mount(alias.c_str(), ZIP_VIEW, 0))
++		if (PHYSFS_mount(alias.c_str(), ZIP_VIEW, 0)) {
 +			state = 1;
++			reRootZipView(alias.c_str());
++		}
 +		break;
 +	}
 +	PHYSFS_freeList(paths);
@@ -154,7 +200,7 @@
  /* Android.quit_requested? -> true once after the player picked
   * "Quit" in the Android in-game menu (consumes the request). */
  RB_METHOD(androidQuitRequested)
-@@ -376,6 +516,8 @@
+@@ -376,6 +562,8 @@
  	_rb_define_module_function(module, "bridge", androidBridge);
  	_rb_define_module_function(module, "crc32", androidCrc32);
  	_rb_define_module_function(module, "wl_rijndael", androidWlRijndael);

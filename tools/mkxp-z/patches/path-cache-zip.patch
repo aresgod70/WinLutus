@@ -1,0 +1,110 @@
+--- a/src/filesystem/filesystem.cpp
++++ b/src/filesystem/filesystem.cpp
+@@ -442,16 +442,97 @@
+       continue;
+     std::string relPath = rel.empty() ? e->d_name : rel + "/" + e->d_name;
+     if (e->d_type == DT_DIR) {
+-      hints[relPath] = true;
++      hints.emplace(relPath, true);
+       collectTypeHints(dir + "/" + e->d_name, relPath, hints);
+     } else if (e->d_type == DT_REG) {
+-      hints[relPath] = false;
++      hints.emplace(relPath, false);
+     }
+     /* other types (links, unknown): leave to PHYSFS_stat */
+   }
+   closedir(d);
+ }
+ 
++/* Zip archives in the search path: mount each once more under a private
++ * prefix, first in the search path, so their entry types can be read from
++ * the zip index without a storage lookup per entry. */
++#define HINT_VIEW "__wlhint"
++
++static void collectViewHints(const std::string &dir, const std::string &rel,
++                             TypeHints &hints) {
++  char **list = PHYSFS_enumerateFiles(dir.c_str());
++  for (char **i = list; list && *i; ++i) {
++    std::string full = dir + "/" + *i;
++    std::string relPath = rel.empty() ? std::string(*i) : rel + "/" + *i;
++    PHYSFS_Stat st;
++    if (!PHYSFS_stat(full.c_str(), &st))
++      continue;
++    bool isDir = st.filetype == PHYSFS_FILETYPE_DIRECTORY;
++    /* earlier search path entries (the game folder) take precedence */
++    hints.emplace(relPath, isDir);
++    if (isDir)
++      collectViewHints(full, relPath, hints);
++  }
++  PHYSFS_freeList(list);
++}
++
++static bool viewHasDataDir(const std::string &dir) {
++  bool found = false;
++  char **list = PHYSFS_enumerateFiles(dir.c_str());
++  for (char **i = list; list && *i; ++i) {
++    PHYSFS_Stat st;
++    if (!strcasecmp(*i, "Data") &&
++        PHYSFS_stat((dir + "/" + *i).c_str(), &st) &&
++        st.filetype == PHYSFS_FILETYPE_DIRECTORY) {
++      found = true;
++      break;
++    }
++  }
++  PHYSFS_freeList(list);
++  return found;
++}
++
++static void collectZipHints(TypeHints &hints) {
++  char **paths = PHYSFS_getSearchPath();
++  std::vector<std::string> zips, dirs;
++  for (char **i = paths; paths && *i; ++i) {
++    size_t n = strlen(*i);
++    if (n > 4 && !strcasecmp(*i + n - 4, ".zip") && strchr(*i, '/'))
++      zips.push_back(*i);
++    else if (**i == '/')
++      dirs.push_back(*i); /* RTP folders */
++  }
++  PHYSFS_freeList(paths);
++
++  /* search order is game folder, zips, then RTP folders; hints keep the
++   * first entry seen for a path */
++
++  for (const std::string &zip : zips) {
++    size_t slash = zip.rfind('/');
++    /* another spelling of the same file: PhysFS won't mount a name twice */
++    std::string alias = zip.substr(0, slash) + "/." + zip.substr(slash);
++    if (!PHYSFS_mount(alias.c_str(), HINT_VIEW, 0))
++      continue;
++    /* same re-rooting as addPath for a game inside one top-level folder */
++    if (!viewHasDataDir(HINT_VIEW)) {
++      char **top = PHYSFS_enumerateFiles(HINT_VIEW);
++      for (char **i = top; top && *i; ++i) {
++        std::string sub = std::string(HINT_VIEW "/") + *i;
++        PHYSFS_Stat st;
++        if (PHYSFS_stat(sub.c_str(), &st) && st.filetype == PHYSFS_FILETYPE_DIRECTORY &&
++            viewHasDataDir(sub)) {
++          PHYSFS_setRoot(alias.c_str(), (std::string("/") + *i).c_str());
++          break;
++        }
++      }
++      PHYSFS_freeList(top);
++    }
++    collectViewHints(HINT_VIEW, "", hints);
++    PHYSFS_unmount(alias.c_str());
++  }
++  for (const std::string &dir : dirs)
++    collectTypeHints(dir, "", hints);
++}
++
+ struct CacheEnumData {
+   FileSystemPrivate *p;
+   std::stack<std::vector<std::string> *> fileLists;
+@@ -548,6 +629,7 @@
+ void FileSystem::createPathCache() {
+   CacheEnumData data(p);
+   collectTypeHints(".", "", data.hints);
++  collectZipHints(data.hints);
+   data.fileLists.push(&p->fileLists[""]);
+   PHYSFS_enumerate("", cacheEnumCB, &data);
+ 
