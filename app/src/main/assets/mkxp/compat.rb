@@ -312,6 +312,36 @@ if $RGSS_SCRIPTS.is_a?(Array) && defined?(RubyVM::InstructionSequence)
         code = code.gsub(/(@@(?:old_)?keyboard\s*\[[^\]\r\n]+\])(?=\s*(?:>=|<=|==|!=|<|>|&))/, '(\1.getbyte(0) || 0)')
       end
     end
+    if code.include?("@@")
+      stack = []
+      changed_cvar = false
+      rows = code.split("\n", -1).map do |line|
+        stripped = line.lstrip
+        if stripped.start_with?("#") || stripped.empty?
+          line
+        else
+          if stack.none? { |t| t == :class_or_mod } && line.include?("@@")
+            rewritten = line.gsub(/(?<![@\w])@@([A-Za-z_]\w*)/, '$__winlator_tcv_\1')
+            if rewritten != line
+              line = rewritten
+              changed_cvar = true
+            end
+          end
+          s = stripped.sub(/\s+#.*$/, "")
+          if s =~ /^end\b/
+            stack.pop
+          elsif s =~ /^(?:class\s+(?!<<)|module\s+)/ && s !~ /;\s*end\s*$/
+            stack.push(:class_or_mod)
+          elsif (s =~ /^(?:class\s*<<|def\s|for\b|while\b|until\b)/ ||
+                 s =~ /^(?:[\w@$.,\[\]\s]+=\s*)?(?:if|unless|case|begin)\b/ ||
+                 s =~ /\bdo\b(?:\s*\|[^|]*\|)?\s*$/) && s !~ /(?:\b|;\s*)end\s*$/
+            stack.push(:other)
+          end
+          line
+        end
+      end
+      code = rows.join("\n") if changed_cvar
+    end
     20.times do
       begin
         RubyVM::InstructionSequence.compile(code)

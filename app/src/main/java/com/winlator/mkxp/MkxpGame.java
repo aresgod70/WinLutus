@@ -31,7 +31,7 @@ public class MkxpGame {
     public MkxpEngine engine;
     public String orientation = "landscape";
     public int controlsProfile = 0;
-    public boolean showControls = false;
+    public boolean showControls = true;
     public boolean stretch = false;
     public boolean smoothScaling = false;
     public boolean touchInput = true;
@@ -242,7 +242,7 @@ public class MkxpGame {
             game.engine = MkxpEngine.valueOf(data.optString("engine", MkxpEngine.RPG_MAKER_VX_ACE.name()));
             game.orientation = data.optString("orientation", "landscape");
             game.controlsProfile = data.optInt("controlsProfile", 0);
-            game.showControls = data.optBoolean("showControls", false);
+            game.showControls = data.optBoolean("showControls", true);
             game.stretch = data.optBoolean("stretch", false);
             game.smoothScaling = data.optBoolean("smoothScaling", false);
             game.touchInput = data.optBoolean("touchInput", true);
