@@ -1,0 +1,38 @@
+--- a/binding/disposable-binding.h
++++ b/binding/disposable-binding.h
+@@ -90,11 +90,25 @@
+ }
+ 
+ template<class C>
++static inline C *
++disposablePeekData(VALUE self)
++{
++	/* A subclass whose initialize returns before calling super has no
++	 * native object. RGSS treats dispose / disposed? on it as harmless,
++	 * so read the pointer without raising. */
++#if RAPI_FULL > 187
++	return static_cast<C *>(RTYPEDDATA_DATA(self));
++#else
++	return static_cast<C *>(DATA_PTR(self));
++#endif
++}
++
++template<class C>
+ RB_METHOD(disposableDispose)
+ {
+ 	RB_UNUSED_PARAM;
+ 
+-	C *d = getPrivateData<C>(self);
++	C *d = disposablePeekData<C>(self);
+ 
+ 	if (!d)
+ 		return Qnil;
+@@ -118,7 +132,7 @@
+ {
+ 	RB_UNUSED_PARAM;
+ 
+-	C *d = getPrivateData<C>(self);
++	C *d = disposablePeekData<C>(self);
+ 
+ 	if (!d)
+ 		return Qtrue;
