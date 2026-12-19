@@ -44,7 +44,7 @@ public final class ControlsOverlay {
         MENU_DELETE = 1004, MENU_IMPORT = 1005, MENU_EXPORT = 1006, MENU_OPACITY = 1007, MENU_EXIT = 1008,
         MENU_EDIT = 1010, MENU_KEYBOARD = 1011, MENU_TRANSLATOR = 1012, MENU_TOGGLE_CONTROLS = 1013,
         MENU_SUB_ENGINE = 1020, MENU_SUB_CONTROLS = 1021, MENU_SUB_PROFILE = 1022, MENU_SUB_KEYS = 1023,
-        MENU_BACK = 1024;
+        MENU_BACK = 1024, MENU_CONTROLLER = 1025;
 
     /** a menu entry that sends a key, e.g. "Game menu" = Esc */
     public static final class KeyAction {
@@ -488,6 +488,7 @@ public final class ControlsOverlay {
             menu.add(2, MENU_TOGGLE_CONTROLS, 1, controlsVisible ? "Hide controls" : "Show controls");
             menu.add(2, MENU_EDIT, 2, "Edit controls");
             menu.add(2, MENU_OPACITY, 3, "Controls opacity...");
+            menu.add(2, MENU_CONTROLLER, 4, "Controller buttons...");
         }
         else if (subMenuId == MENU_SUB_PROFILE) {
             menu.add(1, MENU_PROFILE, 1, "Profile: " + (current != null ? current.getName() : "none") + "...");
@@ -563,6 +564,7 @@ public final class ControlsOverlay {
                 return true;
             }
             case MENU_OPACITY: chooseOpacity(); return true;
+            case MENU_CONTROLLER: ControllerBindingsDialog.show(activity, controlsView.getProfile()); return true;
             case MENU_EXIT:
                 if (options.onExit != null) {
                     options.onExit.run();

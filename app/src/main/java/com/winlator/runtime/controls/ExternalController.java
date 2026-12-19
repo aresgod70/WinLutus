@@ -106,6 +106,18 @@ public class ExternalController implements GamepadSlot {
         return null;
     }
 
+    /** a stick, trigger or hat direction is mapped: the profile then takes the controller's
+     * motion events; otherwise they stay with the game's own controller support */
+    public boolean hasMotionBindings() {
+        for (ExternalControllerBinding controllerBinding : controllerBindings) {
+            int keyCode = controllerBinding.getKeyCodeForAxis();
+            if (keyCode < 0 || keyCode == KeyEvent.KEYCODE_BUTTON_L2 || keyCode == KeyEvent.KEYCODE_BUTTON_R2 ||
+                keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
+                keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) return true;
+        }
+        return false;
+    }
+
     public boolean hasGamepadBindings() {
         for (ExternalControllerBinding controllerBinding : controllerBindings) {
             if (controllerBinding.getBinding().isGamepad()) return true;

@@ -402,7 +402,7 @@ public class InputControlsView extends View {
                 if (controllerBinding != null) handleInputEvent(controllerBinding.getBinding(), state.isPressed(ExternalController.IDX_BUTTON_R2));
 
                 processJoystickInput(controller, ExternalController.hasHatAxes(event));
-                return true;
+                return controller.hasMotionBindings() || controller.hasGamepadBindings();
             }
         }
         return false;

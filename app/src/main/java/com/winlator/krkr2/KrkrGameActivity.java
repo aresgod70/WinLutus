@@ -355,7 +355,15 @@ public class KrkrGameActivity extends SDLActivity {
             }
             return true;
         }
+        // controller buttons mapped in the controls profile (Controller buttons...)
+        if (controlsOverlay != null && controlsOverlay.onKeyEvent(event)) return true;
         return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (controlsOverlay != null && controlsOverlay.onGenericMotionEvent(event)) return true;
+        return super.dispatchGenericMotionEvent(event);
     }
 
     private void exitGame() {
