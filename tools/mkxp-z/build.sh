@@ -117,6 +117,8 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     patch -p1 --forward < "$SCRIPT_DIR/patches/text-upload.patch"
     # outlined text from its own font handle, so glyphs stay cached
     patch -p1 --forward < "$SCRIPT_DIR/patches/font-outline.patch"
+    # don't crash on a Game.ini title in an encoding iconv can't open
+    patch -p1 --forward < "$SCRIPT_DIR/patches/encoding-fallback.patch"
     sh make_xxd.sh
 )
 (
