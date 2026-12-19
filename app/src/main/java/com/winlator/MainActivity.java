@@ -238,31 +238,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     @Override
     public boolean onOptionsItemSelected(MenuItem menuItem) {
         int itemId = menuItem.getItemId();
-        if (itemId == R.id.menu_item_add ||
-            itemId == R.id.menu_item_contents ||
-            itemId == R.id.menu_item_filter ||
-            itemId == R.id.menu_item_create_shortcut ||
-            itemId == R.id.menu_item_add_html5_games ||
-            itemId == R.id.menu_item_sync_covers ||
-            itemId == R.id.menu_item_mkxp_rtp ||
-            itemId == R.id.menu_item_external_runtimes ||
-            itemId == R.id.menu_item_home ||
-            itemId == R.id.menu_item_view_style ||
-            itemId == R.id.menu_item_filter_engine ||
-            itemId == R.id.menu_item_show_missing ||
-            itemId == R.id.menu_item_new_folder ||
-            itemId == R.id.menu_item_new ||
-            itemId == R.id.menu_item_search ||
-            itemId == R.id.menu_item_side_panel ||
-            itemId == R.id.menu_item_new_file ||
-            itemId == R.id.menu_item_show_hidden ||
-            itemId == R.id.menu_item_select_all ||
-            itemId == R.id.menu_item_invert_selection ||
-            itemId == R.id.menu_item_export ||
-            itemId == R.id.menu_item_import ||
-            itemId == R.id.menu_item_copy ||
-            itemId == R.id.menu_item_cut ||
-            itemId == R.id.menu_item_settings) {
+        if (itemId != android.R.id.home) {
             return super.onOptionsItemSelected(menuItem);
         }
         else {
