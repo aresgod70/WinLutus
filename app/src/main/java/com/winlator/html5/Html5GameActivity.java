@@ -99,7 +99,7 @@ public class Html5GameActivity extends AppCompatActivity {
         }
         rootView.addView(webView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        gameInput = new Html5GameInput(webView);
+        gameInput = new Html5GameInput(webView, game.engine == Html5Engine.TYRANOSCRIPT);
         // touches that miss the on-screen controls reach the WebView; with touch input off the game gets none.
         // Touches on the bare screen take the same way as those the controls pass on, so a
         // two-finger tap is a right click with or without the controls
