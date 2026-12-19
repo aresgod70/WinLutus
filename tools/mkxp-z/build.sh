@@ -113,6 +113,8 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     patch -p1 --forward < "$SCRIPT_DIR/patches/tktk-bitmap.patch"
     # Stretch Screen and Pause from the game menu
     patch -p1 --forward < "$SCRIPT_DIR/patches/menu-switches.patch"
+    # text drawing without GPU stalls on phones (+ slow frame log)
+    patch -p1 --forward < "$SCRIPT_DIR/patches/text-upload.patch"
     sh make_xxd.sh
 )
 (

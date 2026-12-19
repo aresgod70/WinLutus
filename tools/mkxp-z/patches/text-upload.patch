@@ -1,0 +1,67 @@
+--- a/src/display/bitmap.cpp
++++ b/src/display/bitmap.cpp
+@@ -1574,8 +1574,19 @@
+     in = out;
+ }
+ 
++/* WinLutus diagnostics: text drawing time per frame (read by Graphics::update) */
++uint64_t g_wlTextTicks = 0;
++int g_wlTextCalls = 0;
++
++struct WlTextTimer
++{
++    uint64_t start = SDL_GetPerformanceCounter();
++    ~WlTextTimer() { g_wlTextTicks += SDL_GetPerformanceCounter() - start; g_wlTextCalls++; }
++};
++
+ void Bitmap::drawText(const IntRect &rect, const char *str, int align)
+ {
++    WlTextTimer wlTimer;
+     guardDisposed();
+     
+     GUARD_MEGA;
+@@ -1771,6 +1782,11 @@
+         shader.setOpacity(txtAlpha);
+         
+         shState->bindTex();
++        /* WinLutus: new storage for the shared texture before the upload.
++         * The previous glyph's draw may still read it, and mobile drivers
++         * wait for that draw when it is overwritten in place, which made a
++         * page of text drawn in one frame (message skip) take ~1 second. */
++        TEX::allocEmpty(gpTexSize.x, gpTexSize.y);
+         TEX::uploadSubImage(0, 0, txtSurf->w, txtSurf->h, txtSurf->pixels, GL_RGBA);
+         TEX::setSmooth(true);
+         
+--- a/src/display/graphics.cpp
++++ b/src/display/graphics.cpp
+@@ -1187,10 +1187,30 @@
+ }
+ #endif
+ 
++extern uint64_t g_wlTextTicks;
++extern int g_wlTextCalls;
++
+ void Graphics::update(bool checkForShutdown) {
+     p->threadData->rqWindowAdjust.wait();
+     p->last_update = shState->runTime();
+ 
++    {
++        /* WinLutus diagnostics: log frames that took long, with text time */
++        static uint64_t wlLast = 0;
++        uint64_t now = SDL_GetPerformanceCounter();
++        uint64_t freq = SDL_GetPerformanceFrequency();
++        if (wlLast) {
++            uint64_t ms = (now - wlLast) * 1000 / freq;
++            if (ms >= 150)
++                Debug() << "WLDIAG slow frame" << (int) ms << "ms, drawText"
++                        << g_wlTextCalls << "calls"
++                        << (int) (g_wlTextTicks * 1000 / freq) << "ms";
++        }
++        wlLast = now;
++        g_wlTextTicks = 0;
++        g_wlTextCalls = 0;
++    }
++
+     int wlStretch = g_wlPendingStretch.exchange(-1);
+     if (wlStretch >= 0)
+         setFixedAspectRatio(wlStretch == 0);
