@@ -1,0 +1,48 @@
+--- a/src/physfs_archiver_zip.c
++++ b/src/physfs_archiver_zip.c
+@@ -1630,6 +1630,13 @@
+ } /* zip_get_io */
+ 
+ 
++#define ZIP_MEMORY_MAX (32 * 1024 * 1024)
++
++static void zip_free_memory_io(void *buf)
++{
++    allocator.Free(buf);
++} /* zip_free_memory_io */
++
+ static PHYSFS_Io *ZIP_openRead(void *opaque, const char *filename)
+ {
+     PHYSFS_Io *retval = NULL;
+@@ -1699,6 +1706,31 @@
+     memcpy(retval, &ZIP_Io, sizeof (PHYSFS_Io));
+     retval->opaque = finfo;
+ 
++    /* A seek back in a compressed entry decompresses it again from the
++     *  start, and audio decoders seek a lot. Decompress smaller entries
++     *  once and read them from memory instead. */
++    if ((finfo->entry->compression_method != COMPMETH_NONE) &&
++        (finfo->entry->uncompressed_size <= ZIP_MEMORY_MAX))
++    {
++        const PHYSFS_uint64 len = finfo->entry->uncompressed_size;
++        PHYSFS_uint8 *buf = (PHYSFS_uint8 *) allocator.Malloc(len ? len : 1);
++        PHYSFS_Io *memio = NULL;
++        if (buf && (retval->read(retval, buf, len) == (PHYSFS_sint64) len))
++            memio = __PHYSFS_createMemoryIo(buf, len, zip_free_memory_io);
++        if (memio)
++        {
++            retval->destroy(retval);
++            return memio;
++        } /* if */
++        if (buf)
++            allocator.Free(buf);
++        if (!retval->seek(retval, 0))
++        {
++            retval->destroy(retval);
++            return NULL;
++        } /* if */
++    } /* if */
++
+     return retval;
+ 
+ ZIP_openRead_failed:

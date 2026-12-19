@@ -143,6 +143,8 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     cd "$SRC_DIR/app/jni/physfs"
     git checkout -q -- src/physfs_archiver_zip.c
     patch -p1 --forward < "$SCRIPT_DIR/patches/physfs-unicode-path.patch"
+    # decompress smaller zip entries once, so seeking in them is cheap
+    patch -p1 --forward < "$SCRIPT_DIR/patches/physfs-zip-memory.patch"
 )
 
 echo "== [4/6] Building prebuilt native dependencies for $ABI (pixman, iconv, openal, openssl, ruby)"
