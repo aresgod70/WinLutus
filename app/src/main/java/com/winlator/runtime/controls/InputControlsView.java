@@ -35,6 +35,8 @@ public class InputControlsView extends View {
     public static final byte CURSOR_ACCELERATION_THRESHOLD = 6;
     private static final int LONG_PRESS_MILLISECONDS = 500;
     private boolean editMode = false;
+    /** element positions are absolute: lay them out again after a size change */
+    private boolean relayoutElements = false;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private ColorFilter lightColorFilter;
     private ColorFilter darkColorFilter;
@@ -151,6 +153,12 @@ public class InputControlsView extends View {
     }
 
     @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (oldw != 0 && oldh != 0 && (w != oldw || h != oldh)) relayoutElements = true;
+    }
+
+    @Override
     protected synchronized void onDraw(Canvas canvas) {
         int width = getWidth();
         int height = getHeight();
@@ -168,7 +176,10 @@ public class InputControlsView extends View {
         }
 
         if (profile != null) {
-            if (!profile.isElementsLoaded()) profile.loadElements(this);
+            // e.g. the first draw happened in portrait, before the game's landscape
+            // orientation applied: the bottom controls were then placed off screen
+            if (!profile.isElementsLoaded() || (relayoutElements && !editMode)) profile.loadElements(this);
+            relayoutElements = false;
             List<ControlElement> elements = profile.getElements();
             if (showTouchscreenControls) for (ControlElement element : elements) element.draw(canvas);
         }
