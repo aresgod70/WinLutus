@@ -111,6 +111,8 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     # native blend/invert for scripts that use tktk_bitmap.dll (see compat.rb)
     rm -f shader/wlBlend.frag
     patch -p1 --forward < "$SCRIPT_DIR/patches/tktk-bitmap.patch"
+    # Stretch Screen and Pause from the game menu
+    patch -p1 --forward < "$SCRIPT_DIR/patches/menu-switches.patch"
     sh make_xxd.sh
 )
 (

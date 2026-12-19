@@ -1,0 +1,69 @@
+diff --git a/src/display/graphics.cpp b/src/display/graphics.cpp
+index b5fb6ee..681a24a 100644
+--- a/src/display/graphics.cpp
++++ b/src/display/graphics.cpp
+@@ -61,6 +61,8 @@
+ #endif
+ 
+ #include <algorithm>
++#include <atomic>
++#include <alc.h>
+ #include <errno.h>
+ #include <sys/time.h>
+ #include <unistd.h>
+@@ -1152,9 +1154,55 @@ unsigned long long Graphics::lastUpdate() {
+     return p->last_update;
+ }
+ 
++/* WinLutus: Stretch Screen switch from the Android menu (UI thread),
++ * applied on the game thread at the next frame. -1 = nothing pending. */
++static std::atomic<int> g_wlPendingStretch(-1);
++/* WinLutus: Pause from the Android menu: the game thread waits in
++ * Graphics.update and the sound stops until it is cleared. */
++static std::atomic<bool> g_wlPaused(false);
++
++static void wlAlcPause(ALCdevice *dev, bool pause)
++{
++    typedef void (ALC_APIENTRY *PauseFn)(ALCdevice *);
++    if (!dev || !alcIsExtensionPresent(dev, "ALC_SOFT_pause_device"))
++        return;
++    PauseFn fn = (PauseFn) alcGetProcAddress(dev, pause ? "alcDevicePauseSOFT"
++                                                        : "alcDeviceResumeSOFT");
++    if (fn)
++        fn(dev);
++}
++
++#ifdef __ANDROID__
++#include <jni.h>
++extern "C" JNIEXPORT void JNICALL
++Java_com_winlator_mkxp_MkxpGameActivity_nativeSetStretch(JNIEnv *, jclass, jboolean stretch)
++{
++    g_wlPendingStretch = stretch ? 1 : 0;
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_com_winlator_mkxp_MkxpGameActivity_nativeSetPaused(JNIEnv *, jclass, jboolean paused)
++{
++    g_wlPaused = paused;
++}
++#endif
++
+ void Graphics::update(bool checkForShutdown) {
+     p->threadData->rqWindowAdjust.wait();
+     p->last_update = shState->runTime();
++
++    int wlStretch = g_wlPendingStretch.exchange(-1);
++    if (wlStretch >= 0)
++        setFixedAspectRatio(wlStretch == 0);
++
++    if (g_wlPaused) {
++        wlAlcPause(p->threadData->alcDev, true);
++        while (g_wlPaused && !p->threadData->rqTerm)
++            SDL_Delay(30);
++        wlAlcPause(p->threadData->alcDev, false);
++        /* don't catch up the paused time with skipped frames */
++        p->fpsLimiter.resetFrameAdjust();
++    }
+     
+     if (checkForShutdown)
+         p->checkShutDownReset();

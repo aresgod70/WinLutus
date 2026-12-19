@@ -54,12 +54,15 @@ public class MkxpGameActivity extends SDLActivity {
 
     private MkxpGame game;
     private ControlsOverlay controlsOverlay;
+    private boolean paused;
     private MkxpGameInput gameInput;
     private PrintStream logStream;
     private Process logcatProcess;
     private Thread logcatThread;
 
     private static native void nativeRequestQuit();
+    private static native void nativeSetStretch(boolean stretch);
+    private static native void nativeSetPaused(boolean paused);
 
     public static Intent createIntent(Context context, MkxpGame game) {
         Intent intent = new Intent(context, MkxpGameActivity.class);
@@ -168,10 +171,15 @@ public class MkxpGameActivity extends SDLActivity {
             game.save(this);
             AppUtils.showToast(this, game.touchInput ? R.string.html5_touch_input_on : R.string.html5_touch_input_off);
         }));
-        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.html5_fullscreen), () -> game.stretch, () -> {
+        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.stretch_to_screen), () -> game.stretch, () -> {
             game.stretch = !game.stretch;
             game.save(this);
-            AppUtils.showToast(this, R.string.mkxp_restart_required);
+            try {
+                nativeSetStretch(game.stretch);
+            }
+            catch (UnsatisfiedLinkError e) {
+                AppUtils.showToast(this, R.string.mkxp_restart_required);
+            }
         }));
         options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.mkxp_smooth_scaling), () -> game.smoothScaling, () -> {
             game.smoothScaling = !game.smoothScaling;
@@ -182,6 +190,14 @@ public class MkxpGameActivity extends SDLActivity {
             game.vsync = !game.vsync;
             game.save(this);
             AppUtils.showToast(this, R.string.mkxp_restart_required);
+        }));
+        // stops the game and its sound, e.g. to read or translate a text
+        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.mkxp_pause), () -> paused, () -> {
+            try {
+                nativeSetPaused(!paused);
+                paused = !paused;
+            }
+            catch (UnsatisfiedLinkError ignored) {}
         }));
         options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.mkxp_soft_reset), null, () -> {
             if (gameInput != null) gameInput.sendTapKey(KeyEvent.KEYCODE_F12);

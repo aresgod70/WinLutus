@@ -1852,7 +1852,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         if (context == null) return;
 
         String[] labels = {
-            getString(R.string.html5_fullscreen),
+            getString(R.string.stretch_to_screen),
             getString(R.string.mkxp_smooth_scaling),
             getString(R.string.mkxp_vsync),
             getString(R.string.mkxp_frame_skip),

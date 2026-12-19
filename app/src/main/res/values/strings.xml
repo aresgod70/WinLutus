@@ -491,6 +491,7 @@
     <string name="mkxp_frame_skip">Frame skip</string>
     <string name="mkxp_compat_shim">Ruby 1.8/1.9 compatibility shim</string>
     <string name="mkxp_soft_reset">Soft reset (F12)</string>
+    <string name="mkxp_pause">Pause</string>
     <string name="mkxp_restart_required">Restart the game to apply this setting</string>
     <string name="mkxp_launch_error">Failed to start mkxp-z runtime. If the game uses custom Windows DLLs or requires missing RTP files, set RTP folders or run it in a Wine container.</string>
     <string name="mkxp_rtp_folders">RTP Folders…</string>
