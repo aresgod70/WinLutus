@@ -597,19 +597,39 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         updateSelectionBar();
     }
 
+    private void applyViewStyleLayout() {
+        super.refreshContent();
+        if (recyclerView == null) return;
+        int pad = viewStyle == ViewStyle.GRID ? (int) UnitUtils.dpToPx(8) : 0;
+        int bottomPad = (int) UnitUtils.dpToPx(100);
+        recyclerView.setPadding(pad, pad, pad, bottomPad);
+        recyclerView.setClipToPadding(false);
+    }
+
+    @Override
+    public void setViewStyle(ViewStyle viewStyle) {
+        this.viewStyle = viewStyle;
+        viewStyleNeedsUpdate = true;
+        if (recyclerView != null) recyclerView.getRecycledViewPool().clear();
+        applyViewStyleLayout();
+        if (recyclerView != null) recyclerView.setAdapter(new GamesAdapter(games));
+    }
+
+    @Override
+    public void onOrientationChanged() {
+        viewStyleNeedsUpdate = true;
+        applyViewStyleLayout();
+        if (recyclerView != null) recyclerView.setAdapter(new GamesAdapter(games));
+    }
+
     @Override
     public void refreshContent() {
-        super.refreshContent();
+        applyViewStyleLayout();
         final FragmentActivity activity = getActivity();
         if (activity == null) return;
         final Context context = activity.getApplicationContext();
         final NativeGameEntry folder = !folderStack.isEmpty() ? folderStack.peek() : null;
         final int generation = ++loadGeneration;
-
-        int pad = viewStyle == ViewStyle.GRID ? (int) UnitUtils.dpToPx(8) : 0;
-        int bottomPad = (int) UnitUtils.dpToPx(100);
-        recyclerView.setPadding(pad, pad, pad, bottomPad);
-        recyclerView.setClipToPadding(false);
 
         if (allGames.isEmpty()) preloaderDialog.show(R.string.loading);
         Executors.newSingleThreadExecutor().execute(() -> {
@@ -937,7 +957,9 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                 activity.preloaderDialog.close();
                 if (!isAdded()) return;
                 clearIconCache();
-                refreshContent();
+                if (recyclerView != null && recyclerView.getAdapter() != null) {
+                    recyclerView.getAdapter().notifyDataSetChanged();
+                }
                 AppUtils.showToast(activity, getString(R.string.games_sync_covers_done, d, s, nf));
             });
         });
