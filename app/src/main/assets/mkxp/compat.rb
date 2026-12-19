@@ -34,6 +34,7 @@ class Win32API
   end
 
   def call(*a)
+    return Win32API.tktk_bitmap(@func, a) if @dll =~ TKTK_DLLS
     case @func
     when "MultiByteToWideChar"
       cp, _flags, src, src_len, dst, dst_chars = a
@@ -145,6 +146,84 @@ class Win32API
   alias Call call
 
   LOGGED = {}
+
+  # tktk_bitmap.dll (older names hn_rg_bitmap / hn_rx_bitmap): bitmap effects
+  # used by many scripts, e.g. HN_Light darkness. Bitmaps come as object_id.
+  TKTK_DLLS = /\A(tktk_bitmap|hn_rg_bitmap|hn_rx_bitmap)(\.dll)?\z/
+  TKTK_ERROR_ALLOCATE_FAILED = -110002
+
+  def self.tktk_bitmap(func, a)
+    case func
+    when "BlendBlt"
+      dst = bitmap_from_id(a[0])
+      src = bitmap_from_id(a[3])
+      return -1 unless dst && src
+      dst.__wl_blend_blt(a[1].to_i, a[2].to_i, src,
+                         Rect.new(a[4].to_i, a[5].to_i, a[6].to_i, a[7].to_i),
+                         a[8].to_i, a[9].to_i)
+      0
+    when "InvertColor"
+      bmp = bitmap_from_id(a[0])
+      return -1 unless bmp
+      bmp.__wl_invert
+      0
+    when "Blur"
+      bmp = bitmap_from_id(a[0])
+      return -1 unless bmp
+      [a[1].to_i, 1].max.times { bmp.blur }
+      0
+    when "GetPixelData"
+      bmp = bitmap_from_id(a[0])
+      return -1 unless bmp && a[1].is_a?(String)
+      write_bytes(a[1], swap_red_blue(bmp.raw_data), a[2].to_i)
+      0
+    when "SetPixelData"
+      bmp = bitmap_from_id(a[0])
+      return -1 unless bmp && a[1].is_a?(String)
+      size = bmp.width * bmp.height * 4
+      data = a[1].dup.force_encoding(Encoding::BINARY).byteslice(0, size)
+      return -1 if data.bytesize < size
+      bmp.raw_data = swap_red_blue(data)
+      0
+    when "ChangeSize"
+      # the game makes a small bitmap and grows it past RGSS's old size
+      # limit, which this engine doesn't have
+      bmp = bitmap_from_id(a[0])
+      w, h = a[1].to_i, a[2].to_i
+      return -1 unless bmp && w > 0 && h > 0
+      begin
+        bmp.dispose
+        bmp.send(:initialize, w, h)
+        0
+      rescue StandardError
+        TKTK_ERROR_ALLOCATE_FAILED
+      end
+    when "PngSaveA"
+      bmp = bitmap_from_id(a[1])
+      return -1 unless bmp
+      begin
+        bmp.to_file(a[0].to_s)
+        0
+      rescue StandardError
+        -1
+      end
+    when "GetAddress"
+      0
+    else
+      log_unhandled("tktk_bitmap", func, a)
+      0
+    end
+  end
+
+  def self.bitmap_from_id(id)
+    obj = ObjectSpace._id2ref(id.to_i) rescue nil
+    obj.is_a?(Bitmap) && !obj.disposed? ? obj : nil
+  end
+
+  # RGBA (raw_data) <-> BGRA (tktk_bitmap)
+  def self.swap_red_blue(data)
+    data.unpack("V*").map { |v| (v & 0xff00ff00) | ((v & 0xff) << 16) | ((v >> 16) & 0xff) }.pack("V*")
+  end
 
   def self.log_unhandled(dll, func, args)
     key = dll + "!" + func

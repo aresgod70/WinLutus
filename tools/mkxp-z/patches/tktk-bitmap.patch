@@ -1,0 +1,134 @@
+diff --git a/binding/bitmap-binding.cpp b/binding/bitmap-binding.cpp
+index b8c7b08..b7c72f8 100644
+--- a/binding/bitmap-binding.cpp
++++ b/binding/bitmap-binding.cpp
+@@ -19,6 +19,7 @@
+  ** along with mkxp.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
++#include <vector>
+ #include "binding-types.h"
+ #include "binding-util.h"
+ #include "bitmap.h"
+@@ -387,6 +388,112 @@ RB_METHOD(bitmapRadialBlur) {
+     return Qnil;
+ }
+ 
++/* WinLutus: pixel operations of tktk_bitmap.dll (a Windows add-on used by many
++ * RPG Maker games, e.g. lighting scripts), done on the CPU. compat.rb maps the
++ * game's Win32API calls onto these. */
++static inline uint8_t wlClamp(int v) { return (uint8_t) (v < 0 ? 0 : (v > 255 ? 255 : v)); }
++
++/* type: 0 normal, 1 add, 2 subtract, 3 multiply, 4 screen */
++static void wlBlendBlt(Bitmap *b, int x, int y, Bitmap *src, IntRect r,
++                       int type, int opacity)
++{
++    const int dw = b->width();
++    const int dh = b->height();
++    const int sw = src->width();
++    const int sh = src->height();
++    int sx = r.x;
++    int sy = r.y;
++    int w = r.w;
++    int h = r.h;
++    int dx = x;
++    int dy = y;
++    /* clip the source rect to the source and the destination */
++    if (sx < 0) { w += sx; dx -= sx; sx = 0; }
++    if (sy < 0) { h += sy; dy -= sy; sy = 0; }
++    if (sx + w > sw) w = sw - sx;
++    if (sy + h > sh) h = sh - sy;
++    if (dx < 0) { w += dx; sx -= dx; dx = 0; }
++    if (dy < 0) { h += dy; sy -= dy; dy = 0; }
++    if (dx + w > dw) w = dw - dx;
++    if (dy + h > dh) h = dh - dy;
++    if (w <= 0 || h <= 0)
++        return;
++
++    std::vector<uint8_t> dst((size_t) dw * dh * 4);
++    std::vector<uint8_t> s((size_t) sw * sh * 4);
++    b->getRaw(dst.data(), (int) dst.size());
++    src->getRaw(s.data(), (int) s.size());
++    for (int j = 0; j < h; j++) {
++        uint8_t *d = &dst[((size_t) (dy + j) * dw + dx) * 4];
++        const uint8_t *q = &s[((size_t) (sy + j) * sw + sx) * 4];
++        for (int i = 0; i < w; i++, d += 4, q += 4) {
++            const int a = q[3] * opacity / 255;
++            if (a == 0)
++                continue;
++            if (type == 0) {
++                /* source over */
++                const int da = d[3];
++                const int oa = a + da * (255 - a) / 255;
++                for (int c = 0; c < 3; c++) {
++                    const int v = oa ? (q[c] * a + d[c] * da * (255 - a) / 255) / oa : 0;
++                    d[c] = wlClamp(v);
++                }
++                d[3] = wlClamp(oa);
++                continue;
++            }
++            for (int c = 0; c < 3; c++) {
++                int v;
++                switch (type) {
++                case 1: v = d[c] + q[c]; break;
++                case 2: v = d[c] - q[c]; break;
++                case 3: v = d[c] * q[c] / 255; break;
++                case 4: v = 255 - (255 - d[c]) * (255 - q[c]) / 255; break;
++                default: v = q[c]; break;
++                }
++                d[c] = wlClamp(d[c] + (wlClamp(v) - d[c]) * a / 255);
++            }
++        }
++    }
++    b->replaceRaw(dst.data(), (int) dst.size());
++}
++
++static void wlInvert(Bitmap *b)
++{
++    std::vector<uint8_t> px((size_t) b->width() * b->height() * 4);
++    b->getRaw(px.data(), (int) px.size());
++    for (size_t i = 0; i < px.size(); i += 4) {
++        px[i] = 255 - px[i];
++        px[i + 1] = 255 - px[i + 1];
++        px[i + 2] = 255 - px[i + 2];
++    }
++    b->replaceRaw(px.data(), (int) px.size());
++}
++
++// Bitmap#__wl_blend_blt(x, y, src, rect, type = 0, opacity = 255)
++RB_METHOD(bitmapWlBlendBlt) {
++    Bitmap *b = getPrivateData<Bitmap>(self);
++    int x, y, type = 0, opacity = 255;
++    VALUE srcObj, srcRectObj;
++    rb_get_args(argc, argv, "iioo|ii", &x, &y, &srcObj, &srcRectObj,
++                &type, &opacity RB_ARG_END);
++    Bitmap *src = getPrivateDataCheck<Bitmap>(srcObj, BitmapType);
++    Rect *srcRect = getPrivateDataCheck<Rect>(srcRectObj, RectType);
++    if (opacity <= 0)
++        return self;
++    if (opacity > 255)
++        opacity = 255;
++    GFX_GUARD_EXC(wlBlendBlt(b, x, y, src, srcRect->toIntRect(), type, opacity););
++    return self;
++}
++
++// Bitmap#__wl_invert: inverts the colors, keeps alpha
++RB_METHOD(bitmapWlInvert) {
++    RB_UNUSED_PARAM;
++    Bitmap *b = getPrivateData<Bitmap>(self);
++    GFX_GUARD_EXC(wlInvert(b););
++    return self;
++}
++
+ RB_METHOD(bitmapGetRawData) {
+     RB_UNUSED_PARAM;
+     
+@@ -745,6 +852,8 @@ void bitmapBindingInit() {
+     _rb_define_method(klass, "text_size", bitmapTextSize);
+     
+     _rb_define_method(klass, "raw_data", bitmapGetRawData);
++    _rb_define_method(klass, "__wl_blend_blt", bitmapWlBlendBlt);
++    _rb_define_method(klass, "__wl_invert", bitmapWlInvert);
+     _rb_define_method(klass, "raw_data=", bitmapSetRawData);
+     _rb_define_method(klass, "to_file", bitmapSaveToFile);
+     
