@@ -246,7 +246,9 @@ public final class ControlsOverlay {
     }
 
     private void toggleKeyboard() {
-        keyboardView.setVisibility(keyboardView.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+        boolean show = keyboardView.getVisibility() != View.VISIBLE;
+        if (!show) keyboardView.releaseLockedModifiers();
+        keyboardView.setVisibility(show ? View.VISIBLE : View.GONE);
     }
 
     // ---- editing ----
@@ -259,6 +261,7 @@ public final class ControlsOverlay {
             prefs.edit().putInt(key("profile"), profile.id).apply();
         }
         if (!profile.isElementsLoaded()) profile.loadElements(controlsView);
+        keyboardView.releaseLockedModifiers();
         keyboardView.setVisibility(View.GONE);
         if (!controlsVisible) setControlsVisible(true);
         editStartSnapshot = profile.elementsToJSON().toString();

@@ -14,7 +14,8 @@ import java.util.ArrayList;
 
 /**
  * Full on-screen PC keyboard. Shift, Ctrl and Alt latch: tap one, then a key, and the
- * modifier is held for that key only (tap it twice to keep it held). Fn turns the
+ * modifier is held for that key only (tap it twice to keep it held down, e.g. Ctrl to
+ * skip messages; a third tap releases it). Fn turns the
  * number row into F1-F12.
  */
 public class VirtualKeyboardView extends View {
@@ -235,9 +236,10 @@ public class VirtualKeyboardView extends View {
         }
         if (key.isModifier()) return; // modifiers act on release (latch / lock)
         int keyCode = fn && key.fnKeyCode != 0 ? key.fnKeyCode : key.keyCode;
-        if (shiftState != MOD_NONE) send(KeyEvent.KEYCODE_SHIFT_LEFT, true);
-        if (ctrlState != MOD_NONE) send(KeyEvent.KEYCODE_CTRL_LEFT, true);
-        if (altState != MOD_NONE) send(KeyEvent.KEYCODE_ALT_LEFT, true);
+        // locked modifiers are already held down
+        if (shiftState == MOD_LATCHED) send(KeyEvent.KEYCODE_SHIFT_LEFT, true);
+        if (ctrlState == MOD_LATCHED) send(KeyEvent.KEYCODE_CTRL_LEFT, true);
+        if (altState == MOD_LATCHED) send(KeyEvent.KEYCODE_ALT_LEFT, true);
         send(keyCode, true);
     }
 
@@ -247,30 +249,52 @@ public class VirtualKeyboardView extends View {
             switch (key.keyCode) {
                 case KeyEvent.KEYCODE_SHIFT_LEFT:
                 case KeyEvent.KEYCODE_SHIFT_RIGHT:
-                    shiftState = nextModState(shiftState);
+                    shiftState = nextModState(shiftState, KeyEvent.KEYCODE_SHIFT_LEFT);
                     break;
                 case KeyEvent.KEYCODE_CTRL_LEFT:
                 case KeyEvent.KEYCODE_CTRL_RIGHT:
-                    ctrlState = nextModState(ctrlState);
+                    ctrlState = nextModState(ctrlState, KeyEvent.KEYCODE_CTRL_LEFT);
                     break;
                 default:
-                    altState = nextModState(altState);
+                    altState = nextModState(altState, KeyEvent.KEYCODE_ALT_LEFT);
                     break;
             }
             return;
         }
         int keyCode = fn && key.fnKeyCode != 0 ? key.fnKeyCode : key.keyCode;
         send(keyCode, false);
-        if (altState != MOD_NONE) send(KeyEvent.KEYCODE_ALT_LEFT, false);
-        if (ctrlState != MOD_NONE) send(KeyEvent.KEYCODE_CTRL_LEFT, false);
-        if (shiftState != MOD_NONE) send(KeyEvent.KEYCODE_SHIFT_LEFT, false);
+        if (altState == MOD_LATCHED) send(KeyEvent.KEYCODE_ALT_LEFT, false);
+        if (ctrlState == MOD_LATCHED) send(KeyEvent.KEYCODE_CTRL_LEFT, false);
+        if (shiftState == MOD_LATCHED) send(KeyEvent.KEYCODE_SHIFT_LEFT, false);
         if (shiftState == MOD_LATCHED) shiftState = MOD_NONE;
         if (ctrlState == MOD_LATCHED) ctrlState = MOD_NONE;
         if (altState == MOD_LATCHED) altState = MOD_NONE;
     }
 
-    private static int nextModState(int state) {
-        return state == MOD_NONE ? MOD_LATCHED : (state == MOD_LATCHED ? MOD_LOCKED : MOD_NONE);
+    /** none -> latched -> locked (held down until the next tap) -> none */
+    private int nextModState(int state, int keyCode) {
+        if (state == MOD_NONE) return MOD_LATCHED;
+        if (state == MOD_LATCHED) {
+            send(keyCode, true);
+            return MOD_LOCKED;
+        }
+        send(keyCode, false);
+        return MOD_NONE;
+    }
+
+    /** lets go of locked modifiers, e.g. when the keyboard is hidden */
+    public void releaseLockedModifiers() {
+        if (shiftState == MOD_LOCKED) send(KeyEvent.KEYCODE_SHIFT_LEFT, false);
+        if (ctrlState == MOD_LOCKED) send(KeyEvent.KEYCODE_CTRL_LEFT, false);
+        if (altState == MOD_LOCKED) send(KeyEvent.KEYCODE_ALT_LEFT, false);
+        shiftState = ctrlState = altState = MOD_NONE;
+        invalidate();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        releaseLockedModifiers();
+        super.onDetachedFromWindow();
     }
 
     private void send(int keyCode, boolean pressed) {
