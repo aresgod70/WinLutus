@@ -1,0 +1,70 @@
+--- a/binding/android-binding.cpp
++++ b/binding/android-binding.cpp
+@@ -186,6 +186,9 @@
+ 
+ /* Same as FileSystem::addPath: a zip that wraps the game in one top-level
+  * folder is re-rooted to that folder. */
++/* the game's own zip mount and its root, for Android.wl_zip_chroot */
++static std::string gameZipPath, gameZipRoot;
++
+ static void reRootZipView(const char *alias)
+ {
+ 	if (zipHasDataDir(ZIP_VIEW)) {
+@@ -206,6 +209,7 @@
+ 	PHYSFS_freeList(top);
+ 	if (!subRoot.empty())
+ 		PHYSFS_setRoot(alias, subRoot.c_str());
++	gameZipRoot = subRoot;
+ 	Debug() << "Zip view mounted, root" << (subRoot.empty() ? std::string("/") : subRoot);
+ }
+ 
+@@ -227,6 +231,7 @@
+ 		std::string alias = path.substr(0, slash) + "/." + path.substr(slash);
+ 		if (PHYSFS_mount(alias.c_str(), ZIP_VIEW, 0)) {
+ 			state = 1;
++			gameZipPath = path;
+ 			reRootZipView(alias.c_str());
+ 		}
+ 		break;
+@@ -316,6 +321,32 @@
+ 	return res;
+ }
+ 
++/* Android.wl_zip_chroot(dir) -> true/false
++ * Point the game's zip mount at a folder inside the game ("" for the game
++ * folder itself), for launchers that chdir into a bundled game. */
++RB_METHOD(androidWlZipChroot)
++{
++	RB_UNUSED_PARAM;
++
++	VALUE path;
++	rb_scan_args(argc, argv, "1", &path);
++	SafeStringValue(path);
++
++	std::string resolved;
++	if (!zipViewReady() || gameZipPath.empty())
++		return Qfalse;
++	std::string want = zipNormalize(RSTRING_PTR(path));
++	if (!want.empty() && (!zipResolve(want, resolved) || !zipIsDir(resolved)))
++		return Qfalse;
++	std::string root = gameZipRoot;
++	if (!resolved.empty())
++		root += "/" + resolved;
++	if (!PHYSFS_setRoot(gameZipPath.c_str(), root.empty() ? NULL : root.c_str()))
++		return Qfalse;
++	Debug() << "Zip game root" << (root.empty() ? std::string("/") : root);
++	return Qtrue;
++}
++
+ /* Android.wl_zip_list(dir) -> [[name, is_dir], ...] or nil */
+ RB_METHOD(androidWlZipList)
+ {
+@@ -564,6 +595,7 @@
+ 	_rb_define_module_function(module, "wl_rijndael", androidWlRijndael);
+ 	_rb_define_module_function(module, "wl_zip_lookup", androidWlZipLookup);
+ 	_rb_define_module_function(module, "wl_zip_list", androidWlZipList);
++	_rb_define_module_function(module, "wl_zip_chroot", androidWlZipChroot);
+ 	_rb_define_module_function(module, "quit_requested?", androidQuitRequested);
+ 	_rb_define_module_function(module, "touches", androidTouches);
+ }
+\ No newline at end of file

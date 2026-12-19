@@ -134,6 +134,8 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     patch -p1 --forward < "$SCRIPT_DIR/patches/path-cache-zip.patch"
     # zip lookups for compat.rb, so File/Dir calls also find files in a zipped game
     patch -p1 --forward < "$SCRIPT_DIR/patches/zip-file-access.patch"
+    # re-root the game's zip when a launcher changes into a bundled game
+    patch -p1 --forward < "$SCRIPT_DIR/patches/zip-chdir.patch"
     # Marshal.load: leave strings that are not valid UTF-8 binary
     patch -p1 --forward < "$SCRIPT_DIR/patches/marshal-binary-strings.patch"
     sh make_xxd.sh

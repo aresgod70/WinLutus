@@ -496,24 +496,54 @@ rescue LoadError
 end
 
 module WlZipFs
+  # the engine's own load_data; some games replace it with one that takes
+  # a single argument
+  RAW_LOAD_DATA = Kernel.method(:load_data)
+
   def self.enabled?
     @enabled = !!(defined?(StringIO) && defined?(Android) &&
                   Android.respond_to?(:wl_zip_lookup) && Android.respond_to?(:wl_zip_list)) if @enabled.nil?
     @enabled
   end
 
+  # the game folder the engine started in
+  def self.base
+    @base ||= (Dir.pwd rescue nil)
+  end
+
+  # current folder relative to the game folder ("" there), nil outside it
+  def self.cwd_rel
+    cwd = (Dir.pwd rescue nil)
+    b = base
+    return nil unless cwd && b
+    return "" if cwd == b
+    cwd.start_with?(b + "/") ? cwd[(b.size + 1)..-1] : nil
+  end
+
   # path relative to the game folder, or nil for paths elsewhere
   def self.rel(path)
     return nil unless path.is_a?(String) || path.respond_to?(:to_path)
     p = (path.respond_to?(:to_path) ? path.to_path : path).tr("\\", "/")
-    cwd = (Dir.pwd rescue nil)
-    if cwd && p.start_with?(cwd + "/")
-      p = p[(cwd.size + 1)..-1]
-    elsif p.start_with?("/") || p =~ /\A[A-Za-z]:/
-      return nil
+    b = base
+    if p.start_with?("/") || p =~ /\A[A-Za-z]:/
+      return nil unless b && p.start_with?(b + "/")
+      p = p[(b.size + 1)..-1]
+    else
+      prefix = cwd_rel
+      return nil unless prefix
+      p = prefix + "/" + p unless prefix.empty?
     end
-    p = p.sub(/\A(\.\/)+/, "")
-    p.empty? ? nil : p
+    parts = []
+    p.split("/").each do |part|
+      next if part.empty? || part == "."
+      if part == ".."
+        return nil if parts.empty?
+        parts.pop
+      else
+        parts << part
+      end
+    end
+    parts.empty? ? nil : parts.join("/")
   end
 
   # [resolved, is_dir] for an entry in the zip, else nil
@@ -538,7 +568,7 @@ module WlZipFs
     name = file(path)
     return nil unless name
     data = begin
-             load_data("__wlzip/" + name, true)
+             RAW_LOAD_DATA.call("__wlzip/" + name, true)
            rescue StandardError => e
              note("zip read failed: #{name}: #{e.class}: #{e.message}")
              nil
@@ -639,6 +669,7 @@ module WlZipFs
     end
   end
 end
+WlZipFs.base # remember the game folder before any chdir
 
 class << File
   alias_method :__wl_real_exist?, :exist?
@@ -848,6 +879,7 @@ class << Dir
 
     def chdir(*args, &blk)
       before = Dir.pwd
+      __wl_chdir_into_zip(args.first) unless args.empty?
       return __wl_chdir_done(before, __wl_real_chdir(*args)) unless blk
       r = __wl_real_chdir(*args) do |*bargs|
         __wl_chdir_done(before, nil)
@@ -856,9 +888,30 @@ class << Dir
       __wl_chdir_done(nil, r)
     end
 
+    # A zipped game has only the work folder on disk: create a folder the
+    # game changes into, if it exists in the zip, so the change can succeed.
+    def __wl_chdir_into_zip(target)
+      return unless WlZipFs.enabled?
+      t = target.respond_to?(:to_path) ? target.to_path : target
+      return unless t.is_a?(String) && !File.__wl_real_directory?(t)
+      return unless WlZipFs.dir?(t)
+      path = ""
+      t.tr("\\", "/").split("/").each do |part|
+        next if part.empty?
+        path = path.empty? ? (t.start_with?("/") ? "/" + part : part) : path + "/" + part
+        Dir.mkdir(path) unless File.__wl_real_directory?(path)
+      end
+    rescue StandardError => e
+      System.puts("Could not create #{target}: #{e.class}: #{e.message}") rescue nil
+    end
+
     def __wl_chdir_done(before, result)
       unless before && Dir.pwd == before
         begin
+          if WlZipFs.enabled? && Android.respond_to?(:wl_zip_chroot)
+            sub = WlZipFs.cwd_rel
+            Android.wl_zip_chroot(sub) if sub
+          end
           System.reload_cache
           System.puts("Folder changed to #{Dir.pwd}, file cache rebuilt") rescue nil
         rescue StandardError => e
