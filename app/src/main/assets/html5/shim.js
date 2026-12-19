@@ -1407,7 +1407,7 @@
     // the first taps of a game: what is under the finger, whether the game
     // cancels the touch and whether a click follows, for games that ignore taps
     (function () {
-        var taps = 0, clicks = 0;
+        var taps = 0, clicks = 0, downs = 0;
         function describe(el) {
             var parts = [];
             for (var i = 0; el && el.tagName && i < 4; i++, el = el.parentElement) {
@@ -1417,13 +1417,18 @@
             return parts.join(" < ");
         }
         window.addEventListener("pointerdown", function (event) {
-            if (event.pointerType === "mouse" || taps >= 6) return;
+            if (taps >= 6) return;
             taps++;
-            var n = taps, x = Math.round(event.clientX), y = Math.round(event.clientY);
+            var n = taps, x = Math.round(event.clientX), y = Math.round(event.clientY), kind = event.pointerType;
             setTimeout(function () {
-                console.log("Winlator tap " + n + " at " + x + "," + y + " on " + describe(event.target) +
+                console.log("Winlator tap " + n + " (" + kind + ") at " + x + "," + y + " on " + describe(event.target) +
                     (event.defaultPrevented ? " (cancelled by the game)" : ""));
             }, 0);
+        }, true);
+        window.addEventListener("mousedown", function (event) {
+            if (downs >= 6) return;
+            downs++;
+            console.log("Winlator mousedown " + downs + (event.isTrusted ? "" : " (made by the runtime)") + " on " + describe(event.target));
         }, true);
         window.addEventListener("click", function (event) {
             if (clicks >= 6) return;
