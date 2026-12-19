@@ -230,7 +230,9 @@ class Win32API
       write_bytes(iv, Random.new.bytes(nb.to_i * 4), nb.to_i * 4)
       Android.wl_rijndael(data, nb.to_i, nk.to_i, iv, key, len.to_i, true) ? 1 : 0
     when "decrypt"
-      Android.wl_rijndael(data, nb.to_i, nk.to_i, iv, key, len.to_i, false) ? 1 : 0
+      ok = Android.wl_rijndael(data, nb.to_i, nk.to_i, iv, key, len.to_i, false)
+      System.puts("wfcrypt decrypt failed: data #{data.bytesize} len #{len} iv #{iv.bytesize} key #{key.bytesize} nb #{nb} nk #{nk}") rescue nil unless ok
+      ok ? 1 : 0
     else
       log_unhandled("wfcrypt", func, a)
       0
@@ -535,7 +537,13 @@ module WlZipFs
   def self.read(path)
     name = file(path)
     return nil unless name
-    data = load_data("__wlzip/" + name, true) rescue nil
+    data = begin
+             load_data("__wlzip/" + name, true)
+           rescue StandardError => e
+             note("zip read failed: #{name}: #{e.class}: #{e.message}")
+             nil
+           end
+    note("read from zip: #{name} (#{data.bytesize} bytes)") if data
     data && data.dup.force_encoding(Encoding::BINARY)
   end
 
@@ -562,13 +570,22 @@ module WlZipFs
     real = (name.respond_to?(:to_path) ? name.to_path : name)
     return nil if !real.is_a?(String) || File.__wl_real_exist?(real)
     data = read(real)
-    return nil unless data
+    unless data
+      note("not in folder or zip: #{real}")
+      return nil
+    end
     binary, enc, bom = tm
     unless binary
       data.force_encoding(enc ? (Encoding.find(enc.to_s) rescue Encoding::UTF_8) : Encoding.default_external)
       data = data.byteslice(3..-1).force_encoding(data.encoding) if bom && data.b.start_with?("\xEF\xBB\xBF".b)
     end
     StringIO.new(data, "r")
+  end
+
+  # a few log lines for files a game could not find
+  def self.note(msg)
+    @notes = (@notes || 0) + 1
+    System.puts("ZipFs: " + msg) rescue nil if @notes <= 30
   end
 
   def self.with_io(io)
@@ -801,5 +818,24 @@ class << Dir
     return entries(name, **opts).each unless block
     entries(name, **opts).each(&block)
     nil
+  end
+end
+# When a game shows its own error box from inside a rescue, log the
+# exception it caught, which the box itself usually leaves out.
+module Kernel
+  [:msgbox, :print, :p].each do |m|
+    next unless method_defined?(m, false) || private_method_defined?(m, false)
+    real = "__wl_real_#{m}"
+    next if private_method_defined?(real) || method_defined?(real)
+    alias_method real, m
+    define_method(m) do |*args, &blk|
+      err = $!
+      if err && !err.equal?($wl_logged_error)
+        $wl_logged_error = err
+        System.puts("Shown after #{err.class}: #{err.message} at #{(err.backtrace || []).first(6).join(' <- ')}") rescue nil
+      end
+      send(real, *args, &blk)
+    end
+    private m
   end
 end
