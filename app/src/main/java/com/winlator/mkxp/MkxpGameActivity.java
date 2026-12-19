@@ -393,13 +393,31 @@ public class MkxpGameActivity extends SDLActivity {
     }
 
     /**
-     * Creates a persistent writable directory for a .zip-backed RPG Maker game so
-     * Game.ini and save files (Save*.rxdata / Save*.rvdata2) live on disk while assets
-     * stream directly from the .zip mounted via PhysFS.
+     * Creates a persistent writable directory for a .zip-backed RPG Maker game right
+     * next to the .zip (named like the .zip, matching HTML5 zipped games) so Game.ini
+     * and save files (Save*.rxdata / Save*.rvdata2) stay accessible and survive reinstalls,
+     * while assets stream directly from the .zip mounted via PhysFS.
      */
     private File prepareZipWorkDir(MkxpGame mkxpGame) {
-        File workDir = new File(new File(MkxpRtpManager.getMkxpRootDir(this), "saves"), mkxpGame.id);
-        if (!workDir.isDirectory()) workDir.mkdirs();
+        File legacyDir = new File(new File(MkxpRtpManager.getMkxpRootDir(this), "saves"), mkxpGame.id);
+        File workDir = null;
+        if (mkxpGame.gameDir != null && mkxpGame.gameDir.getParentFile() != null) {
+            String baseName = mkxpGame.gameDir.getName().replaceAll("(?i)\\.zip$", "");
+            if (!baseName.isEmpty()) {
+                File siblingDir = new File(mkxpGame.gameDir.getParentFile(), baseName);
+                if (siblingDir.isDirectory() || siblingDir.mkdirs()) {
+                    workDir = siblingDir;
+                }
+            }
+        }
+        if (workDir == null) {
+            workDir = legacyDir;
+            if (!workDir.isDirectory()) workDir.mkdirs();
+        }
+        else if (legacyDir.isDirectory() && !legacyDir.equals(workDir)) {
+            migrateLegacySaves(legacyDir, workDir);
+        }
+
         File gameIni = new File(workDir, "Game.ini");
         if (!gameIni.isFile()) {
             boolean extracted = false;
@@ -439,6 +457,21 @@ public class MkxpGameActivity extends SDLActivity {
             }
         }
         return workDir;
+    }
+
+    private static void migrateLegacySaves(File srcDir, File dstDir) {
+        File[] children = srcDir.listFiles();
+        if (children == null) return;
+        for (File child : children) {
+            File target = new File(dstDir, child.getName());
+            if (child.isDirectory()) {
+                if (!target.isDirectory()) target.mkdirs();
+                migrateLegacySaves(child, target);
+            }
+            else if (child.isFile() && !target.exists()) {
+                FileUtils.copy(child, target);
+            }
+        }
     }
 
     private void openLog() {
