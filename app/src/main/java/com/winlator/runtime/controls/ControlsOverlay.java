@@ -92,6 +92,8 @@ public final class ControlsOverlay {
         public String menuItemsTitle;
         /** what "Exit game" does; null ends the process (a runtime APK runs one game) */
         public Runnable onExit;
+        /** toggles the game's pause, for "Action: Pause" bindings (null = unsupported) */
+        public Runnable onPauseAction;
     }
 
     private final Activity activity;
@@ -131,6 +133,7 @@ public final class ControlsOverlay {
         controlsView.setInputTarget(target);
         controlsView.setHapticFeedback(this.options.hapticFeedback);
         controlsView.setTranslateActionCallback(this::triggerTranslatorFromControl);
+        controlsView.setPauseActionCallback(this.options.onPauseAction);
         controlsView.setOverlayOpacity(prefs.getFloat("opacity", InputControlsView.DEFAULT_OVERLAY_OPACITY));
         controlsView.setEditListener(new InputControlsView.EditListener() {
             @Override

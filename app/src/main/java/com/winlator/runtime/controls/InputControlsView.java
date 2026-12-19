@@ -54,6 +54,7 @@ public class InputControlsView extends View {
     private InputTarget inputTarget;
     private EditListener editListener;
     private Runnable translateActionCallback;
+    private Runnable pauseActionCallback;
     private boolean hapticFeedback = false;
     private boolean elementMoved = false;
     private final Runnable longPressAction = () -> {
@@ -80,6 +81,11 @@ public class InputControlsView extends View {
 
     public void setTranslateActionCallback(Runnable translateActionCallback) {
         this.translateActionCallback = translateActionCallback;
+    }
+
+    /** "Action: Pause" buttons; does nothing in runtimes that can't pause */
+    public void setPauseActionCallback(Runnable pauseActionCallback) {
+        this.pauseActionCallback = pauseActionCallback;
     }
 
     public void setHapticFeedback(boolean hapticFeedback) {
@@ -586,6 +592,10 @@ public class InputControlsView extends View {
     public void handleInputEvent(Binding binding, boolean isActionDown, float offset) {
         if (binding == Binding.ACTION_TRANSLATE) {
             if (isActionDown && translateActionCallback != null) translateActionCallback.run();
+            return;
+        }
+        if (binding == Binding.ACTION_PAUSE) {
+            if (isActionDown && pauseActionCallback != null) pauseActionCallback.run();
             return;
         }
         if (inputTarget == null || profile == null) return;

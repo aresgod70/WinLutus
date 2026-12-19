@@ -192,13 +192,8 @@ public class MkxpGameActivity extends SDLActivity {
             AppUtils.showToast(this, R.string.mkxp_restart_required);
         }));
         // stops the game and its sound, e.g. to read or translate a text
-        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.mkxp_pause), () -> paused, () -> {
-            try {
-                nativeSetPaused(!paused);
-                paused = !paused;
-            }
-            catch (UnsatisfiedLinkError ignored) {}
-        }));
+        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.mkxp_pause), () -> paused, this::togglePause));
+        options.onPauseAction = this::togglePause;
         options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.mkxp_soft_reset), null, () -> {
             if (gameInput != null) gameInput.sendTapKey(KeyEvent.KEYCODE_F12);
         }));
@@ -274,6 +269,15 @@ public class MkxpGameActivity extends SDLActivity {
         closeLog();
         finish();
         android.os.Process.killProcess(android.os.Process.myPid());
+    }
+
+    private void togglePause() {
+        try {
+            nativeSetPaused(!paused);
+            paused = !paused;
+            AppUtils.showToast(this, paused ? R.string.mkxp_paused : R.string.mkxp_resumed);
+        }
+        catch (UnsatisfiedLinkError ignored) {}
     }
 
     private void exitGame() {
