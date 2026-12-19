@@ -2022,7 +2022,14 @@
 
             window.DataManager.loadGlobalInfo = function () {
                 var now = Date.now();
-                var max = typeof this.maxSavefiles === "function" ? this.maxSavefiles() : -1;
+                // a plugin's maxSavefiles may read game state that is not there
+                // yet at boot: then skip the cache, the game's call decides
+                var max;
+                try { max = typeof this.maxSavefiles === "function" ? this.maxSavefiles() : -1; }
+                catch (e) {
+                    clearGlobalCache();
+                    return origLoadGlobal.apply(this, arguments);
+                }
                 if (globalCache && globalGen === fsGen && globalMax === max && (now - globalTs) < FS_CACHE_TTL) {
                     return globalCache.slice();
                 }
