@@ -16,11 +16,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
-import java.util.Enumeration;
 import java.util.Locale;
 import java.util.UUID;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 /**
  * A game run natively by the mkxp-z (RGSS1/2/3) runtime. The game stays
@@ -130,14 +127,12 @@ public class MkxpGame {
     private Bitmap extractExeIconFromZip(Context context, File zipFile) {
         final long maxExeBytes = 64L * 1024L * 1024L;
         String zipBase = zipFile.getName().toLowerCase(Locale.ENGLISH).replaceAll("\\.zip$", "");
-        try (ZipFile zf = new ZipFile(zipFile)) {
-            ZipEntry preferred = null;
-            ZipEntry largest = null;
-            Enumeration<? extends ZipEntry> entries = zf.entries();
-            while (entries.hasMoreElements()) {
-                ZipEntry entry = entries.nextElement();
-                if (entry.isDirectory()) continue;
-                String raw = entry.getName().replace('\\', '/');
+        try (ZipNames.Reader zr = ZipNames.openReader(zipFile)) {
+            ZipNames.Entry preferred = null;
+            ZipNames.Entry largest = null;
+            for (ZipNames.Entry entry : zr.entries) {
+                if (entry.isDirectory || entry.name == null) continue;
+                String raw = entry.name.replace('\\', '/');
                 while (raw.startsWith("./")) raw = raw.substring(2);
                 while (raw.startsWith("/")) raw = raw.substring(1);
                 int firstSlash = raw.indexOf('/');
@@ -149,7 +144,7 @@ public class MkxpGame {
                 if (!lower.endsWith(".exe")) continue;
                 if (lower.startsWith("unins") || lower.startsWith("setup") ||
                     lower.startsWith("crash") || lower.startsWith("config")) continue;
-                long size = entry.getSize();
+                long size = entry.size;
                 if (size > maxExeBytes) continue;
 
                 String base = lower.substring(0, lower.length() - 4);
@@ -157,17 +152,17 @@ public class MkxpGame {
                     preferred = entry;
                     break;
                 }
-                if (largest == null || size > largest.getSize()) {
+                if (largest == null || size > largest.size) {
                     largest = entry;
                 }
             }
 
-            ZipEntry target = preferred != null ? preferred : largest;
+            ZipNames.Entry target = preferred != null ? preferred : largest;
             if (target == null) return null;
 
             File tmpExe = new File(context.getCacheDir(), "mkxp_zip_icon_" + id + ".exe");
             try {
-                try (InputStream in = zf.getInputStream(target);
+                try (InputStream in = zr.openStream(target);
                      FileOutputStream out = new FileOutputStream(tmpExe)) {
                     byte[] buf = new byte[16384];
                     long total = 0;

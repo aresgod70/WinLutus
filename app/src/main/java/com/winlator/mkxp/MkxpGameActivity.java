@@ -387,25 +387,30 @@ public class MkxpGameActivity extends SDLActivity {
         File gameIni = new File(workDir, "Game.ini");
         if (!gameIni.isFile()) {
             boolean extracted = false;
-            try (java.util.zip.ZipFile zf = ZipNames.open(mkxpGame.gameDir)) {
-                java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zf.entries();
-                while (entries.hasMoreElements()) {
-                    java.util.zip.ZipEntry entry = entries.nextElement();
-                    if (entry.isDirectory()) continue;
-                    String name = ZipNames.name(entry);
-                    if (name == null) continue;
-                    String norm = name.replace('\\', '/');
-                    if (norm.startsWith("./")) norm = norm.substring(2);
+            try (ZipNames.Reader zr = ZipNames.openReader(mkxpGame.gameDir)) {
+                ZipNames.Entry iniEntry = null;
+                for (ZipNames.Entry entry : zr.entries) {
+                    if (entry.isDirectory || entry.name == null) continue;
+                    String norm = entry.name.replace('\\', '/');
+                    while (norm.startsWith("./")) norm = norm.substring(2);
+                    while (norm.startsWith("/")) norm = norm.substring(1);
                     if (norm.equalsIgnoreCase("game.ini")) {
-                        try (java.io.InputStream in = zf.getInputStream(entry);
-                             FileOutputStream out = new FileOutputStream(gameIni)) {
-                            byte[] buf = new byte[8192];
-                            int n;
-                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                        }
-                        extracted = true;
+                        iniEntry = entry;
                         break;
                     }
+                    int slash = norm.indexOf('/');
+                    if (iniEntry == null && slash > 0 && norm.substring(slash + 1).equalsIgnoreCase("game.ini")) {
+                        iniEntry = entry;
+                    }
+                }
+                if (iniEntry != null) {
+                    try (java.io.InputStream in = zr.openStream(iniEntry);
+                         FileOutputStream out = new FileOutputStream(gameIni)) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    }
+                    extracted = true;
                 }
             }
             catch (Exception ignored) {}

@@ -14,12 +14,9 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 /**
  * Finds RPG Maker XP (RGSS1), VX (RGSS2), and VX Ace (RGSS3) games runnable
@@ -97,20 +94,18 @@ public class MkxpGameScanner {
         if (zipFile == null || !zipFile.isFile()) return null;
         if (!zipFile.getName().toLowerCase(Locale.ENGLISH).endsWith(".zip")) return null;
 
-        try (ZipFile zf = ZipNames.open(zipFile)) {
+        try (ZipNames.Reader zr = ZipNames.openReader(zipFile)) {
             MkxpEngine engine = null;
-            ZipEntry scriptsEntry = null;
+            ZipNames.Entry scriptsEntry = null;
             boolean foundAtRoot = false;
-            Enumeration<? extends ZipEntry> entries = zf.entries();
-            while (entries.hasMoreElements()) {
-                ZipEntry entry = entries.nextElement();
-                String name = ZipNames.name(entry);
+            for (ZipNames.Entry entry : zr.entries) {
+                String name = entry.name;
                 if (name == null) {
                     // Non-UTF-8 (e.g. Shift-JIS) filenames won't match in PhysFS.
-                    Log.w("MkxpGameScanner", "Skip zip (non-UTF8 entry): " + zipFile.getName() + " -> " + entry.getName());
+                    Log.w("MkxpGameScanner", "Skip zip (non-UTF8 entry): " + zipFile.getName());
                     return null;
                 }
-                if (entry.isDirectory()) continue;
+                if (entry.isDirectory) continue;
                 String norm = name.replace('\\', '/');
                 while (norm.startsWith("./")) norm = norm.substring(2);
                 while (norm.startsWith("/")) norm = norm.substring(1);
@@ -148,12 +143,11 @@ public class MkxpGameScanner {
                 }
             }
             if (engine == null || scriptsEntry == null) {
-                Log.w("MkxpGameScanner", "Skip zip (no Scripts.* found): " + zipFile.getName());
                 return null;
             }
 
             // Verify entry is readable (rejects password-encrypted or unsupported compression zips).
-            try (InputStream in = zf.getInputStream(scriptsEntry)) {
+            try (InputStream in = zr.openStream(scriptsEntry)) {
                 if (in.read() < 0) {
                     Log.w("MkxpGameScanner", "Skip zip (empty Scripts.*): " + zipFile.getName());
                     return null;
