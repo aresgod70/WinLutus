@@ -171,7 +171,7 @@ public class SettingsFragment extends Fragment {
         etCoverScraperUser.setText(preferences.getString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_USER, ""));
 
         final EditText etCoverScraperPass = view.findViewById(R.id.ETCoverScraperPass);
-        etCoverScraperPass.setText(preferences.getString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_PASS, ""));
+        etCoverScraperPass.setText(com.winlator.core.NativeCoverArt.getConfiguredScraperPassword(context));
 
         final CheckBox cbEnableBackgroundWakelock = view.findViewById(R.id.CBEnableBackgroundWakelock);
         cbEnableBackgroundWakelock.setChecked(preferences.getBoolean("enable_background_wakelock", false));
@@ -272,7 +272,10 @@ public class SettingsFragment extends Fragment {
 
             String newCoverScraperPass = etCoverScraperPass.getText().toString();
             if (!newCoverScraperPass.isEmpty()) {
-                editor.putString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_PASS, newCoverScraperPass);
+                String encryptedPass = com.winlator.core.NativeCoverArt.encryptScraperPassword(newCoverScraperPass);
+                if (!encryptedPass.isEmpty()) {
+                    editor.putString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_PASS, encryptedPass);
+                }
             }
             else editor.remove(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_PASS);
 

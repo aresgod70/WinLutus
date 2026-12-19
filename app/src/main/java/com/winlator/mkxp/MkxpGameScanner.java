@@ -1,5 +1,7 @@
 package com.winlator.mkxp;
 
+import android.util.Log;
+
 import com.winlator.core.FileUtils;
 
 import java.io.File;
@@ -105,6 +107,7 @@ public class MkxpGameScanner {
                 String name = ZipNames.name(entry);
                 if (name == null) {
                     // Non-UTF-8 (e.g. Shift-JIS) filenames won't match in PhysFS.
+                    Log.w("MkxpGameScanner", "Skip zip (non-UTF8 entry): " + zipFile.getName() + " -> " + entry.getName());
                     return null;
                 }
                 if (entry.isDirectory()) continue;
@@ -144,11 +147,17 @@ public class MkxpGameScanner {
                     }
                 }
             }
-            if (engine == null || scriptsEntry == null) return null;
+            if (engine == null || scriptsEntry == null) {
+                Log.w("MkxpGameScanner", "Skip zip (no Scripts.* found): " + zipFile.getName());
+                return null;
+            }
 
             // Verify entry is readable (rejects password-encrypted or unsupported compression zips).
             try (InputStream in = zf.getInputStream(scriptsEntry)) {
-                if (in.read() < 0) return null;
+                if (in.read() < 0) {
+                    Log.w("MkxpGameScanner", "Skip zip (empty Scripts.*): " + zipFile.getName());
+                    return null;
+                }
             }
 
             String baseName = zipFile.getName();
@@ -159,6 +168,7 @@ public class MkxpGameScanner {
             return new Candidate(zipFile, engine, baseName, alreadyAdded);
         }
         catch (Exception e) {
+            Log.w("MkxpGameScanner", "Skip zip (exception): " + zipFile.getName() + " -> " + e);
             return null;
         }
     }

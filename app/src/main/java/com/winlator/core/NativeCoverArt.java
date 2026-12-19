@@ -5,6 +5,8 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.util.Base64;
 
 import androidx.preference.PreferenceManager;
@@ -25,11 +27,17 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 
 /**
  * Loads card artwork for Native Games and Wine Shortcuts in strict priority order:
@@ -42,6 +50,8 @@ public final class NativeCoverArt {
     public static final String PREF_COVER_SCRAPER_URL = "cover_scraper_url";
     public static final String PREF_COVER_SCRAPER_USER = "cover_scraper_user";
     public static final String PREF_COVER_SCRAPER_PASS = "cover_scraper_pass";
+    private static final String KEYSTORE_ALIAS = "winlutus_cover_auth_key";
+    private static final String ENC_PREFIX = "enc1:";
     private static final int MAX_COVER_DIM = 512;
     private static final int MAX_CUSTOM_COVER_DIM = 640;
     private static final int MAX_SCRAPED_BYTES = 10 * 1024 * 1024;
@@ -284,8 +294,64 @@ public final class NativeCoverArt {
         if (context == null) return false;
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         String user = prefs.getString(PREF_COVER_SCRAPER_USER, "");
-        String pass = prefs.getString(PREF_COVER_SCRAPER_PASS, "");
-        return (user != null && !user.trim().isEmpty()) || (pass != null && !pass.isEmpty());
+        String pass = getConfiguredScraperPassword(context);
+        return (user != null && !user.trim().isEmpty()) || !pass.isEmpty();
+    }
+
+    public static String getConfiguredScraperPassword(Context context) {
+        if (context == null) return "";
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String stored = prefs.getString(PREF_COVER_SCRAPER_PASS, "");
+        if (stored == null || stored.isEmpty()) return "";
+        if (!stored.startsWith(ENC_PREFIX)) return stored;
+        try {
+            SecretKey key = getOrCreateKeystoreKey(false);
+            if (key == null) return "";
+            byte[] combined = Base64.decode(stored.substring(ENC_PREFIX.length()), Base64.NO_WRAP);
+            if (combined.length <= 12) return "";
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, combined, 0, 12));
+            byte[] plain = cipher.doFinal(combined, 12, combined.length - 12);
+            return new String(plain, StandardCharsets.UTF_8);
+        }
+        catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    public static String encryptScraperPassword(String plain) {
+        if (plain == null || plain.isEmpty()) return "";
+        try {
+            SecretKey key = getOrCreateKeystoreKey(true);
+            if (key == null) return "";
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, key);
+            byte[] iv = cipher.getIV();
+            byte[] ct = cipher.doFinal(plain.getBytes(StandardCharsets.UTF_8));
+            byte[] combined = new byte[iv.length + ct.length];
+            System.arraycopy(iv, 0, combined, 0, iv.length);
+            System.arraycopy(ct, 0, combined, iv.length, ct.length);
+            return ENC_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP);
+        }
+        catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private static SecretKey getOrCreateKeystoreKey(boolean createIfMissing) throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        SecretKey existing = (SecretKey) ks.getKey(KEYSTORE_ALIAS, null);
+        if (existing != null || !createIfMissing) return existing;
+        KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        kg.init(new KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build());
+        return kg.generateKey();
     }
 
     public static ScrapeStatus scrapeForKrkr(Context context, KrkrGame game) {
@@ -365,9 +431,8 @@ public final class NativeCoverArt {
 
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         String user = prefs.getString(PREF_COVER_SCRAPER_USER, "");
-        String pass = prefs.getString(PREF_COVER_SCRAPER_PASS, "");
+        String pass = getConfiguredScraperPassword(context);
         user = user != null ? user.trim() : "";
-        pass = pass != null ? pass : "";
         boolean hasAuth = !user.isEmpty() || !pass.isEmpty();
         String authHeader = null;
         if (hasAuth) {
