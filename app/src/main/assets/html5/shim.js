@@ -1831,6 +1831,9 @@
                 window.Buffer = Buffer;
                 window.__dirname = "/";
             }
+            // the window's extra arguments are in its renderer's process.argv
+            var extraArgs = options.webPreferences && options.webPreferences.additionalArguments;
+            if (Array.isArray(extraArgs)) process.argv = process.argv.concat(extraArgs.map(String));
             var preload = options.webPreferences && options.webPreferences.preload;
             if (preload) {
                 try { loadModule(preload, {}, rendererRequire); }
@@ -1894,8 +1897,16 @@
             Menu: looseObject({buildFromTemplate: function () { return looseObject({}); }}),
             globalShortcut: looseObject({}), protocol: looseObject({}), nativeTheme: looseObject({}),
             session: {defaultSession: looseObject({})}, powerSaveBlocker: looseObject({}),
-            nativeImage: looseObject({createFromPath: function () { return looseObject({}); }})
+            nativeImage: looseObject({createFromPath: function () { return looseObject({}); }}),
+            crashReporter: looseObject({getLastCrashReport: function () { return null; }, getUploadedReports: function () { return []; }})
         };
+        // other modules (autoUpdater, powerMonitor...): objects whose methods do nothing
+        mainElectron = new Proxy(mainElectron, {
+            get: function (target, name) {
+                if (name in target || typeof name === "symbol" || name === "then" || name === "default" || name === "__esModule") return target[name];
+                return looseObject({});
+            }
+        });
         ipcMain.handle = function (channel, handler) { invokeHandlers[channel] = handler; };
         ipcMain.handleOnce = function (channel, handler) {
             invokeHandlers[channel] = function () { delete invokeHandlers[channel]; return handler.apply(this, arguments); };
