@@ -151,6 +151,290 @@
         slice(start, end) { return Buffer._wrap(this.subarray(start, end)); }
     }
 
+    /* ---------- crypto (AES-GCM / AES-CTR decipher and cipher, random bytes) ----------
+     * Synchronous like Node's: WebCrypto only offers promises. Some games keep their
+     * plugins sealed with aes-256-gcm and open them at start through createDecipheriv. */
+
+    var aesSbox = null, aesTe = null, aesKeyCache = null;
+
+    function aesSetup() {
+        if (aesSbox) return;
+        function gmul(a, b) {
+            var p = 0;
+            for (var i = 0; i < 8; i++) {
+                if (b & 1) p ^= a;
+                var hi = a & 0x80;
+                a = (a << 1) & 0xff;
+                if (hi) a ^= 0x1b;
+                b >>= 1;
+            }
+            return p;
+        }
+        aesSbox = new Uint8Array(256);
+        for (var x = 0; x < 256; x++) {
+            var inv = 0;
+            if (x) for (var y = 1; y < 256; y++) if (gmul(x, y) === 1) { inv = y; break; }
+            var s = inv, r = inv;
+            for (var k = 0; k < 4; k++) { r = ((r << 1) | (r >> 7)) & 0xff; s ^= r; }
+            aesSbox[x] = s ^ 0x63;
+        }
+        aesTe = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
+        for (var i = 0; i < 256; i++) {
+            var v = aesSbox[i];
+            var w = ((gmul(v, 2) << 24) | (v << 16) | (v << 8) | gmul(v, 3)) >>> 0;
+            for (var t = 0; t < 4; t++) {
+                aesTe[t][i] = w;
+                w = ((w >>> 8) | (w << 24)) >>> 0;
+            }
+        }
+    }
+
+    function aesExpandKey(key) {
+        aesSetup();
+        var nk = key.length >> 2;
+        if ((nk !== 4 && nk !== 6 && nk !== 8) || key.length % 4) throw new Error("Invalid key length");
+        var rounds = nk + 6, total = 4 * (rounds + 1);
+        var w = new Uint32Array(total), rcon = 1;
+        for (var i = 0; i < nk; i++) w[i] = ((key[4 * i] << 24) | (key[4 * i + 1] << 16) | (key[4 * i + 2] << 8) | key[4 * i + 3]) >>> 0;
+        for (i = nk; i < total; i++) {
+            var t = w[i - 1];
+            if (i % nk === 0) {
+                t = ((t << 8) | (t >>> 24)) >>> 0;
+                t = ((aesSbox[t >>> 24] << 24) | (aesSbox[(t >>> 16) & 255] << 16) | (aesSbox[(t >>> 8) & 255] << 8) | aesSbox[t & 255]) >>> 0;
+                t = (t ^ (rcon << 24)) >>> 0;
+                rcon = ((rcon << 1) ^ ((rcon & 0x80) ? 0x1b : 0)) & 0xff;
+            }
+            else if (nk > 6 && i % nk === 4) {
+                t = ((aesSbox[t >>> 24] << 24) | (aesSbox[(t >>> 16) & 255] << 16) | (aesSbox[(t >>> 8) & 255] << 8) | aesSbox[t & 255]) >>> 0;
+            }
+            w[i] = (w[i - nk] ^ t) >>> 0;
+        }
+        return {w: w, rounds: rounds};
+    }
+
+    /* encrypts one block given as 4 big-endian words; returns 4 words */
+    function aesEncryptBlock(ks, s0, s1, s2, s3) {
+        var w = ks.w, T0 = aesTe[0], T1 = aesTe[1], T2 = aesTe[2], T3 = aesTe[3], S = aesSbox;
+        s0 ^= w[0]; s1 ^= w[1]; s2 ^= w[2]; s3 ^= w[3];
+        var k = 4;
+        for (var r = 1; r < ks.rounds; r++, k += 4) {
+            var t0 = T0[s0 >>> 24] ^ T1[(s1 >>> 16) & 255] ^ T2[(s2 >>> 8) & 255] ^ T3[s3 & 255] ^ w[k];
+            var t1 = T0[s1 >>> 24] ^ T1[(s2 >>> 16) & 255] ^ T2[(s3 >>> 8) & 255] ^ T3[s0 & 255] ^ w[k + 1];
+            var t2 = T0[s2 >>> 24] ^ T1[(s3 >>> 16) & 255] ^ T2[(s0 >>> 8) & 255] ^ T3[s1 & 255] ^ w[k + 2];
+            var t3 = T0[s3 >>> 24] ^ T1[(s0 >>> 16) & 255] ^ T2[(s1 >>> 8) & 255] ^ T3[s2 & 255] ^ w[k + 3];
+            s0 = t0; s1 = t1; s2 = t2; s3 = t3;
+        }
+        return [
+            ((S[s0 >>> 24] << 24) | (S[(s1 >>> 16) & 255] << 16) | (S[(s2 >>> 8) & 255] << 8) | S[s3 & 255]) ^ w[k],
+            ((S[s1 >>> 24] << 24) | (S[(s2 >>> 16) & 255] << 16) | (S[(s3 >>> 8) & 255] << 8) | S[s0 & 255]) ^ w[k + 1],
+            ((S[s2 >>> 24] << 24) | (S[(s3 >>> 16) & 255] << 16) | (S[(s0 >>> 8) & 255] << 8) | S[s1 & 255]) ^ w[k + 2],
+            ((S[s3 >>> 24] << 24) | (S[(s0 >>> 16) & 255] << 16) | (S[(s1 >>> 8) & 255] << 8) | S[s2 & 255]) ^ w[k + 3]
+        ];
+    }
+
+    function wordsOf(bytes, off) {
+        var out = [0, 0, 0, 0];
+        for (var i = 0; i < 4; i++) {
+            var o = off + 4 * i;
+            out[i] = ((bytes[o] << 24) | (bytes[o + 1] << 16) | (bytes[o + 2] << 8) | bytes[o + 3]) >>> 0;
+        }
+        return out;
+    }
+
+    /* Z = X * H in GF(2^128) (GCM bit order); all 4-word big-endian */
+    function gcmMultiply(x, h) {
+        var z0 = 0, z1 = 0, z2 = 0, z3 = 0, v0 = h[0], v1 = h[1], v2 = h[2], v3 = h[3];
+        for (var i = 0; i < 128; i++) {
+            if ((x[i >> 5] >>> (31 - (i & 31))) & 1) { z0 ^= v0; z1 ^= v1; z2 ^= v2; z3 ^= v3; }
+            var lsb = v3 & 1;
+            v3 = (v3 >>> 1) | (v2 << 31); v2 = (v2 >>> 1) | (v1 << 31); v1 = (v1 >>> 1) | (v0 << 31); v0 = v0 >>> 1;
+            if (lsb) v0 ^= 0xe1000000;
+        }
+        return [z0 >>> 0, z1 >>> 0, z2 >>> 0, z3 >>> 0];
+    }
+
+    /* table of X*H for every byte value at every byte position, so a block costs
+     * 16 lookups instead of 128 bit steps; built once per key */
+    function gcmTable(h) {
+        var tab = new Uint32Array(16 * 256 * 4);
+        for (var p = 0; p < 16; p++) {
+            for (var bit = 0; bit < 8; bit++) {
+                var x = [0, 0, 0, 0];
+                x[p >> 2] = ((0x80 >>> bit) << (24 - 8 * (p & 3))) >>> 0;
+                var m = gcmMultiply(x, h), at = ((p * 256) + (0x80 >>> bit)) * 4;
+                tab[at] = m[0]; tab[at + 1] = m[1]; tab[at + 2] = m[2]; tab[at + 3] = m[3];
+            }
+            for (var b = 1; b < 256; b++) {
+                var low = b & -b;
+                if (low === b) continue;
+                var dst = (p * 256 + b) * 4, a1 = (p * 256 + low) * 4, a2 = (p * 256 + (b ^ low)) * 4;
+                for (var k = 0; k < 4; k++) tab[dst + k] = tab[a1 + k] ^ tab[a2 + k];
+            }
+        }
+        return tab;
+    }
+
+    function gcmMultiplyTable(tab, x0, x1, x2, x3) {
+        var z0 = 0, z1 = 0, z2 = 0, z3 = 0, words = [x0, x1, x2, x3];
+        for (var p = 0; p < 16; p++) {
+            var at = (p * 256 + ((words[p >> 2] >>> (24 - 8 * (p & 3))) & 255)) * 4;
+            z0 ^= tab[at]; z1 ^= tab[at + 1]; z2 ^= tab[at + 2]; z3 ^= tab[at + 3];
+        }
+        return [z0 >>> 0, z1 >>> 0, z2 >>> 0, z3 >>> 0];
+    }
+
+    function AesStream(algorithm, key, iv, encrypt) {
+        var m = /^aes-(128|192|256)-(gcm|ctr)$/.exec(String(algorithm).toLowerCase());
+        if (!m) throw new Error("crypto: unsupported cipher " + algorithm);
+        key = Buffer.from(key); iv = Buffer.from(iv);
+        if (key.length * 8 !== +m[1]) throw new Error("Invalid key length");
+        this.mode = m[2];
+        this.encrypt = encrypt;
+        // games open many files with one key: keep its schedule and GHASH table
+        var cacheKey = key.toString("hex");
+        if (!aesKeyCache || aesKeyCache.key !== cacheKey) aesKeyCache = {key: cacheKey, ks: aesExpandKey(key), htab: null, h: null};
+        this.ks = aesKeyCache.ks;
+        this.pos = 0;
+        this.keystream = null;
+        if (this.mode === "gcm") {
+            if (!aesKeyCache.htab) {
+                aesKeyCache.h = aesEncryptBlock(this.ks, 0, 0, 0, 0);
+                aesKeyCache.htab = gcmTable(aesKeyCache.h);
+            }
+            this.h = aesKeyCache.h;
+            var j0;
+            if (iv.length === 12) j0 = wordsOf(Buffer.concat([iv, Buffer.from([0, 0, 0, 1])]), 0);
+            else {
+                var g = [0, 0, 0, 0];
+                var padded = Buffer.alloc(Math.ceil(iv.length / 16) * 16 + 16);
+                padded.set(iv, 0);
+                var bits = iv.length * 8;
+                padded[padded.length - 4] = (bits >>> 24) & 255; padded[padded.length - 3] = (bits >>> 16) & 255;
+                padded[padded.length - 2] = (bits >>> 8) & 255; padded[padded.length - 1] = bits & 255;
+                for (var o = 0; o < padded.length; o += 16) {
+                    var blk = wordsOf(padded, o);
+                    g = gcmMultiply([g[0] ^ blk[0], g[1] ^ blk[1], g[2] ^ blk[2], g[3] ^ blk[3]], this.h);
+                }
+                j0 = g;
+            }
+            this.j0 = j0;
+            this.counter = [j0[0], j0[1], j0[2], j0[3]];
+            this.htab = aesKeyCache.htab;
+            this.ghash = [0, 0, 0, 0];
+            this.ghashBuf = new Uint8Array(16);
+            this.ghashLen = 0;
+            this.aadLen = 0;
+            this.dataLen = 0;
+            this.authTag = null;
+        }
+        else {
+            this.counter = wordsOf(iv, 0);
+        }
+    }
+
+    AesStream.prototype._nextKeystream = function () {
+        var c = this.counter;
+        if (this.mode === "gcm") c[3] = (c[3] + 1) >>> 0;              // inc32
+        var out = aesEncryptBlock(this.ks, c[0], c[1], c[2], c[3]);
+        if (this.mode === "ctr") {                                      // full 128-bit increment
+            for (var i = 3; i >= 0; i--) { c[i] = (c[i] + 1) >>> 0; if (c[i] !== 0) break; }
+        }
+        var bytes = new Uint8Array(16);
+        for (var j = 0; j < 4; j++) {
+            bytes[4 * j] = out[j] >>> 24; bytes[4 * j + 1] = (out[j] >>> 16) & 255;
+            bytes[4 * j + 2] = (out[j] >>> 8) & 255; bytes[4 * j + 3] = out[j] & 255;
+        }
+        this.keystream = bytes;
+    };
+
+    AesStream.prototype._ghashBytes = function (bytes) {
+        for (var i = 0; i < bytes.length; i++) {
+            this.ghashBuf[this.ghashLen++] = bytes[i];
+            if (this.ghashLen === 16) this._ghashFlush();
+        }
+    };
+
+    AesStream.prototype._ghashFlush = function () {
+        if (!this.ghashLen) return;
+        for (var i = this.ghashLen; i < 16; i++) this.ghashBuf[i] = 0;
+        var b = wordsOf(this.ghashBuf, 0), g = this.ghash;
+        this.ghash = gcmMultiplyTable(this.htab, g[0] ^ b[0], g[1] ^ b[1], g[2] ^ b[2], g[3] ^ b[3]);
+        this.ghashLen = 0;
+    };
+
+    AesStream.prototype.setAAD = function (aad) {
+        if (this.mode !== "gcm") throw new Error("setAAD needs an AEAD cipher");
+        aad = Buffer.from(aad);
+        this._ghashBytes(aad);
+        this._ghashFlush();
+        this.aadLen += aad.length;
+        return this;
+    };
+
+    AesStream.prototype.setAuthTag = function (tag) { this.authTag = Buffer.from(tag); return this; };
+    AesStream.prototype.setAutoPadding = function () { return this; };
+
+    AesStream.prototype.update = function (data, inputEncoding, outputEncoding) {
+        if (typeof data === "string") data = Buffer.from(data, inputEncoding);
+        var input = data instanceof Uint8Array ? data : Buffer.from(data);
+        var out = Buffer.alloc(input.length);
+        for (var i = 0; i < input.length; i++) {
+            if ((this.pos & 15) === 0) this._nextKeystream();
+            out[i] = input[i] ^ this.keystream[this.pos & 15];
+            this.pos++;
+        }
+        if (this.mode === "gcm") {
+            this._ghashBytes(this.encrypt ? out : input);
+            this.dataLen += input.length;
+        }
+        return outputEncoding ? out.toString(outputEncoding) : out;
+    };
+
+    AesStream.prototype._tag = function () {
+        this._ghashFlush();
+        var a = this.aadLen * 8, c = this.dataLen * 8, g = this.ghash;
+        var lens = [Math.floor(a / 0x100000000) >>> 0, a >>> 0, Math.floor(c / 0x100000000) >>> 0, c >>> 0];
+        var s = gcmMultiplyTable(this.htab, g[0] ^ lens[0], g[1] ^ lens[1], g[2] ^ lens[2], g[3] ^ lens[3]);
+        var e = aesEncryptBlock(this.ks, this.j0[0], this.j0[1], this.j0[2], this.j0[3]);
+        var tag = Buffer.alloc(16);
+        for (var j = 0; j < 4; j++) {
+            var v = (s[j] ^ e[j]) >>> 0;
+            tag[4 * j] = v >>> 24; tag[4 * j + 1] = (v >>> 16) & 255; tag[4 * j + 2] = (v >>> 8) & 255; tag[4 * j + 3] = v & 255;
+        }
+        return tag;
+    };
+
+    AesStream.prototype.final = function (outputEncoding) {
+        if (this.mode === "gcm") {
+            var tag = this._tag();
+            if (this.encrypt) this.finalTag = tag;
+            else {
+                var expected = this.authTag;
+                var ok = expected && expected.length >= 4 && expected.length <= 16;
+                for (var i = 0; ok && i < expected.length; i++) if (expected[i] !== tag[i]) ok = false;
+                if (!ok) throw new Error("Unsupported state or unable to authenticate data");
+            }
+        }
+        var empty = Buffer.alloc(0);
+        return outputEncoding ? "" : empty;
+    };
+
+    AesStream.prototype.getAuthTag = function () {
+        if (!this.finalTag) throw new Error("getAuthTag: call final() first");
+        return this.finalTag;
+    };
+
+    var nodeCrypto = {
+        createDecipheriv: function (algorithm, key, iv) { return new AesStream(algorithm, key, iv, false); },
+        createCipheriv: function (algorithm, key, iv) { return new AesStream(algorithm, key, iv, true); },
+        randomBytes: function (size) {
+            var bytes = Buffer.alloc(size);
+            for (var o = 0; o < size; o += 65536) window.crypto.getRandomValues(bytes.subarray(o, Math.min(size, o + 65536)));
+            return bytes;
+        },
+        getCiphers: function () { return ["aes-128-ctr", "aes-128-gcm", "aes-192-ctr", "aes-192-gcm", "aes-256-ctr", "aes-256-gcm"]; }
+    };
+
     /* ---------- path (posix style, accepts backslashes) ---------- */
 
     function normalizeSlashes(p) { return String(p).replace(/\\/g, "/"); }
@@ -721,6 +1005,7 @@
     modules["csv-parse"] = looseObject({});
     modules["csv-stringify"] = looseObject({});
     modules["node:fs"] = fs; modules["node:path"] = path; modules["node:os"] = os;
+    modules["crypto"] = nodeCrypto; modules["node:crypto"] = nodeCrypto;
 
     // Minimal electron shim for TyranoScript Ver5 games packaged in Electron
     // (tyrano/libs.js calls require("electron").remote.app.getAppPath() for saves)
