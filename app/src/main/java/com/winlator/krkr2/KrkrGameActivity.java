@@ -85,6 +85,17 @@ public class KrkrGameActivity extends SDLActivity {
     }
 
     private static native boolean requestGameClose();
+    private static native void setStretchScreen(boolean on);
+
+    /* fill the screen instead of letterboxing the game picture */
+    private void applyStretchScreen(boolean on) {
+        try {
+            setStretchScreen(on);
+        }
+        catch (UnsatisfiedLinkError e) {
+            log("Stretch Screen not supported by this libkrkr2.so");
+        }
+    }
 
     public static void start(Context context, KrkrGame game) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
@@ -178,6 +189,8 @@ public class KrkrGameActivity extends SDLActivity {
             return;
         }
 
+        applyStretchScreen(game.stretchScreen);
+
         cursorView = new KrkrCursorView(this);
         mLayout.addView(cursorView, new RelativeLayout.LayoutParams(
             RelativeLayout.LayoutParams.MATCH_PARENT,
@@ -218,6 +231,11 @@ public class KrkrGameActivity extends SDLActivity {
             game.save(this);
             if (gameInput != null) gameInput.setVirtualMouseEnabled(game.virtualMouse);
             AppUtils.showToast(this, game.virtualMouse ? R.string.krkr_virtual_mouse_on : R.string.krkr_virtual_mouse_off);
+        }));
+        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.stretch_to_screen), () -> game.stretchScreen, () -> {
+            game.stretchScreen = !game.stretchScreen;
+            game.save(this);
+            applyStretchScreen(game.stretchScreen);
         }));
         options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.krkr_show_fps), () -> game.showFps, () -> {
             game.showFps = !game.showFps;

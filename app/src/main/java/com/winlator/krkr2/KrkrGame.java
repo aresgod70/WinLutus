@@ -39,6 +39,7 @@ public class KrkrGame {
     public boolean virtualMouse = false;
     public boolean showFps = false;
     public boolean forceDefaultFont = false;
+    public boolean stretchScreen = false;
     /** The archives aren't encrypted, or the user starts the game natively anyway. */
     public boolean protectionChecked = false;
 
@@ -155,6 +156,7 @@ public class KrkrGame {
             data.put("virtualMouse", virtualMouse);
             data.put("showFps", showFps);
             data.put("forceDefaultFont", forceDefaultFont);
+            data.put("stretchScreen", stretchScreen);
             data.put("protectionChecked", protectionChecked);
             FileUtils.writeString(getFile(context), data.toString(2));
         }
@@ -186,6 +188,7 @@ public class KrkrGame {
             game.virtualMouse = data.optBoolean("virtualMouse", false);
             game.showFps = data.optBoolean("showFps", false);
             game.forceDefaultFont = data.optBoolean("forceDefaultFont", false);
+            game.stretchScreen = data.optBoolean("stretchScreen", false);
             game.protectionChecked = data.optBoolean("protectionChecked", false);
             return game;
         }
