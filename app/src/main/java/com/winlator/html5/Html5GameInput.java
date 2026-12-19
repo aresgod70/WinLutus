@@ -227,6 +227,17 @@ class Html5GameInput extends GameInputTarget {
             sending = false;
             event.recycle();
         }
+        // the WebView turns mouse down and up into nothing (it waits for
+        // button press events): the page presses the button itself
+        if (useMousePointer && action != MotionEvent.ACTION_MOVE)
+            mouseButton(x, y, action == MotionEvent.ACTION_DOWN ? 1 : action == MotionEvent.ACTION_UP ? 0 : -1);
+    }
+
+    /** state 1 presses, 0 releases and clicks, -1 releases without a click */
+    private void mouseButton(float x, float y, int state) {
+        if (webView.getWidth() <= 0 || webView.getHeight() <= 0) return;
+        webView.evaluateJavascript(String.format(Locale.ENGLISH, "window.__winlatorMouseButton&&__winlatorMouseButton(%.4f,%.4f,%d)",
+            x / webView.getWidth(), y / webView.getHeight(), state), null);
     }
 
     /** true while a touch made here is on its way to the WebView */

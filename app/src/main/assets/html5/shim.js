@@ -1613,6 +1613,50 @@
         rightClickAt(window, x * window.innerWidth, y * window.innerHeight);
     };
 
+    /* ---------- left button for taps sent as mouse input ---------- */
+
+    // Taps reach mouse-driven games (TyranoScript) as mouse input, but the
+    // WebView makes no mouse press from it, only moves. The app tells us
+    // when the finger goes down and up; press the button here.
+    var pressed = null;
+
+    function leftButtonAt(win, x, y, down, click) {
+        var element = win.document.elementFromPoint(x, y);
+        if (element && element.tagName === "IFRAME") {
+            try {
+                var rect = element.getBoundingClientRect();
+                if (element.contentWindow && element.contentWindow.document) {
+                    return leftButtonAt(element.contentWindow, x - rect.left - element.clientLeft, y - rect.top - element.clientTop, down, click);
+                }
+            }
+            catch (e) {}
+        }
+        if (!element) element = win.document.body || win.document.documentElement;
+        var options = {bubbles: true, cancelable: true, composed: true, view: win, clientX: x, clientY: y, screenX: x, screenY: y,
+                       button: 0, buttons: down ? 1 : 0, detail: 1};
+        var pointer = {pointerId: 1, pointerType: "mouse", isPrimary: true, width: 1, height: 1, pressure: down ? 0.5 : 0};
+        for (var key in options) pointer[key] = options[key];
+        var PointerCtor = win.PointerEvent || win.MouseEvent;
+        var prevented = !element.dispatchEvent(new PointerCtor(down ? "pointerdown" : "pointerup", pointer));
+        if (!prevented) element.dispatchEvent(new win.MouseEvent(down ? "mousedown" : "mouseup", options));
+        if (down) {
+            pressed = {win: win, element: element};
+            return;
+        }
+        // a click goes to the element both the press and the release were on
+        var target = element;
+        if (pressed && pressed.win === win) {
+            while (target && !target.contains(pressed.element)) target = target.parentElement;
+        }
+        pressed = null;
+        if (target && click) target.dispatchEvent(new win.MouseEvent("click", options));
+    }
+
+    // state 1 presses, 0 releases and clicks, -1 (touch cancelled) releases only
+    window.__winlatorMouseButton = function (x, y, state) {
+        leftButtonAt(window, x * window.innerWidth, y * window.innerHeight, state === 1, state === 0);
+    };
+
     /* ---------- media errors ---------- */
 
     // audio and video fail without a word in the console; say why
