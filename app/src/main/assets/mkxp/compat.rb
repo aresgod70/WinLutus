@@ -839,3 +839,33 @@ module Kernel
     private m
   end
 end
+# Launchers that run bundled games chdir into the game's folder and load it
+# from there. The engine reads files relative to the current folder, but its
+# file list cache still holds the old folder, so rebuild it on every change.
+class << Dir
+  unless method_defined?(:__wl_real_chdir)
+    alias_method :__wl_real_chdir, :chdir
+
+    def chdir(*args, &blk)
+      before = Dir.pwd
+      return __wl_chdir_done(before, __wl_real_chdir(*args)) unless blk
+      r = __wl_real_chdir(*args) do |*bargs|
+        __wl_chdir_done(before, nil)
+        blk.call(*bargs)
+      end
+      __wl_chdir_done(nil, r)
+    end
+
+    def __wl_chdir_done(before, result)
+      unless before && Dir.pwd == before
+        begin
+          System.reload_cache
+          System.puts("Folder changed to #{Dir.pwd}, file cache rebuilt") rescue nil
+        rescue StandardError => e
+          System.puts("File cache rebuild failed: #{e.class}: #{e.message}") rescue nil
+        end
+      end
+      result
+    end
+  end
+end
