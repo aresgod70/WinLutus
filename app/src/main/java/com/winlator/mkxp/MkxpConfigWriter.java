@@ -79,6 +79,10 @@ public class MkxpConfigWriter {
         conf.put("enableReset", true);
         conf.put("enableSettings", true);
         conf.put("allowSymlinks", true);
+        // draw text through a GPU copy instead of uploading it straight into the
+        // bitmap: with direct uploads some phone drivers lost the clear before a new
+        // message page, so pages were written over the old text
+        conf.put("subImageFix", true);
 
         File soundFont = MkxpRtpManager.resolveSoundFont(context);
         if (soundFont != null && soundFont.isFile()) {
