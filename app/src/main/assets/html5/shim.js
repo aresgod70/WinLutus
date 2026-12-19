@@ -61,6 +61,18 @@
         }
         catch (e) {}
     });
+    // The WebView's own message for an uncaught error has no stack, and
+    // errors from eval or new Function code point at the page: log the stack.
+    (function () {
+        var logged = 0;
+        function logStack(kind, err) {
+            if (!err || !err.stack || logged >= 20) return;
+            logged++;
+            console.log("Winlator " + kind + " stack: " + String(err.stack).slice(0, 2000));
+        }
+        window.addEventListener("error", function (e) { logStack("error", e.error); }, true);
+        window.addEventListener("unhandledrejection", function (e) { logStack("rejection", e.reason); });
+    })();
     var entryPath = decodeURIComponent(location.pathname);
     // Electron game: the server names its main script in our url
     // a plain web page (node=0) has no Node.js either
