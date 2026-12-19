@@ -1,0 +1,112 @@
+diff --git a/src/physfs_archiver_zip.c b/src/physfs_archiver_zip.c
+index 7327a61..d3cdc37 100644
+--- a/src/physfs_archiver_zip.c
++++ b/src/physfs_archiver_zip.c
+@@ -993,6 +993,81 @@ static PHYSFS_sint64 zip_dos_time_to_physfs_time(PHYSFS_uint32 dostime)
+ } /* zip_dos_time_to_physfs_time */
+ 
+ 
++/* CRC-32 of the stored name, to check an Info-ZIP Unicode Path field. */
++static PHYSFS_uint32 zip_name_crc32(const PHYSFS_uint8 *buf, PHYSFS_uint32 len)
++{
++    PHYSFS_uint32 crc = 0xFFFFFFFF;
++    PHYSFS_uint32 i;
++    int bit;
++    for (i = 0; i < len; i++)
++    {
++        crc ^= buf[i];
++        for (bit = 0; bit < 8; bit++)
++            crc = (crc >> 1) ^ (0xEDB88320 & (0 - (crc & 1)));
++    } /* for */
++    return crc ^ 0xFFFFFFFF;
++} /* zip_name_crc32 */
++
++/*
++ * Zips made by some Windows tools store names in the local code page and
++ *  put the UTF-8 name in an Info-ZIP Unicode Path extra field (0x7075).
++ *  Returns a new name (allocator.Malloc) or NULL; leaves the stream where
++ *  it was.
++ */
++static char *zip_unicode_path_name(PHYSFS_Io *io, const char *name,
++                                   PHYSFS_uint16 fnamelen,
++                                   PHYSFS_uint16 extralen,
++                                   PHYSFS_uint16 *newlen)
++{
++    char *retval = NULL;
++    PHYSFS_uint8 *extra;
++    PHYSFS_uint32 pos = 0;
++    const PHYSFS_sint64 start = io->tell(io);
++
++    if (start == -1)
++        return NULL;
++    extra = (PHYSFS_uint8 *) allocator.Malloc(extralen);
++    if (!extra)
++        return NULL;
++    if (__PHYSFS_readAll(io, extra, extralen))
++    {
++        while (pos + 4 <= extralen)
++        {
++            const PHYSFS_uint16 sig = extra[pos] | (extra[pos + 1] << 8);
++            const PHYSFS_uint16 len = extra[pos + 2] | (extra[pos + 3] << 8);
++            if (pos + 4 + len > extralen)
++                break;
++            if ((sig == 0x7075) && (len > 5) && (extra[pos + 4] == 1))
++            {
++                const PHYSFS_uint8 *f = extra + pos + 5;
++                const PHYSFS_uint32 crc = f[0] | (f[1] << 8) | (f[2] << 16) |
++                                          ((PHYSFS_uint32) f[3] << 24);
++                const PHYSFS_uint16 ulen = (PHYSFS_uint16) (len - 5);
++                if (crc == zip_name_crc32((const PHYSFS_uint8 *) name, fnamelen))
++                {
++                    retval = (char *) allocator.Malloc(ulen + 1);
++                    if (retval)
++                    {
++                        memcpy(retval, f + 4, ulen);
++                        retval[ulen] = '\0';
++                        *newlen = ulen;
++                    } /* if */
++                } /* if */
++                break;
++            } /* if */
++            pos += 4 + len;
++        } /* while */
++    } /* if */
++    allocator.Free(extra);
++    if (!io->seek(io, start))
++    {
++        allocator.Free(retval);
++        return NULL;
++    } /* if */
++    return retval;
++} /* zip_unicode_path_name */
++
++
+ static ZIPentry *zip_load_entry(ZIPinfo *info, const int zip64,
+                                 const PHYSFS_uint64 ofs_fixup)
+ {
+@@ -1045,6 +1120,25 @@ static ZIPentry *zip_load_entry(ZIPinfo *info, const int zip64,
+         return NULL;
+     } /* if */
+ 
++    if ((extralen > 0) && !(entry.general_bits & 0x0800))
++    {
++        PHYSFS_uint16 ulen = 0;
++        char *uname = zip_unicode_path_name(io, name, fnamelen, extralen, &ulen);
++        if (uname && ulen > 0)
++        {
++            __PHYSFS_smallFree(name);
++            name = (char *) __PHYSFS_smallAlloc(ulen + 1);
++            if (!name)
++            {
++                allocator.Free(uname);
++                BAIL(PHYSFS_ERR_OUT_OF_MEMORY, NULL);
++            } /* if */
++            memcpy(name, uname, ulen);
++            fnamelen = ulen;
++        } /* if */
++        allocator.Free(uname);
++    } /* if */
++
+     if (name[fnamelen - 1] == '/')
+     {
+         name[fnamelen - 1] = '\0';

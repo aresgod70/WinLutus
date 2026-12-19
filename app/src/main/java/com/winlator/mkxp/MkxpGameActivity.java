@@ -387,12 +387,14 @@ public class MkxpGameActivity extends SDLActivity {
         File gameIni = new File(workDir, "Game.ini");
         if (!gameIni.isFile()) {
             boolean extracted = false;
-            try (java.util.zip.ZipFile zf = new java.util.zip.ZipFile(mkxpGame.gameDir, java.nio.charset.StandardCharsets.UTF_8)) {
+            try (java.util.zip.ZipFile zf = ZipNames.open(mkxpGame.gameDir)) {
                 java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zf.entries();
                 while (entries.hasMoreElements()) {
                     java.util.zip.ZipEntry entry = entries.nextElement();
                     if (entry.isDirectory()) continue;
-                    String norm = entry.getName().replace('\\', '/');
+                    String name = ZipNames.name(entry);
+                    if (name == null) continue;
+                    String norm = name.replace('\\', '/');
                     if (norm.startsWith("./")) norm = norm.substring(2);
                     if (norm.equalsIgnoreCase("game.ini")) {
                         try (java.io.InputStream in = zf.getInputStream(entry);

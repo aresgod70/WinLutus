@@ -86,7 +86,8 @@ public class MkxpGameScanner {
 
     /**
      * Detects a .zip archive that mkxp-z / PhysFS can run directly without extraction:
-     * - Valid unencrypted UTF-8 ZIP (no Shift-JIS/mojibake entry names)
+     * - Unencrypted ZIP whose entry names are UTF-8, or carry a UTF-8 Info-ZIP
+     *   Unicode Path field (see ZipNames); other Shift-JIS names won't match in PhysFS
      * - Flat root layout (Data/Scripts.*) or 1-level wrapper subfolder (<folder>/Data/Scripts.*)
      *   (skips deeper nesting and encrypted-only .rgssad/.rgss2a/.rgss3a zips)
      */
@@ -94,15 +95,15 @@ public class MkxpGameScanner {
         if (zipFile == null || !zipFile.isFile()) return null;
         if (!zipFile.getName().toLowerCase(Locale.ENGLISH).endsWith(".zip")) return null;
 
-        try (ZipFile zf = new ZipFile(zipFile, StandardCharsets.UTF_8)) {
+        try (ZipFile zf = ZipNames.open(zipFile)) {
             MkxpEngine engine = null;
             ZipEntry scriptsEntry = null;
             boolean foundAtRoot = false;
             Enumeration<? extends ZipEntry> entries = zf.entries();
             while (entries.hasMoreElements()) {
                 ZipEntry entry = entries.nextElement();
-                String name = entry.getName();
-                if (name == null || name.indexOf('\uFFFD') >= 0) {
+                String name = ZipNames.name(entry);
+                if (name == null) {
                     // Non-UTF-8 (e.g. Shift-JIS) filenames won't match in PhysFS.
                     return null;
                 }

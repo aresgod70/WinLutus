@@ -110,6 +110,12 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     patch -p1 --forward < "$SCRIPT_DIR/patches/winlator-android.patch"
     sh make_xxd.sh
 )
+(
+    # zip names from the Info-ZIP Unicode Path field (zips made by some Windows tools)
+    cd "$SRC_DIR/app/jni/physfs"
+    git checkout -q -- src/physfs_archiver_zip.c
+    patch -p1 --forward < "$SCRIPT_DIR/patches/physfs-unicode-path.patch"
+)
 
 echo "== [4/6] Building prebuilt native dependencies for $ABI (pixman, iconv, openal, openssl, ruby)"
 (
