@@ -1009,6 +1009,7 @@
         }
     };
     modules["fs/promises"] = fs.promises;
+    modules["path/posix"] = modules["path/win32"] = path;
 
     // fs-extra: games bundle it in node_modules for update patches, and some
     // load it at start whether or not there is a patch
@@ -1107,6 +1108,8 @@
 
     function require(name) {
         if (Object.prototype.hasOwnProperty.call(modules, name)) return modules[name];
+        // node:fs, node:path/posix...
+        if (/^node:/.test(name) && Object.prototype.hasOwnProperty.call(modules, name.slice(5))) return modules[name.slice(5)];
         // UMD plugins ask for the page's jQuery
         if (name === "jquery" && window.jQuery) return window.jQuery;
         var modBase = normalizeSlashes(String(name)).replace(/.*\//, "").replace(/\.(js|cjs|node)$/i, "").toLowerCase();
