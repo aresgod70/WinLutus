@@ -131,6 +131,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     private static final int MISSING_HIDE = 1;
     private static final int MISSING_ONLY = 2;
     private int missingFilterMode = MISSING_SHOW;
+    private boolean hideCovers = false;
     /** Bumped by every refreshContent() so a slower earlier load never overwrites a newer one. */
     private int loadGeneration = 0;
 
@@ -500,6 +501,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             pendingScanContainerId = args.getInt(ARG_SCAN_CONTAINER, 0);
         }
         viewStyle = ViewStyle.valueOf(preferences.getString("html5_games_view_style", "GRID"));
+        hideCovers = preferences.getBoolean("games_hide_covers", false);
         selectedEngineFilter = preferences.getString("html5_games_engine_filter", "");
         if (preferences.contains("html5_games_missing_mode")) {
             missingFilterMode = preferences.getInt("html5_games_missing_mode", MISSING_SHOW);
@@ -748,9 +750,16 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             DrawableCompat.setTint(icon, Color.WHITE);
             filterItem.setIcon(icon);
         }
+        updateHideCoversMenuItem(menu.findItem(R.id.menu_item_hide_covers));
         updateViewStyleMenuTitle(menu.findItem(R.id.menu_item_view_style));
         updateEngineFilterMenuTitle(menu.findItem(R.id.menu_item_filter_engine));
         updateShowMissingMenuTitle(menu.findItem(R.id.menu_item_show_missing));
+    }
+
+    private void updateHideCoversMenuItem(MenuItem menuItem) {
+        if (menuItem == null) return;
+        menuItem.setIcon(hideCovers ? R.drawable.icon_covers_hidden : R.drawable.icon_covers_visible);
+        menuItem.setTitle(hideCovers ? R.string.games_show_covers : R.string.games_hide_covers);
     }
 
     private void updateViewStyleMenuTitle(MenuItem menuItem) {
@@ -877,6 +886,15 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         int itemId = menuItem.getItemId();
         if (itemId == R.id.menu_item_filter) {
             toggleFilter();
+            return true;
+        }
+        else if (itemId == R.id.menu_item_hide_covers) {
+            hideCovers = !hideCovers;
+            preferences.edit().putBoolean("games_hide_covers", hideCovers).apply();
+            updateHideCoversMenuItem(menuItem);
+            if (recyclerView != null && recyclerView.getAdapter() != null) {
+                recyclerView.getAdapter().notifyDataSetChanged();
+            }
             return true;
         }
         else if (itemId == R.id.menu_item_view_style) {
@@ -2361,6 +2379,9 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             if (game.isFolder()) {
                 bindFolderArt(holder.imageView, isGridCard);
             }
+            else if (hideCovers) {
+                bindArt(holder.imageView, null, isGridCard);
+            }
             else if (cached != null) {
                 bindArt(holder.imageView, cached, isGridCard);
             }
@@ -2383,7 +2404,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                                 }
                                 ICON_CACHE.put(selectionKey, art);
                                 if (target != null && selectionKey.equals(target.getTag())) {
-                                    bindArt(target, art, isGridCard);
+                                    bindArt(target, hideCovers ? null : art, isGridCard);
                                 }
                             });
                         });

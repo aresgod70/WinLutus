@@ -391,6 +391,8 @@
     <string name="cover_scraper_url_hint">https://server/games/ (or …/{id}.jpg)</string>
     <string name="cover_scraper_api_key_hint">API Key (optional)</string>
     <string name="games_sync_covers">Sync Covers</string>
+    <string name="games_hide_covers">Hide Covers</string>
+    <string name="games_show_covers">Show Covers</string>
     <string name="games_syncing_covers">Syncing covers…</string>
     <string name="games_sync_covers_no_url">Set Cover Image Server URL in Settings first</string>
     <string name="games_sync_covers_https_required">Cover server URL must use https:// when API key is set</string>

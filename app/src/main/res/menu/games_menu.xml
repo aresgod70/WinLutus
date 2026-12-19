@@ -11,6 +11,12 @@
         app:showAsAction="always" />
 
     <item
+        android:id="@+id/menu_item_hide_covers"
+        android:icon="@drawable/icon_covers_visible"
+        android:title="@string/games_hide_covers"
+        app:showAsAction="always" />
+
+    <item
         android:id="@+id/menu_item_view_style"
         android:icon="@drawable/files_view_list"
         android:title="@string/view_style"
