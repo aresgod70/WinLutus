@@ -242,7 +242,9 @@ public class MkxpGame {
             game.engine = MkxpEngine.valueOf(data.optString("engine", MkxpEngine.RPG_MAKER_VX_ACE.name()));
             game.orientation = data.optString("orientation", "landscape");
             game.controlsProfile = data.optInt("controlsProfile", 0);
-            game.showControls = data.optBoolean("showControls", true);
+            // games added while the default was off have "false" saved, but nothing sets it:
+            // the player's show/hide choice is kept by the controls overlay
+            game.showControls = true;
             game.stretch = data.optBoolean("stretch", false);
             game.smoothScaling = data.optBoolean("smoothScaling", false);
             game.touchInput = data.optBoolean("touchInput", true);
