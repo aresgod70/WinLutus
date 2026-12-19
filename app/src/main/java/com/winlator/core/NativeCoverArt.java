@@ -48,8 +48,7 @@ import javax.crypto.spec.GCMParameterSpec;
  */
 public final class NativeCoverArt {
     public static final String PREF_COVER_SCRAPER_URL = "cover_scraper_url";
-    public static final String PREF_COVER_SCRAPER_USER = "cover_scraper_user";
-    public static final String PREF_COVER_SCRAPER_PASS = "cover_scraper_pass";
+    public static final String PREF_COVER_SCRAPER_API_KEY = "cover_scraper_api_key";
     private static final String KEYSTORE_ALIAS = "winlutus_cover_auth_key";
     private static final String ENC_PREFIX = "enc1:";
     private static final int MAX_COVER_DIM = 512;
@@ -290,20 +289,16 @@ public final class NativeCoverArt {
         return url != null ? url.trim() : "";
     }
 
-    public static boolean hasConfiguredScraperCredentials(Context context) {
-        if (context == null) return false;
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        String user = prefs.getString(PREF_COVER_SCRAPER_USER, "");
-        String pass = getConfiguredScraperPassword(context);
-        return (user != null && !user.trim().isEmpty()) || !pass.isEmpty();
+    public static boolean hasConfiguredScraperApiKey(Context context) {
+        return !getConfiguredScraperApiKey(context).isEmpty();
     }
 
-    public static String getConfiguredScraperPassword(Context context) {
+    public static String getConfiguredScraperApiKey(Context context) {
         if (context == null) return "";
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        String stored = prefs.getString(PREF_COVER_SCRAPER_PASS, "");
+        String stored = prefs.getString(PREF_COVER_SCRAPER_API_KEY, "");
         if (stored == null || stored.isEmpty()) return "";
-        if (!stored.startsWith(ENC_PREFIX)) return stored;
+        if (!stored.startsWith(ENC_PREFIX)) return stored.trim();
         try {
             SecretKey key = getOrCreateKeystoreKey(false);
             if (key == null) return "";
@@ -312,22 +307,22 @@ public final class NativeCoverArt {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, combined, 0, 12));
             byte[] plain = cipher.doFinal(combined, 12, combined.length - 12);
-            return new String(plain, StandardCharsets.UTF_8);
+            return new String(plain, StandardCharsets.UTF_8).trim();
         }
         catch (Exception ignored) {
             return "";
         }
     }
 
-    public static String encryptScraperPassword(String plain) {
-        if (plain == null || plain.isEmpty()) return "";
+    public static String encryptScraperApiKey(String plain) {
+        if (plain == null || plain.trim().isEmpty()) return "";
         try {
             SecretKey key = getOrCreateKeystoreKey(true);
             if (key == null) return "";
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             cipher.init(Cipher.ENCRYPT_MODE, key);
             byte[] iv = cipher.getIV();
-            byte[] ct = cipher.doFinal(plain.getBytes(StandardCharsets.UTF_8));
+            byte[] ct = cipher.doFinal(plain.trim().getBytes(StandardCharsets.UTF_8));
             byte[] combined = new byte[iv.length + ct.length];
             System.arraycopy(iv, 0, combined, 0, iv.length);
             System.arraycopy(ct, 0, combined, iv.length, ct.length);
@@ -429,19 +424,13 @@ public final class NativeCoverArt {
             return ScrapeStatus.SKIPPED;
         }
 
-        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
-        String user = prefs.getString(PREF_COVER_SCRAPER_USER, "");
-        String pass = getConfiguredScraperPassword(context);
-        user = user != null ? user.trim() : "";
-        boolean hasAuth = !user.isEmpty() || !pass.isEmpty();
-        String authHeader = null;
+        String apiKey = getConfiguredScraperApiKey(context);
+        boolean hasAuth = !apiKey.isEmpty();
         if (hasAuth) {
-            // Never transmit credentials over plaintext HTTP.
+            // Never transmit API keys over plaintext HTTP.
             if (!fullUrl.toLowerCase(Locale.ENGLISH).startsWith("https://")) {
                 return ScrapeStatus.ERROR;
             }
-            String token = Base64.encodeToString((user + ":" + pass).getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
-            authHeader = "Basic " + token;
         }
 
         HttpURLConnection conn = null;
@@ -454,8 +443,8 @@ public final class NativeCoverArt {
                 conn.setConnectTimeout(SCRAPE_CONNECT_TIMEOUT_MS);
                 conn.setReadTimeout(SCRAPE_READ_TIMEOUT_MS);
                 conn.setRequestProperty("User-Agent", "WinLutus/1.0");
-                if (authHeader != null) {
-                    conn.setRequestProperty("Authorization", authHeader);
+                if (hasAuth) {
+                    conn.setRequestProperty("X-API-Key", apiKey);
                 }
                 code = conn.getResponseCode();
                 if (hasAuth && (code == HttpURLConnection.HTTP_MOVED_PERM || code == HttpURLConnection.HTTP_MOVED_TEMP

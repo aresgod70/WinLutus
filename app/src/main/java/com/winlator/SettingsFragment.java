@@ -167,11 +167,8 @@ public class SettingsFragment extends Fragment {
         final String oldCoverScraperUrl = preferences.getString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_URL, "");
         etCoverScraperUrl.setText(oldCoverScraperUrl);
 
-        final EditText etCoverScraperUser = view.findViewById(R.id.ETCoverScraperUser);
-        etCoverScraperUser.setText(preferences.getString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_USER, ""));
-
-        final EditText etCoverScraperPass = view.findViewById(R.id.ETCoverScraperPass);
-        etCoverScraperPass.setText(com.winlator.core.NativeCoverArt.getConfiguredScraperPassword(context));
+        final EditText etCoverScraperApiKey = view.findViewById(R.id.ETCoverScraperApiKey);
+        etCoverScraperApiKey.setText(com.winlator.core.NativeCoverArt.getConfiguredScraperApiKey(context));
 
         final CheckBox cbEnableBackgroundWakelock = view.findViewById(R.id.CBEnableBackgroundWakelock);
         cbEnableBackgroundWakelock.setChecked(preferences.getBoolean("enable_background_wakelock", false));
@@ -264,20 +261,16 @@ public class SettingsFragment extends Fragment {
             }
             else editor.remove(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_URL);
 
-            String newCoverScraperUser = etCoverScraperUser.getText().toString().trim();
-            if (!newCoverScraperUser.isEmpty()) {
-                editor.putString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_USER, newCoverScraperUser);
-            }
-            else editor.remove(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_USER);
-
-            String newCoverScraperPass = etCoverScraperPass.getText().toString();
-            if (!newCoverScraperPass.isEmpty()) {
-                String encryptedPass = com.winlator.core.NativeCoverArt.encryptScraperPassword(newCoverScraperPass);
-                if (!encryptedPass.isEmpty()) {
-                    editor.putString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_PASS, encryptedPass);
+            String newCoverScraperApiKey = etCoverScraperApiKey.getText().toString().trim();
+            if (!newCoverScraperApiKey.isEmpty()) {
+                String encryptedKey = com.winlator.core.NativeCoverArt.encryptScraperApiKey(newCoverScraperApiKey);
+                if (!encryptedKey.isEmpty()) {
+                    editor.putString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_API_KEY, encryptedKey);
                 }
             }
-            else editor.remove(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_PASS);
+            else editor.remove(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_API_KEY);
+            editor.remove("cover_scraper_user");
+            editor.remove("cover_scraper_pass");
 
             if (!newCoverScraperUrl.equals(oldCoverScraperUrl != null ? oldCoverScraperUrl.trim() : "")) {
                 GamesFragment.clearIconCache();

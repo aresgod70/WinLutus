@@ -924,7 +924,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             AppUtils.showToast(activity, R.string.games_sync_covers_no_url);
             return;
         }
-        if (NativeCoverArt.hasConfiguredScraperCredentials(activity)
+        if (NativeCoverArt.hasConfiguredScraperApiKey(activity)
                 && !baseUrl.toLowerCase(Locale.ENGLISH).startsWith("https://")) {
             AppUtils.showToast(activity, R.string.games_sync_covers_https_required);
             return;

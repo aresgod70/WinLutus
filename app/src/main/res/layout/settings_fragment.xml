@@ -258,29 +258,13 @@
                         android:hint="@string/cover_scraper_url_hint"
                         android:inputType="textUri" />
 
-                    <LinearLayout
+                    <EditText
+                        style="@style/EditText"
+                        android:id="@+id/ETCoverScraperApiKey"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:layout_marginTop="4dp">
-
-                        <EditText
-                            style="@style/EditText"
-                            android:id="@+id/ETCoverScraperUser"
-                            android:layout_width="0dp"
-                            android:layout_weight="1"
-                            android:hint="@string/cover_scraper_user_hint"
-                            android:inputType="textNoSuggestions" />
-
-                        <EditText
-                            style="@style/EditText"
-                            android:id="@+id/ETCoverScraperPass"
-                            android:layout_width="0dp"
-                            android:layout_weight="1"
-                            android:layout_marginStart="6dp"
-                            android:hint="@string/cover_scraper_pass_hint"
-                            android:inputType="textPassword" />
-                    </LinearLayout>
+                        android:layout_marginTop="4dp"
+                        android:hint="@string/cover_scraper_api_key_hint"
+                        android:inputType="textPassword" />
                 </LinearLayout>
 
                 <TextView
