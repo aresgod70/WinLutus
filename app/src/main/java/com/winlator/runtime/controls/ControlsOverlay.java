@@ -180,7 +180,8 @@ public final class ControlsOverlay {
         ControlsProfile profile = findProfile(prefs.getInt(key("profile"), this.options.defaultProfileId));
         controlsView.setProfile(profile);
         controlsView.setForceFourWayDpad(this.options.fourWayDpad);
-        setControlsVisible(prefs.getBoolean(key("visible"), !this.options.startHidden));
+        // not saved here, so the runtime's default applies until the player picks one
+        applyControlsVisible(prefs.getBoolean(key(VISIBLE_KEY), !this.options.startHidden));
     }
 
     /** adds the overlay on top of the activity's content */
@@ -208,6 +209,9 @@ public final class ControlsOverlay {
         }
         target.release();
     }
+
+    /** renamed from "visible", which was also saved at every start: old values are dropped */
+    private static final String VISIBLE_KEY = "controls_visible";
 
     private String key(String name) {
         return Integer.toHexString(options.gameKey.hashCode()) + "/" + name;
@@ -238,10 +242,14 @@ public final class ControlsOverlay {
     }
 
     private void setControlsVisible(boolean visible) {
+        applyControlsVisible(visible);
+        prefs.edit().putBoolean(key(VISIBLE_KEY), visible).apply();
+    }
+
+    private void applyControlsVisible(boolean visible) {
         controlsVisible = visible;
         controlsView.setShowTouchscreenControls(visible);
         controlsView.invalidate();
-        prefs.edit().putBoolean(key("visible"), visible).apply();
         updateToolbar();
     }
 

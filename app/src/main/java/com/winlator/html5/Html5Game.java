@@ -58,6 +58,10 @@ public class Html5Game {
         this.id = id;
     }
 
+    boolean isRpgMaker() {
+        return engine == Html5Engine.RPGMAKER_MV || engine == Html5Engine.RPGMAKER_MZ;
+    }
+
     public static Html5Game create(Html5GameScanner.Candidate candidate) {
         Html5Game game = new Html5Game(UUID.randomUUID().toString().replace("-", "").substring(0, 12));
         game.name = candidate.name;
@@ -66,6 +70,7 @@ public class Html5Game {
         game.entry = candidate.entry;
         game.engine = candidate.engine;
         game.icon = candidate.icon;
+        game.showControls = game.isRpgMaker();
         return game;
     }
 
@@ -215,7 +220,8 @@ public class Html5Game {
             game.icon = data.has("icon") ? data.getString("icon") : null;
             game.orientation = data.optString("orientation", "landscape");
             game.controlsProfile = data.optInt("controlsProfile", 0);
-            game.showControls = data.optBoolean("showControls", false);
+            // RPG Maker games are played with the on-screen controls: shown by default
+            game.showControls = data.optBoolean("showControls", false) || game.isRpgMaker();
             game.stretch = data.optBoolean("stretch", false);
             game.touchInput = data.optBoolean("touchInput", true);
             game.renderer = data.optString("renderer", "webgl");
