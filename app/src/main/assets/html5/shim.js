@@ -73,6 +73,42 @@
         window.addEventListener("error", function (e) { logStack("error", e.error); }, true);
         window.addEventListener("unhandledrejection", function (e) { logStack("rejection", e.reason); });
     })();
+    // RPG Maker: a plugin file renamed with a prefix (villaA_Foo.js) is
+    // registered under the new name, while the plugin still asks for the
+    // settings of its own name (Foo). Fall back to "<prefix>_Foo" then.
+    // plugins.js assigns $plugins right after the engine scripts loaded.
+    (function () {
+        var plugins, noted = {};
+        function patchParameters() {
+            var pm = window.PluginManager;
+            if (!pm || typeof pm.parameters !== "function" || pm.parameters.__winlator) return;
+            var orig = pm.parameters;
+            var patched = function (name) {
+                var res = orig.apply(this, arguments);
+                if (res && Object.keys(res).length) return res;
+                var key = String(name).toLowerCase(), all = pm._parameters || {};
+                for (var k in all) {
+                    if (k.length > key.length + 1 && k.slice(-key.length) === key &&
+                        /[_\-]/.test(k.charAt(k.length - key.length - 1))) {
+                        if (!noted[key]) console.log("Winlator: plugin " + name + " uses the settings of " + k);
+                        noted[key] = true;
+                        return all[k];
+                    }
+                }
+                return res;
+            };
+            patched.__winlator = true;
+            pm.parameters = patched;
+        }
+        try {
+            Object.defineProperty(window, "$plugins", {
+                configurable: true,
+                enumerable: true,
+                get: function () { return plugins; },
+                set: function (v) { plugins = v; try { patchParameters(); } catch (e) {} }
+            });
+        } catch (e) {}
+    })();
     var entryPath = decodeURIComponent(location.pathname);
     // Electron game: the server names its main script in our url
     // a plain web page (node=0) has no Node.js either
