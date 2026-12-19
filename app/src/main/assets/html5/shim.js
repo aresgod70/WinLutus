@@ -1404,6 +1404,34 @@
         }, {capture: true, passive: true});
     });
 
+    // the first taps of a game: what is under the finger, whether the game
+    // cancels the touch and whether a click follows, for games that ignore taps
+    (function () {
+        var taps = 0, clicks = 0;
+        function describe(el) {
+            var parts = [];
+            for (var i = 0; el && el.tagName && i < 4; i++, el = el.parentElement) {
+                parts.push(el.tagName.toLowerCase() + (el.id ? "#" + el.id : "") +
+                    (typeof el.className === "string" && el.className ? "." + el.className.trim().split(/\s+/).slice(0, 2).join(".") : ""));
+            }
+            return parts.join(" < ");
+        }
+        window.addEventListener("pointerdown", function (event) {
+            if (event.pointerType === "mouse" || taps >= 6) return;
+            taps++;
+            var n = taps, x = Math.round(event.clientX), y = Math.round(event.clientY);
+            setTimeout(function () {
+                console.log("Winlator tap " + n + " at " + x + "," + y + " on " + describe(event.target) +
+                    (event.defaultPrevented ? " (cancelled by the game)" : ""));
+            }, 0);
+        }, true);
+        window.addEventListener("click", function (event) {
+            if (clicks >= 6) return;
+            clicks++;
+            console.log("Winlator click " + clicks + " on " + describe(event.target) + (event.defaultPrevented ? " (cancelled)" : ""));
+        });
+    })();
+
     /* ---------- touch on desktop pages ---------- */
 
     // Android flashes a highlight over whatever is tapped; desktop browsers don't
