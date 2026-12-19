@@ -184,7 +184,12 @@ public class InputControlsView extends View {
         if (profile != null) {
             // e.g. the first draw happened in portrait, before the game's landscape
             // orientation applied: the bottom controls were then placed off screen
-            if (!profile.isElementsLoaded() || (relayoutElements && !editMode)) profile.loadElements(this);
+            if (!profile.isElementsLoaded() || (relayoutElements && !editMode)) {
+                profile.loadElements(this);
+                // WLDIAG (temporary)
+                Log.i("WLDIAG", "controls layout: " + width + "x" + height + " elements=" + profile.getElements().size()
+                    + " show=" + showTouchscreenControls + " relayout=" + relayoutElements);
+            }
             relayoutElements = false;
             List<ControlElement> elements = profile.getElements();
             if (showTouchscreenControls) for (ControlElement element : elements) element.draw(canvas);

@@ -1,5 +1,6 @@
 package com.winlator.runtime.controls;
 
+import android.util.Log;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
@@ -185,6 +186,11 @@ public final class ControlsOverlay {
         controlsView.setForceFourWayDpad(this.options.fourWayDpad);
         // not saved here, so the runtime's default applies until the player picks one
         applyControlsVisible(prefs.getBoolean(key(VISIBLE_KEY), !this.options.startHidden));
+        // WLDIAG (temporary): which profile and visibility a game starts with
+        Log.i("WLDIAG", "controls start: profile=" + (profile != null ? profile.id + " " + profile.getName() : "none")
+            + " savedProfile=" + prefs.contains(key("profile")) + " savedVisible=" + prefs.contains(key(VISIBLE_KEY))
+            + " visible=" + controlsVisible + " startHidden=" + this.options.startHidden
+            + " profiles=" + manager.getProfiles().size() + " dir=" + InputControlsManager.getProfilesDir(activity));
     }
 
     /** adds the overlay on top of the activity's content */
