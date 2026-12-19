@@ -1692,11 +1692,13 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
 
         String[] labels = {
             getString(R.string.krkr_virtual_mouse),
+            getString(R.string.stretch_to_screen),
             getString(R.string.krkr_show_fps),
             getString(R.string.krkr_force_default_font)
         };
         final boolean[] checked = {
             game.virtualMouse,
+            game.stretchScreen,
             game.showFps,
             game.forceDefaultFont
         };
@@ -1711,8 +1713,9 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         listView.setVisibility(View.VISIBLE);
         dialog.setOnConfirmCallback(() -> {
             game.virtualMouse = listView.isItemChecked(0);
-            game.showFps = listView.isItemChecked(1);
-            game.forceDefaultFont = listView.isItemChecked(2);
+            game.stretchScreen = listView.isItemChecked(1);
+            game.showFps = listView.isItemChecked(2);
+            game.forceDefaultFont = listView.isItemChecked(3);
             game.save(context);
         });
         dialog.show();
