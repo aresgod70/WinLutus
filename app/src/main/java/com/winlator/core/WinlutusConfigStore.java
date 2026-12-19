@@ -26,7 +26,7 @@ public final class WinlutusConfigStore {
         "soundfont", "midi_input_device", "box64_preset", "fex_preset",
         "clipboard_charset", "wine_debug_channels", "log_file",
         "gamepad_player0", "gamepad_player1", "gamepad_player2", "gamepad_player3",
-        "files_search_history", NativeCoverArt.PREF_COVER_SCRAPER_URL
+        "files_search_history", NativeCoverArt.PREF_COVER_SCRAPER_URL, NativeCoverArt.PREF_COVER_SCRAPER_USER
     };
 
     private static final String[] INT_KEYS = {

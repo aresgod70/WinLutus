@@ -167,6 +167,12 @@ public class SettingsFragment extends Fragment {
         final String oldCoverScraperUrl = preferences.getString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_URL, "");
         etCoverScraperUrl.setText(oldCoverScraperUrl);
 
+        final EditText etCoverScraperUser = view.findViewById(R.id.ETCoverScraperUser);
+        etCoverScraperUser.setText(preferences.getString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_USER, ""));
+
+        final EditText etCoverScraperPass = view.findViewById(R.id.ETCoverScraperPass);
+        etCoverScraperPass.setText(preferences.getString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_PASS, ""));
+
         final CheckBox cbEnableBackgroundWakelock = view.findViewById(R.id.CBEnableBackgroundWakelock);
         cbEnableBackgroundWakelock.setChecked(preferences.getBoolean("enable_background_wakelock", false));
 
@@ -257,6 +263,19 @@ public class SettingsFragment extends Fragment {
                 editor.putString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_URL, newCoverScraperUrl);
             }
             else editor.remove(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_URL);
+
+            String newCoverScraperUser = etCoverScraperUser.getText().toString().trim();
+            if (!newCoverScraperUser.isEmpty()) {
+                editor.putString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_USER, newCoverScraperUser);
+            }
+            else editor.remove(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_USER);
+
+            String newCoverScraperPass = etCoverScraperPass.getText().toString();
+            if (!newCoverScraperPass.isEmpty()) {
+                editor.putString(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_PASS, newCoverScraperPass);
+            }
+            else editor.remove(com.winlator.core.NativeCoverArt.PREF_COVER_SCRAPER_PASS);
+
             if (!newCoverScraperUrl.equals(oldCoverScraperUrl != null ? oldCoverScraperUrl.trim() : "")) {
                 GamesFragment.clearIconCache();
             }

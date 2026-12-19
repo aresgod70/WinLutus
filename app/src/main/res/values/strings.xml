@@ -388,10 +388,13 @@
     <string name="renderer">Renderer</string>
     <string name="clipboard_charset">Clipboard Charset</string>
     <string name="cover_scraper_url">Cover Image Server URL</string>
-    <string name="cover_scraper_url_hint">http://server/covers/ (or …/{id}.jpg)</string>
+    <string name="cover_scraper_url_hint">https://server/covers/ (or …/{id}.jpg)</string>
+    <string name="cover_scraper_user_hint">Username (optional)</string>
+    <string name="cover_scraper_pass_hint">Password (optional)</string>
     <string name="games_sync_covers">Sync Covers</string>
     <string name="games_syncing_covers">Syncing covers…</string>
     <string name="games_sync_covers_no_url">Set Cover Image Server URL in Settings first</string>
+    <string name="games_sync_covers_https_required">Cover server URL must use https:// when username/password is set</string>
     <string name="games_sync_covers_done">Synced %1$d covers (%2$d skipped, %3$d not found)</string>
     <string name="enable_background_protection">Enable Background Protection</string>
     <string name="enable_background_protection_tooltip">Keep container alive in background or when device locked, but processes\'re paused.</string>

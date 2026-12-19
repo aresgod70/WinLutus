@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.Uri;
+import android.util.Base64;
 
 import androidx.preference.PreferenceManager;
 
@@ -23,6 +24,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Locale;
@@ -38,6 +40,8 @@ import java.util.regex.Pattern;
  */
 public final class NativeCoverArt {
     public static final String PREF_COVER_SCRAPER_URL = "cover_scraper_url";
+    public static final String PREF_COVER_SCRAPER_USER = "cover_scraper_user";
+    public static final String PREF_COVER_SCRAPER_PASS = "cover_scraper_pass";
     private static final int MAX_COVER_DIM = 512;
     private static final int MAX_CUSTOM_COVER_DIM = 640;
     private static final int MAX_SCRAPED_BYTES = 10 * 1024 * 1024;
@@ -276,6 +280,14 @@ public final class NativeCoverArt {
         return url != null ? url.trim() : "";
     }
 
+    public static boolean hasConfiguredScraperCredentials(Context context) {
+        if (context == null) return false;
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String user = prefs.getString(PREF_COVER_SCRAPER_USER, "");
+        String pass = prefs.getString(PREF_COVER_SCRAPER_PASS, "");
+        return (user != null && !user.trim().isEmpty()) || (pass != null && !pass.isEmpty());
+    }
+
     public static ScrapeStatus scrapeForKrkr(Context context, KrkrGame game) {
         if (context == null || game == null) return ScrapeStatus.SKIPPED;
         return scrapeRemoteCover(context, KrkrGame.getGamesDir(context), game.id, game.gameDir, game.name);
@@ -351,15 +363,54 @@ public final class NativeCoverArt {
             return ScrapeStatus.SKIPPED;
         }
 
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        String user = prefs.getString(PREF_COVER_SCRAPER_USER, "");
+        String pass = prefs.getString(PREF_COVER_SCRAPER_PASS, "");
+        user = user != null ? user.trim() : "";
+        pass = pass != null ? pass : "";
+        boolean hasAuth = !user.isEmpty() || !pass.isEmpty();
+        String authHeader = null;
+        if (hasAuth) {
+            // Never transmit credentials over plaintext HTTP.
+            if (!fullUrl.toLowerCase(Locale.ENGLISH).startsWith("https://")) {
+                return ScrapeStatus.ERROR;
+            }
+            String token = Base64.encodeToString((user + ":" + pass).getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+            authHeader = "Basic " + token;
+        }
+
         HttpURLConnection conn = null;
         try {
-            conn = (HttpURLConnection) new URL(fullUrl).openConnection();
-            conn.setInstanceFollowRedirects(true);
-            conn.setConnectTimeout(SCRAPE_CONNECT_TIMEOUT_MS);
-            conn.setReadTimeout(SCRAPE_READ_TIMEOUT_MS);
-            conn.setRequestProperty("User-Agent", "WinLutus/1.0");
-            int code = conn.getResponseCode();
-            if (code == HttpURLConnection.HTTP_OK) {
+            URL currentUrl = new URL(fullUrl);
+            int code = -1;
+            for (int redirects = 0; redirects < 4; redirects++) {
+                conn = (HttpURLConnection) currentUrl.openConnection();
+                conn.setInstanceFollowRedirects(!hasAuth);
+                conn.setConnectTimeout(SCRAPE_CONNECT_TIMEOUT_MS);
+                conn.setReadTimeout(SCRAPE_READ_TIMEOUT_MS);
+                conn.setRequestProperty("User-Agent", "WinLutus/1.0");
+                if (authHeader != null) {
+                    conn.setRequestProperty("Authorization", authHeader);
+                }
+                code = conn.getResponseCode();
+                if (hasAuth && (code == HttpURLConnection.HTTP_MOVED_PERM || code == HttpURLConnection.HTTP_MOVED_TEMP
+                        || code == 307 || code == 308)) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    conn = null;
+                    if (location == null || location.isEmpty()) return ScrapeStatus.ERROR;
+                    URL nextUrl = new URL(currentUrl, location);
+                    // Only follow same-host HTTPS redirects when sending credentials.
+                    if (!"https".equalsIgnoreCase(nextUrl.getProtocol())
+                            || !currentUrl.getHost().equalsIgnoreCase(nextUrl.getHost())) {
+                        return ScrapeStatus.ERROR;
+                    }
+                    currentUrl = nextUrl;
+                    continue;
+                }
+                break;
+            }
+            if (code == HttpURLConnection.HTTP_OK && conn != null) {
                 byte[] raw = readStreamBytes(conn.getInputStream(), MAX_SCRAPED_BYTES);
                 if (raw != null && raw.length > 0) {
                     Bitmap bmp = decodeScaled(raw, MAX_COVER_DIM);
