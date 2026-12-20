@@ -1273,9 +1273,9 @@ class << Dir
   def entries(name, **opts)
     real = __wl_real_exist?(name) ? __wl_real_entries(name, **opts) : nil
     extra = []
+    dir = nil
     if WlZipFs.enabled?
       d = name.to_s.tr("\\", "/").sub(/\A(\.\/)+/, "").sub(/\/+\z/, "")
-      dir = nil
       if d.empty? || d == "." || d == (Dir.pwd rescue nil)
         dir = ""
       elsif (dirres = WlZipFs.lookup(d)) && dirres[1]
@@ -1283,7 +1283,8 @@ class << Dir
       end
       extra = WlZipFs.list(dir).map(&:first) if dir
     end
-    return __wl_real_entries(name, **opts) if real.nil? && extra.empty?
+    # an empty folder in the zip lists as just . and ..
+    return __wl_real_entries(name, **opts) if real.nil? && dir.nil?
     out = real || [".", ".."]
     seen = {}
     out.each { |e| seen[e.downcase] = true }
