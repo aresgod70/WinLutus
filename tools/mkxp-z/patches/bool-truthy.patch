@@ -1,0 +1,13 @@
+--- a/binding/binding-util.h
++++ b/binding/binding-util.h
+@@ -390,7 +390,9 @@
+             break;
+             
+         default:
+-            rb_raise(rb_eTypeError, "Argument %d: Expected bool", argPos);
++            /* RGSS takes any other value as true, like Ruby conditions */
++            (void)argPos;
++            *out = true;
+     }
+ }
+ 

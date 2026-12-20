@@ -146,6 +146,8 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     patch -p1 --forward < "$SCRIPT_DIR/patches/case-fallback.patch"
     # a finger on the game picture is the mouse (mouse-only games)
     patch -p1 --forward < "$SCRIPT_DIR/patches/touch-mouse.patch"
+    # bool properties take any value, as in RGSS (visible = 1)
+    patch -p1 --forward < "$SCRIPT_DIR/patches/bool-truthy.patch"
     sh make_xxd.sh
 )
 (
