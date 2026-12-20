@@ -508,6 +508,38 @@ if defined?(Font)
   end
 end
 
+# Audio packed into Data/ by a common audio encryption script is written out
+# as Audio/<name>.tmp before each play. In a zipped game that folder is not on
+# disk, and the engine's file list never sees files made after startup. Play
+# the packed file from Data/ instead: the engine finds it with any extension.
+module WlDataAudio
+  @found = {}
+
+  def self.redirect(path, exts)
+    return false unless path.is_a?(String) && !path.frozen? && exts.is_a?(Array)
+    p = path.tr("\\", "/")
+    return false if p =~ /\A(?:\.\/)?Data\//i
+    key = p.downcase
+    hit = @found[key]
+    if hit.nil?
+      hit = exts.any? { |ext| packed?("Data/" + p + ext.to_s) }
+      @found[key] = hit
+      System.puts("Packed audio played from Data/: #{p}") rescue nil if hit && @found.size <= 3
+    end
+    return false unless hit
+    path.replace("Data/" + p)
+    true
+  end
+
+  def self.packed?(name)
+    return true if File.file?(name)
+    WlZipFs::RAW_LOAD_DATA.call(name, true)
+    true
+  rescue StandardError
+    false
+  end
+end
+
 # Ruby 1.8/1.9 script compatibility rewrites before game scripts execute:
 # 1. WF-RGSS (RPG Maker XP/VX) checks `defined? BasicObject` to detect VX Ace,
 #    which is always true on Ruby 3.x and causes ICON-EX / Main to call rgss_main.
@@ -531,6 +563,9 @@ if $RGSS_SCRIPTS.is_a?(Array) && defined?(RubyVM::InstructionSequence)
       if code.include?("@@keyboard") && code.include?("@@old_keyboard")
         code = code.gsub(/(@@(?:old_)?keyboard\s*\[[^\]\r\n]+\])(?=\s*(?:>=|<=|==|!=|<|>|&))/, '(\1.getbyte(0) || 0)')
       end
+    end
+    if code.include?("def self.load_file(path, exts)") && code.include?('write_file(path + ".tmp"')
+      code = code.sub(/(def\s+self\.load_file\(path,\s*exts\)[ \t]*\r?\n)/) { $1 + "      return if WlDataAudio.redirect(path, exts)\n" }
     end
     if code.include?("@@")
       stack = []
