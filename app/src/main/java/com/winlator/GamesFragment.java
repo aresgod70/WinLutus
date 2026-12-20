@@ -704,6 +704,21 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
 
         if (recyclerView != null) {
             recyclerView.setAdapter(new GamesAdapter(games));
+            if (!games.isEmpty()) {
+                recyclerView.post(() -> {
+                    FragmentActivity act = getActivity();
+                    if (!isAdded() || act == null || recyclerView == null || recyclerView.getChildCount() == 0) return;
+                    if (recyclerView.isInTouchMode()) return;
+                    View cur = act.getCurrentFocus();
+                    if (cur instanceof EditText) return;
+                    if (cur == null || !cur.isShown() || cur == recyclerView || recyclerView.findContainingViewHolder(cur) == null) {
+                        View first = recyclerView.getChildAt(0);
+                        View card = first.findViewById(R.id.CardView);
+                        if (card != null && card.requestFocus()) return;
+                        first.requestFocus();
+                    }
+                });
+            }
         }
         updateSelectionBar();
         if (emptyTextView != null) {

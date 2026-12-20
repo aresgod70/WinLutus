@@ -428,10 +428,12 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             return true;
         }
 
-        // L1 / R1 cycle between main sections (Games / File Manager / Containers / Settings).
-        if (keyCode == KeyEvent.KEYCODE_BUTTON_L1 || keyCode == KeyEvent.KEYCODE_BUTTON_R1) {
+        // L1 / R1 and PageUp / PageDown cycle between main sections (Games / File Manager / Containers / Settings).
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_L1 || keyCode == KeyEvent.KEYCODE_BUTTON_R1
+                || keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_PAGE_DOWN) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                cycleMainTab(keyCode == KeyEvent.KEYCODE_BUTTON_R1 ? 1 : -1);
+                boolean forward = (keyCode == KeyEvent.KEYCODE_BUTTON_R1 || keyCode == KeyEvent.KEYCODE_PAGE_DOWN);
+                cycleMainTab(forward ? 1 : -1);
             }
             return true;
         }
@@ -481,7 +483,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
         // Map gamepad A to DPAD_CENTER so cards, rows, drawer items, and controls activate cleanly.
         if (keyCode == KeyEvent.KEYCODE_BUTTON_A) {
-            if (focused == null) {
+            if (needsFocusRecovery(focused)) {
                 if (action == KeyEvent.ACTION_DOWN) ensureInitialFocus();
                 return true;
             }
@@ -491,14 +493,32 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             return super.dispatchKeyEvent(center);
         }
 
-        // First D-pad / arrow key press establishes focus if nothing is focused yet.
+        // First D-pad / arrow key press establishes focus if nothing valid is focused yet.
         if (action == KeyEvent.ACTION_DOWN && isDirectionalKey(keyCode)) {
-            if (focused == null || !focused.isShown()) {
+            if (needsFocusRecovery(focused)) {
                 if (ensureInitialFocus()) return true;
             }
         }
 
         return super.dispatchKeyEvent(event);
+    }
+
+    private boolean needsFocusRecovery(View focused) {
+        if (focused == null || !focused.isShown()) return true;
+        boolean drawerOpen = drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START);
+        View nav = findViewById(R.id.NavigationView);
+        if (!drawerOpen && nav != null && isDescendantOf(focused, nav)) return true;
+        if (!drawerOpen && focused instanceof RecyclerView) return true;
+        return false;
+    }
+
+    private static boolean isDescendantOf(View view, View ancestor) {
+        android.view.ViewParent p = view.getParent();
+        while (p != null) {
+            if (p == ancestor) return true;
+            p = p.getParent();
+        }
+        return view == ancestor;
     }
 
     private static boolean isDirectionalKey(int keyCode) {
@@ -519,8 +539,12 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         if (nav == null) return;
         MenuItem item = nav.getMenu().findItem(MAIN_NAV_ITEMS[nextIdx]);
         if (item != null) {
+            View cur = getCurrentFocus();
+            if (cur != null) cur.clearFocus();
             nav.setCheckedItem(item.getItemId());
             onNavigationItemSelected(item);
+            View container = findViewById(R.id.FLFragmentContainer);
+            if (container != null) container.post(this::ensureInitialFocus);
         }
     }
 
@@ -540,7 +564,11 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             if (child.getVisibility() != View.VISIBLE) continue;
             if (child instanceof RecyclerView) {
                 RecyclerView rv = (RecyclerView) child;
-                if (rv.getChildCount() > 0 && rv.getChildAt(0).requestFocus()) return true;
+                if (rv.getChildCount() > 0) {
+                    View first = rv.getChildAt(0);
+                    if (first.requestFocus()) return true;
+                    if (first instanceof ViewGroup && focusFirstChild((ViewGroup) first)) return true;
+                }
             }
             if (child.isFocusable() && child.requestFocus()) return true;
             if (child instanceof ViewGroup && focusFirstChild((ViewGroup) child)) return true;
