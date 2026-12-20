@@ -1040,6 +1040,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     }
 
     private void toggleSelection(int position, NativeGameEntry game) {
+        markLastPlayedGame(game);
         String key = game.getSelectionKey();
         boolean wasSelecting = !selectedIds.isEmpty();
         if (!selectedIds.remove(key)) selectedIds.add(key);
@@ -1570,6 +1571,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     }
 
     private void showListItemMenu(View anchorView, final NativeGameEntry game) {
+        markLastPlayedGame(game);
         if (game.isWine()) {
             showShortcutMenu(anchorView, game);
             return;
