@@ -553,6 +553,9 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             NavigationView nav = findViewById(R.id.NavigationView);
             return nav != null && nav.requestFocus();
         }
+        if (currentFragment instanceof GamesFragment && ((GamesFragment) currentFragment).focusPreferredItem()) {
+            return true;
+        }
         View container = findViewById(R.id.FLFragmentContainer);
         if (!(container instanceof ViewGroup)) return false;
         return focusFirstChild((ViewGroup) container);

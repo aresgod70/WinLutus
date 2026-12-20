@@ -7,6 +7,13 @@
             <corners android:radius="14dp" />
         </shape>
     </item>
+    <item android:state_activated="true">
+        <shape android:shape="rectangle">
+            <solid android:color="#144FC3F7" />
+            <stroke android:width="2dp" android:color="#CC4FC3F7" />
+            <corners android:radius="14dp" />
+        </shape>
+    </item>
     <item android:state_pressed="true">
         <shape android:shape="rectangle">
             <solid android:color="#24FFFFFF" />

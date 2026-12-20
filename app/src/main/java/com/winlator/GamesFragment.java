@@ -132,6 +132,8 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     private static final int MISSING_ONLY = 2;
     private int missingFilterMode = MISSING_SHOW;
     private boolean hideCovers = false;
+    private static final String PREF_LAST_PLAYED_GAME = "games_last_played_key";
+    private String lastPlayedKey = "";
     /** Bumped by every refreshContent() so a slower earlier load never overwrites a newer one. */
     private int loadGeneration = 0;
 
@@ -472,6 +474,14 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     }
 
     @Override
+    public void onResume() {
+        super.onResume();
+        if (recyclerView != null && !games.isEmpty() && !recyclerView.isInTouchMode()) {
+            recyclerView.post(this::focusPreferredItem);
+        }
+    }
+
+    @Override
     public void onDestroy() {
         super.onDestroy();
         iconLoader.shutdownNow();
@@ -502,6 +512,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         }
         viewStyle = ViewStyle.valueOf(preferences.getString("html5_games_view_style", "GRID"));
         hideCovers = preferences.getBoolean("games_hide_covers", false);
+        lastPlayedKey = preferences.getString(PREF_LAST_PLAYED_GAME, "");
         selectedEngineFilter = preferences.getString("html5_games_engine_filter", "");
         if (preferences.contains("html5_games_missing_mode")) {
             missingFilterMode = preferences.getInt("html5_games_missing_mode", MISSING_SHOW);
@@ -705,6 +716,10 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         if (recyclerView != null) {
             recyclerView.setAdapter(new GamesAdapter(games));
             if (!games.isEmpty()) {
+                final int lastPos = findLastPlayedPosition();
+                if (lastPos > 0) {
+                    recyclerView.scrollToPosition(lastPos);
+                }
                 recyclerView.post(() -> {
                     FragmentActivity act = getActivity();
                     if (!isAdded() || act == null || recyclerView == null || recyclerView.getChildCount() == 0) return;
@@ -712,10 +727,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                     View cur = act.getCurrentFocus();
                     if (cur instanceof EditText) return;
                     if (cur == null || !cur.isShown() || cur == recyclerView || recyclerView.findContainingViewHolder(cur) == null) {
-                        View first = recyclerView.getChildAt(0);
-                        View card = first.findViewById(R.id.CardView);
-                        if (card != null && card.requestFocus()) return;
-                        first.requestFocus();
+                        focusPreferredItem();
                     }
                 });
             }
@@ -1466,8 +1478,56 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), MainActivity.OPEN_FILE_REQUEST_CODE);
     }
 
+    private void markLastPlayedGame(NativeGameEntry game) {
+        if (game == null || game.isFolder()) return;
+        String key = game.getSelectionKey();
+        if (key == null || key.isEmpty()) return;
+        if (key.equals(lastPlayedKey)) return;
+        lastPlayedKey = key;
+        if (preferences != null) {
+            preferences.edit().putString(PREF_LAST_PLAYED_GAME, key).apply();
+        }
+        if (recyclerView != null && recyclerView.getAdapter() != null) {
+            recyclerView.getAdapter().notifyDataSetChanged();
+        }
+    }
+
+    private int findLastPlayedPosition() {
+        if (lastPlayedKey == null || lastPlayedKey.isEmpty()) return -1;
+        for (int i = 0; i < games.size(); i++) {
+            if (lastPlayedKey.equals(games.get(i).getSelectionKey())) return i;
+        }
+        return -1;
+    }
+
+    /** Focuses the last-played game card if present, otherwise the first visible game card. */
+    public boolean focusPreferredItem() {
+        if (recyclerView == null || games.isEmpty()) return false;
+        int targetPos = findLastPlayedPosition();
+        if (targetPos < 0) targetPos = 0;
+        RecyclerView.ViewHolder vh = recyclerView.findViewHolderForAdapterPosition(targetPos);
+        if (vh != null) {
+            View card = vh.itemView.findViewById(R.id.CardView);
+            if (card != null && card.requestFocus()) return true;
+            return vh.itemView.requestFocus();
+        }
+        final int scrollPos = targetPos;
+        recyclerView.scrollToPosition(scrollPos);
+        recyclerView.post(() -> {
+            if (!isAdded() || recyclerView == null) return;
+            RecyclerView.ViewHolder holder = recyclerView.findViewHolderForAdapterPosition(scrollPos);
+            if (holder != null) {
+                View card = holder.itemView.findViewById(R.id.CardView);
+                if (card != null) card.requestFocus();
+                else holder.itemView.requestFocus();
+            }
+        });
+        return true;
+    }
+
     private void runGame(NativeGameEntry game) {
         if (game.isWine()) {
+            if (!game.isFolder()) markLastPlayedGame(game);
             runShortcut(game);
             return;
         }
@@ -1475,6 +1535,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             AppUtils.showToast(getContext(), R.string.html5_game_not_found);
             return;
         }
+        markLastPlayedGame(game);
         if (game.isMkxp()) {
             startActivityForResult(MkxpGameActivity.createIntent(getContext(), game.mkxpGame), REQUEST_MKXP_GAME);
         }
@@ -2500,6 +2561,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             }
 
             if (holder.cardView != null) {
+                holder.cardView.setActivated(selectionKey.equals(lastPlayedKey));
                 holder.cardView.setOnClickListener((v) -> {
                     int pos = holder.getBindingAdapterPosition();
                     if (pos == RecyclerView.NO_POSITION) return;
