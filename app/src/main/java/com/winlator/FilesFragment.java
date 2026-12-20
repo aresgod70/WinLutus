@@ -1403,27 +1403,111 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         return -1;
     }
 
+    private int getGridSpanCount() {
+        if (recyclerView != null && recyclerView.getLayoutManager() instanceof androidx.recyclerview.widget.GridLayoutManager) {
+            return Math.max(1, ((androidx.recyclerview.widget.GridLayoutManager) recyclerView.getLayoutManager()).getSpanCount());
+        }
+        return 1;
+    }
+
+    public boolean navigateByKey(int keyCode) {
+        if (recyclerView == null || entries == null || entries.isEmpty()) return false;
+        int count = entries.size();
+        int cur = findActiveEntryPosition();
+        int span = getGridSpanCount();
+        int next;
+        if (cur < 0) {
+            next = keyCode == android.view.KeyEvent.KEYCODE_MOVE_END ? count - 1 : 0;
+        }
+        else {
+            switch (keyCode) {
+                case android.view.KeyEvent.KEYCODE_DPAD_LEFT:
+                    next = Math.max(0, cur - 1);
+                    break;
+                case android.view.KeyEvent.KEYCODE_DPAD_RIGHT:
+                    next = Math.min(count - 1, cur + 1);
+                    break;
+                case android.view.KeyEvent.KEYCODE_DPAD_UP:
+                    next = Math.max(0, cur - span);
+                    break;
+                case android.view.KeyEvent.KEYCODE_DPAD_DOWN:
+                    next = Math.min(count - 1, cur + span);
+                    break;
+                case android.view.KeyEvent.KEYCODE_MOVE_HOME:
+                    next = 0;
+                    break;
+                case android.view.KeyEvent.KEYCODE_MOVE_END:
+                    next = count - 1;
+                    break;
+                default:
+                    return false;
+            }
+        }
+        markActiveEntry(entries.get(next));
+        scrollToAndHighlight(next);
+        return true;
+    }
+
+    private void scrollToAndHighlight(final int pos) {
+        if (recyclerView == null || entries == null || pos < 0 || pos >= entries.size()) return;
+        RecyclerView.ViewHolder vh = recyclerView.findViewHolderForAdapterPosition(pos);
+        if (vh != null) {
+            View item = vh.itemView.findViewById(R.id.item_select);
+            View target = item != null ? item : vh.itemView;
+            target.setActivated(true);
+            if (!recyclerView.isInTouchMode()) target.requestFocus();
+            if (vh.itemView.getTop() < 0 || vh.itemView.getBottom() > recyclerView.getHeight()) {
+                recyclerView.scrollToPosition(pos);
+            }
+            return;
+        }
+        recyclerView.scrollToPosition(pos);
+        recyclerView.post(() -> {
+            if (!isAdded() || recyclerView == null) return;
+            RecyclerView.ViewHolder holder = recyclerView.findViewHolderForAdapterPosition(pos);
+            if (holder != null) {
+                View item = holder.itemView.findViewById(R.id.item_select);
+                View target = item != null ? item : holder.itemView;
+                target.setActivated(true);
+                if (!recyclerView.isInTouchMode()) target.requestFocus();
+            }
+        });
+    }
+
+    public boolean activateHighlightedItem() {
+        if (entries == null || entries.isEmpty()) return false;
+        int pos = findActiveEntryPosition();
+        if (pos < 0) {
+            markActiveEntry(entries.get(0));
+            scrollToAndHighlight(0);
+            return true;
+        }
+        Entry e = entries.get(pos);
+        if (!selectedKeys.isEmpty() && isSelectable(e)) toggleSelection(e);
+        else open(e);
+        return true;
+    }
+
+    public boolean openMenuForHighlightedItem() {
+        if (recyclerView == null || entries == null || entries.isEmpty()) return false;
+        int pos = findActiveEntryPosition();
+        if (pos < 0) pos = 0;
+        Entry e = entries.get(pos);
+        RecyclerView.ViewHolder vh = recyclerView.findViewHolderForAdapterPosition(pos);
+        View anchor = vh != null ? vh.itemView : recyclerView;
+        if (isSelectable(e)) toggleSelection(e);
+        else showItemMenu(anchor, e);
+        return true;
+    }
+
     public boolean focusPreferredItem() {
         if (recyclerView == null || entries == null || entries.isEmpty()) return false;
         int targetPos = findActiveEntryPosition();
-        if (targetPos < 0) targetPos = 0;
-        RecyclerView.ViewHolder vh = recyclerView.findViewHolderForAdapterPosition(targetPos);
-        if (vh != null) {
-            View item = vh.itemView.findViewById(R.id.item_select);
-            if (item != null && item.requestFocusFromTouch()) return true;
-            return vh.itemView.requestFocusFromTouch();
+        if (targetPos < 0) {
+            targetPos = 0;
+            markActiveEntry(entries.get(0));
         }
-        final int scrollPos = targetPos;
-        recyclerView.scrollToPosition(scrollPos);
-        recyclerView.post(() -> {
-            if (!isAdded() || recyclerView == null) return;
-            RecyclerView.ViewHolder holder = recyclerView.findViewHolderForAdapterPosition(scrollPos);
-            if (holder != null) {
-                View item = holder.itemView.findViewById(R.id.item_select);
-                if (item != null) item.requestFocusFromTouch();
-                else holder.itemView.requestFocusFromTouch();
-            }
-        });
+        scrollToAndHighlight(targetPos);
         return true;
     }
 

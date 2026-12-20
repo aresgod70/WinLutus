@@ -370,10 +370,8 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
         int source = ev.getSource();
-        if (((source & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
-                || (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
-                || (source & InputDevice.SOURCE_CLASS_JOYSTICK) != 0)
-                && ev.getAction() == MotionEvent.ACTION_MOVE) {
+        if ((source & InputDevice.SOURCE_CLASS_POINTER) == 0
+                && ev.getActionMasked() == MotionEvent.ACTION_MOVE) {
             float hx = ev.getAxisValue(MotionEvent.AXIS_HAT_X);
             float hy = ev.getAxisValue(MotionEvent.AXIS_HAT_Y);
             float lx = ev.getAxisValue(MotionEvent.AXIS_X);
@@ -466,50 +464,68 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             return super.dispatchKeyEvent(event);
         }
 
-        // Y / Menu opens the context menu (long-click) on the focused item.
+        boolean drawerOpen = drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START);
+
+        // Y / Menu opens the context menu on the currently highlighted/focused item.
         if (keyCode == KeyEvent.KEYCODE_BUTTON_Y || keyCode == KeyEvent.KEYCODE_MENU) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                if (focused != null && focused.performLongClick()) return true;
-            }
-            return true;
-        }
-
-        // X toggles multi-selection on the focused item in GamesFragment.
-        if (keyCode == KeyEvent.KEYCODE_BUTTON_X) {
-            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                if (currentFragment instanceof GamesFragment && focused != null) {
-                    if (((GamesFragment) currentFragment).toggleSelectionForView(focused)) return true;
+                if (!drawerOpen && currentFragment instanceof GamesFragment && ((GamesFragment) currentFragment).openMenuForHighlightedItem()) {
+                    return true;
+                }
+                if (!drawerOpen && currentFragment instanceof FilesFragment && ((FilesFragment) currentFragment).openMenuForHighlightedItem()) {
+                    return true;
                 }
                 if (focused != null && focused.performLongClick()) return true;
             }
             return true;
         }
 
-        // Map gamepad A to DPAD_CENTER so cards, rows, drawer items, and controls activate cleanly.
-        if (keyCode == KeyEvent.KEYCODE_BUTTON_A) {
-            if (needsFocusRecovery(focused)) {
-                if (action == KeyEvent.ACTION_DOWN) ensureInitialFocus();
+        // X toggles multi-selection on the highlighted item in GamesFragment.
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_X) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                if (!drawerOpen && currentFragment instanceof GamesFragment && ((GamesFragment) currentFragment).toggleSelectionForHighlightedItem()) {
+                    return true;
+                }
+                if (focused != null && focused.performLongClick()) return true;
+            }
+            return true;
+        }
+
+        // Direct grid/list navigation in Games and File Manager (works identically for D-pad, stick, arrows, Home, End in any mode).
+        if (!drawerOpen && (isDirectionalKey(keyCode) || keyCode == KeyEvent.KEYCODE_MOVE_HOME || keyCode == KeyEvent.KEYCODE_MOVE_END)) {
+            if (currentFragment instanceof GamesFragment) {
+                if (action == KeyEvent.ACTION_DOWN) ((GamesFragment) currentFragment).navigateByKey(keyCode);
                 return true;
             }
+            if (currentFragment instanceof FilesFragment) {
+                if (action == KeyEvent.ACTION_DOWN) ((FilesFragment) currentFragment).navigateByKey(keyCode);
+                return true;
+            }
+        }
+
+        // Activate highlighted item on A / Enter / Dpad-Center in Games and File Manager.
+        if (!drawerOpen && (keyCode == KeyEvent.KEYCODE_BUTTON_A || keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+            if (currentFragment instanceof GamesFragment) {
+                if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    ((GamesFragment) currentFragment).activateHighlightedItem();
+                }
+                return true;
+            }
+            if (currentFragment instanceof FilesFragment) {
+                if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                    ((FilesFragment) currentFragment).activateHighlightedItem();
+                }
+                return true;
+            }
+        }
+
+        // Map gamepad A to DPAD_CENTER for drawer, containers, and settings.
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_A) {
             KeyEvent center = new KeyEvent(event.getDownTime(), event.getEventTime(), action,
                 KeyEvent.KEYCODE_DPAD_CENTER, event.getRepeatCount(), event.getMetaState(),
                 event.getDeviceId(), event.getScanCode(), event.getFlags(), event.getSource());
             return super.dispatchKeyEvent(center);
-        }
-
-        // First D-pad / arrow key press establishes focus if nothing valid is focused yet.
-        // If an item is already highlighted from a click/exit (Windows Explorer style),
-        // focus it and immediately step in the pressed direction.
-        if (action == KeyEvent.ACTION_DOWN && isDirectionalKey(keyCode)) {
-            if (needsFocusRecovery(focused)) {
-                boolean hadAnchor = hasActiveAnchorInCurrentFragment();
-                if (ensureInitialFocus()) {
-                    if (hadAnchor && getCurrentFocus() != null) {
-                        return super.dispatchKeyEvent(event);
-                    }
-                    return true;
-                }
-            }
         }
 
         return super.dispatchKeyEvent(event);

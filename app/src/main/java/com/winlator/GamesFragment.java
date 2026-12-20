@@ -1484,12 +1484,12 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     }
 
     private void markLastPlayedGame(NativeGameEntry game, boolean persist) {
-        if (game == null || game.isFolder()) return;
+        if (game == null) return;
         String key = game.getSelectionKey();
         if (key == null || key.isEmpty()) return;
         boolean changed = !key.equals(lastPlayedKey);
         lastPlayedKey = key;
-        if (persist && preferences != null) {
+        if (persist && !game.isFolder() && preferences != null) {
             preferences.edit().putString(PREF_LAST_PLAYED_GAME, key).apply();
         }
         if (changed && recyclerView != null) {
@@ -1517,28 +1517,126 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         return findLastPlayedPosition() >= 0;
     }
 
+    private int getGridSpanCount() {
+        if (recyclerView != null && recyclerView.getLayoutManager() instanceof androidx.recyclerview.widget.GridLayoutManager) {
+            return Math.max(1, ((androidx.recyclerview.widget.GridLayoutManager) recyclerView.getLayoutManager()).getSpanCount());
+        }
+        return 1;
+    }
+
+    /** Moves the active game highlight directly via D-pad, stick, arrows, Home, or End. */
+    public boolean navigateByKey(int keyCode) {
+        if (recyclerView == null || games.isEmpty()) return false;
+        int count = games.size();
+        int cur = findLastPlayedPosition();
+        int span = getGridSpanCount();
+        int next;
+        if (cur < 0) {
+            next = keyCode == android.view.KeyEvent.KEYCODE_MOVE_END ? count - 1 : 0;
+        }
+        else {
+            switch (keyCode) {
+                case android.view.KeyEvent.KEYCODE_DPAD_LEFT:
+                    next = Math.max(0, cur - 1);
+                    break;
+                case android.view.KeyEvent.KEYCODE_DPAD_RIGHT:
+                    next = Math.min(count - 1, cur + 1);
+                    break;
+                case android.view.KeyEvent.KEYCODE_DPAD_UP:
+                    next = Math.max(0, cur - span);
+                    break;
+                case android.view.KeyEvent.KEYCODE_DPAD_DOWN:
+                    next = Math.min(count - 1, cur + span);
+                    break;
+                case android.view.KeyEvent.KEYCODE_MOVE_HOME:
+                    next = 0;
+                    break;
+                case android.view.KeyEvent.KEYCODE_MOVE_END:
+                    next = count - 1;
+                    break;
+                default:
+                    return false;
+            }
+        }
+        markLastPlayedGame(games.get(next), false);
+        scrollToAndHighlight(next);
+        return true;
+    }
+
+    private void scrollToAndHighlight(final int pos) {
+        if (recyclerView == null || pos < 0 || pos >= games.size()) return;
+        RecyclerView.ViewHolder vh = recyclerView.findViewHolderForAdapterPosition(pos);
+        if (vh != null) {
+            View card = vh.itemView.findViewById(R.id.CardView);
+            if (card != null) {
+                card.setActivated(true);
+                if (!recyclerView.isInTouchMode()) card.requestFocus();
+            }
+            // Ensure the item is fully visible if partially clipped at top/bottom.
+            if (vh.itemView.getTop() < 0 || vh.itemView.getBottom() > recyclerView.getHeight()) {
+                recyclerView.scrollToPosition(pos);
+            }
+            return;
+        }
+        recyclerView.scrollToPosition(pos);
+        recyclerView.post(() -> {
+            if (!isAdded() || recyclerView == null) return;
+            RecyclerView.ViewHolder holder = recyclerView.findViewHolderForAdapterPosition(pos);
+            if (holder != null) {
+                View card = holder.itemView.findViewById(R.id.CardView);
+                if (card != null) {
+                    card.setActivated(true);
+                    if (!recyclerView.isInTouchMode()) card.requestFocus();
+                }
+            }
+        });
+    }
+
+    /** Launches (or toggles selection on) the currently highlighted game. */
+    public boolean activateHighlightedItem() {
+        if (games.isEmpty()) return false;
+        int pos = findLastPlayedPosition();
+        if (pos < 0) {
+            markLastPlayedGame(games.get(0), false);
+            scrollToAndHighlight(0);
+            return true;
+        }
+        if (!selectedIds.isEmpty()) toggleSelection(pos, games.get(pos));
+        else runGame(games.get(pos));
+        return true;
+    }
+
+    /** Opens the 3-dot context menu for the currently highlighted game. */
+    public boolean openMenuForHighlightedItem() {
+        if (recyclerView == null || games.isEmpty()) return false;
+        int pos = findLastPlayedPosition();
+        if (pos < 0) pos = 0;
+        RecyclerView.ViewHolder vh = recyclerView.findViewHolderForAdapterPosition(pos);
+        View anchor = vh != null ? vh.itemView.findViewById(R.id.BTMenu) : null;
+        if (anchor == null && vh != null) anchor = vh.itemView;
+        if (anchor == null) anchor = recyclerView;
+        showListItemMenu(anchor, games.get(pos));
+        return true;
+    }
+
+    /** Toggles multi-select for the currently highlighted game. */
+    public boolean toggleSelectionForHighlightedItem() {
+        if (games.isEmpty()) return false;
+        int pos = findLastPlayedPosition();
+        if (pos < 0) pos = 0;
+        toggleSelection(pos, games.get(pos));
+        return true;
+    }
+
     /** Focuses the last-played game card if present, otherwise the first visible game card. */
     public boolean focusPreferredItem() {
         if (recyclerView == null || games.isEmpty()) return false;
         int targetPos = findLastPlayedPosition();
-        if (targetPos < 0) targetPos = 0;
-        RecyclerView.ViewHolder vh = recyclerView.findViewHolderForAdapterPosition(targetPos);
-        if (vh != null) {
-            View card = vh.itemView.findViewById(R.id.CardView);
-            if (card != null && card.requestFocusFromTouch()) return true;
-            return vh.itemView.requestFocusFromTouch();
+        if (targetPos < 0) {
+            targetPos = 0;
+            markLastPlayedGame(games.get(0), false);
         }
-        final int scrollPos = targetPos;
-        recyclerView.scrollToPosition(scrollPos);
-        recyclerView.post(() -> {
-            if (!isAdded() || recyclerView == null) return;
-            RecyclerView.ViewHolder holder = recyclerView.findViewHolderForAdapterPosition(scrollPos);
-            if (holder != null) {
-                View card = holder.itemView.findViewById(R.id.CardView);
-                if (card != null) card.requestFocusFromTouch();
-                else holder.itemView.requestFocusFromTouch();
-            }
-        });
+        scrollToAndHighlight(targetPos);
         return true;
     }
 
