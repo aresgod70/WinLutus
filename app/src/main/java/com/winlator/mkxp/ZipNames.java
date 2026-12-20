@@ -202,9 +202,10 @@ final class ZipNames {
         if ((flags & 0x800) != 0) {
             return decodeUtf8(rawName);
         }
-        String utf8 = decodeUtf8(rawName);
-        if (utf8 != null) return utf8;
-        return unicodePathName(extra, rawName);
+        // the Unicode Path field first: a Shift-JIS name can also be valid UTF-8 by chance
+        String unicode = unicodePathName(extra, rawName);
+        if (unicode != null) return unicode;
+        return decodeUtf8(rawName);
     }
 
     private static String decodeUtf8(byte[] raw) {

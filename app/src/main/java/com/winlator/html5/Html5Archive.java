@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.zip.CRC32;
 import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
 
@@ -251,8 +252,13 @@ public class Html5Archive {
                 // names written by Windows tools are often UTF-8 without the flag, or Shift-JIS on
                 // Japanese Windows
                 if (charset == cp437 && !isAscii(central, position + 46, nameLength)) {
-                    Charset guess = isUtf8(central, position + 46, nameLength) ? StandardCharsets.UTF_8 : SHIFT_JIS;
-                    name = new String(central, position + 46, nameLength, guess).replace('\\', '/');
+                    // the Unicode Path field first: a Shift-JIS name can also be valid UTF-8 by chance
+                    String unicode = unicodePathName(central, position + 46, nameLength, position + 46 + nameLength, extraLength);
+                    if (unicode != null) name = unicode.replace('\\', '/');
+                    else {
+                        Charset guess = isUtf8(central, position + 46, nameLength) ? StandardCharsets.UTF_8 : SHIFT_JIS;
+                        name = new String(central, position + 46, nameLength, guess).replace('\\', '/');
+                    }
                 }
                 position += 46 + nameLength + extraLength + commentLength;
 
@@ -443,6 +449,24 @@ public class Html5Archive {
         catch (CharacterCodingException e) {
             return false;
         }
+    }
+
+    /** Info-ZIP Unicode Path field (0x7075): version 1, CRC-32 of the stored name, UTF-8 name. */
+    private static String unicodePathName(byte[] data, int nameOffset, int nameLength, int extraOffset, int extraLength) {
+        int pos = extraOffset, end = extraOffset + extraLength;
+        while (pos + 4 <= end) {
+            int id = getShort(data, pos), length = getShort(data, pos + 2);
+            if (pos + 4 + length > end) break;
+            if (id == 0x7075 && length > 5 && data[pos + 4] == 1) {
+                CRC32 crc = new CRC32();
+                crc.update(data, nameOffset, nameLength);
+                if ((getInt(data, pos + 5) & 0xffffffffL) != crc.getValue()) return null;
+                if (!isUtf8(data, pos + 9, length - 5)) return null;
+                return new String(data, pos + 9, length - 5, StandardCharsets.UTF_8);
+            }
+            pos += 4 + length;
+        }
+        return null;
     }
 
     private static long getLong(byte[] data, int offset) {
