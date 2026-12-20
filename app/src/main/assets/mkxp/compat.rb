@@ -1033,6 +1033,30 @@ module WlZipFs
     StringIO.new(data, "r")
   end
 
+  # A file written into a folder that exists only in the zip (Save/,
+  # Audio/SE/): create that folder on disk first. Games check it with
+  # File.exist?, which sees the zip, and skip their own mkdir.
+  def self.prepare_write(name, mode = nil, opts = {})
+    return unless enabled?
+    m = mode.nil? ? (opts[:mode] || "r") : mode
+    writes = m.is_a?(Integer) ? (m & (File::WRONLY | File::RDWR | File::CREAT)) != 0 : m.to_s =~ /[wa+]/
+    return unless writes
+    real = name.respond_to?(:to_path) ? name.to_path : name
+    return unless real.is_a?(String)
+    dir = real.tr("\\", "/").sub(%r{/+[^/]*\z}, "")
+    return if dir == real.tr("\\", "/") || dir.empty? || File.__wl_real_directory?(dir)
+    return unless dir?(dir)
+    path = dir.start_with?("/") ? "/" : ""
+    dir.split("/").each do |part|
+      next if part.empty? || part == "."
+      path = path.empty? || path == "/" ? path + part : path + "/" + part
+      Dir.mkdir(path) unless File.__wl_real_directory?(path)
+    end
+    note("created folder from zip: #{dir}")
+  rescue StandardError => e
+    note("could not create #{dir}: #{e.class}: #{e.message}")
+  end
+
   # a few log lines for files a game could not find
   def self.note(msg)
     @notes = (@notes || 0) + 1
@@ -1127,9 +1151,20 @@ class << File
     s && s > 0 ? s : nil
   end
 
+  def write(name, *args, **opts)
+    WlZipFs.prepare_write(name, opts[:mode] || "w", opts)
+    super
+  end
+
+  def binwrite(name, *args, **opts)
+    WlZipFs.prepare_write(name, opts[:mode] || "wb", opts)
+    super
+  end
+
   def open(name, mode = nil, *rest, **opts, &block)
     io = WlZipFs.open_io(name, mode, opts)
     return WlZipFs.with_io(io, &block) if io
+    WlZipFs.prepare_write(name, mode, opts)
     args = mode.nil? ? [name] : [name, mode]
     __wl_real_open(*args, *rest, **opts, &block)
   end
@@ -1291,6 +1326,18 @@ module Kernel
     private m
   end
 end
+# save_data writes through the engine: give it the folder as well
+module Kernel
+  unless private_method_defined?(:__wl_save_data) || method_defined?(:__wl_save_data)
+    alias_method :__wl_save_data, :save_data
+    def save_data(obj, name, *rest)
+      WlZipFs.prepare_write(name, "wb")
+      __wl_save_data(obj, name, *rest)
+    end
+    module_function :save_data
+  end
+end
+
 # Launchers that run bundled games chdir into the game's folder and load it
 # from there. The engine reads files relative to the current folder, but its
 # file list cache still holds the old folder, so rebuild it on every change.
