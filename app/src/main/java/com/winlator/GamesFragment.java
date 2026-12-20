@@ -1501,6 +1501,10 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         return -1;
     }
 
+    public boolean hasActiveAnchor() {
+        return findLastPlayedPosition() >= 0;
+    }
+
     /** Focuses the last-played game card if present, otherwise the first visible game card. */
     public boolean focusPreferredItem() {
         if (recyclerView == null || games.isEmpty()) return false;

@@ -494,9 +494,17 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         }
 
         // First D-pad / arrow key press establishes focus if nothing valid is focused yet.
+        // If an item is already highlighted from a click/exit (Windows Explorer style),
+        // focus it and immediately step in the pressed direction.
         if (action == KeyEvent.ACTION_DOWN && isDirectionalKey(keyCode)) {
             if (needsFocusRecovery(focused)) {
-                if (ensureInitialFocus()) return true;
+                boolean hadAnchor = hasActiveAnchorInCurrentFragment();
+                if (ensureInitialFocus()) {
+                    if (hadAnchor && getCurrentFocus() != null) {
+                        return super.dispatchKeyEvent(event);
+                    }
+                    return true;
+                }
             }
         }
 
@@ -548,12 +556,22 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         }
     }
 
+    private boolean hasActiveAnchorInCurrentFragment() {
+        if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) return false;
+        if (currentFragment instanceof GamesFragment) return ((GamesFragment) currentFragment).hasActiveAnchor();
+        if (currentFragment instanceof FilesFragment) return ((FilesFragment) currentFragment).hasActiveAnchor();
+        return false;
+    }
+
     private boolean ensureInitialFocus() {
         if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
             NavigationView nav = findViewById(R.id.NavigationView);
             return nav != null && nav.requestFocus();
         }
         if (currentFragment instanceof GamesFragment && ((GamesFragment) currentFragment).focusPreferredItem()) {
+            return true;
+        }
+        if (currentFragment instanceof FilesFragment && ((FilesFragment) currentFragment).focusPreferredItem()) {
             return true;
         }
         View container = findViewById(R.id.FLFragmentContainer);

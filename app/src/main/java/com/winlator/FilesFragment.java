@@ -236,6 +236,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private volatile int loadGeneration;
     private final java.util.HashMap<String, android.os.Parcelable> folderScrollStates = new java.util.HashMap<>();
     private String pendingScrollToKey;
+    private String activeEntryKey;
 
     /** Cancels a running copy/move/delete. */
     private static final class CopyTask {
@@ -1327,13 +1328,22 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private void restoreOrScrollToExitedFolder(Entry location, List<Entry> list) {
         String targetKey = pendingScrollToKey;
         pendingScrollToKey = null;
-        if (targetKey == null || recyclerView == null) return;
+        if (targetKey != null) activeEntryKey = targetKey;
+        if (targetKey == null || recyclerView == null) {
+            if (recyclerView != null && !list.isEmpty() && !recyclerView.isInTouchMode()) {
+                recyclerView.post(this::focusPreferredItem);
+            }
+            return;
+        }
         RecyclerView.LayoutManager lm = recyclerView.getLayoutManager();
         if (lm == null) return;
 
         android.os.Parcelable savedState = folderScrollStates.remove(locationScrollKey(location));
         if (savedState != null) {
             lm.onRestoreInstanceState(savedState);
+            if (!recyclerView.isInTouchMode()) {
+                recyclerView.post(this::focusPreferredItem);
+            }
             return;
         }
 
@@ -1356,7 +1366,56 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             else if (curLm != null) {
                 curLm.scrollToPosition(idx);
             }
+            if (!recyclerView.isInTouchMode()) {
+                recyclerView.post(this::focusPreferredItem);
+            }
         });
+    }
+
+    private void markActiveEntry(Entry entry) {
+        if (entry == null) return;
+        String key = entry.key();
+        if (key == null || key.equals(activeEntryKey)) return;
+        activeEntryKey = key;
+        if (recyclerView != null && recyclerView.getAdapter() != null) {
+            recyclerView.getAdapter().notifyDataSetChanged();
+        }
+    }
+
+    public boolean hasActiveAnchor() {
+        return findActiveEntryPosition() >= 0;
+    }
+
+    private int findActiveEntryPosition() {
+        if (activeEntryKey == null || activeEntryKey.isEmpty() || entries == null) return -1;
+        for (int i = 0; i < entries.size(); i++) {
+            if (activeEntryKey.equals(entries.get(i).key())) return i;
+        }
+        return -1;
+    }
+
+    public boolean focusPreferredItem() {
+        if (recyclerView == null || entries == null || entries.isEmpty()) return false;
+        int targetPos = findActiveEntryPosition();
+        if (targetPos < 0) targetPos = 0;
+        RecyclerView.ViewHolder vh = recyclerView.findViewHolderForAdapterPosition(targetPos);
+        if (vh != null) {
+            View item = vh.itemView.findViewById(R.id.item_select);
+            if (item != null && item.requestFocus()) return true;
+            return vh.itemView.requestFocus();
+        }
+        final int scrollPos = targetPos;
+        recyclerView.scrollToPosition(scrollPos);
+        recyclerView.post(() -> {
+            if (!isAdded() || recyclerView == null) return;
+            RecyclerView.ViewHolder holder = recyclerView.findViewHolderForAdapterPosition(scrollPos);
+            if (holder != null) {
+                View item = holder.itemView.findViewById(R.id.item_select);
+                if (item != null) item.requestFocus();
+                else holder.itemView.requestFocus();
+            }
+        });
+        return true;
     }
 
     private void goToDepth(int depth) {
@@ -3598,6 +3657,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 int pos = holder.getBindingAdapterPosition();
                 if (pos == RecyclerView.NO_POSITION) return;
                 Entry e = data.get(pos);
+                markActiveEntry(e);
                 if (!selectedKeys.isEmpty() && isSelectable(e)) toggleSelection(e);
                 else open(e);
             };
@@ -3605,11 +3665,13 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 int pos = holder.getBindingAdapterPosition();
                 if (pos == RecyclerView.NO_POSITION) return true;
                 Entry e = data.get(pos);
+                markActiveEntry(e);
                 if (isSelectable(e)) toggleSelection(e);
                 else showItemMenu(holder.title, e);
                 return true;
             };
             View target = holder.item != null ? holder.item : holder.itemView;
+            target.setActivated(entry.key().equals(activeEntryKey));
             target.setOnClickListener(click);
             target.setOnLongClickListener(longClick);
             // Tapping the icon selects (and so starts selection mode) instead of opening.
@@ -3617,6 +3679,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 int pos = holder.getBindingAdapterPosition();
                 if (pos == RecyclerView.NO_POSITION) return;
                 Entry e = data.get(pos);
+                markActiveEntry(e);
                 if (isSelectable(e)) toggleSelection(e);
                 else open(e);
             });
