@@ -970,8 +970,21 @@
         return [seconds, nanos];
     };
     process.memoryUsage = function () { return {rss: 0, heapTotal: 0, heapUsed: 0, external: 0}; };
-    process.stdout = {write: function (s) { console.log(s); }};
-    process.stderr = {write: function (s) { console.error(s); }};
+    process.stdout = {write: function (s) { console.log(s); return true; }, fd: 1, isTTY: false, columns: 80, on: function () { return this; }};
+    process.stderr = {write: function (s) { console.error(s); return true; }, fd: 2, isTTY: false, columns: 80, on: function () { return this; }};
+    process.stdin = {fd: 0, isTTY: false, on: function () { return this; }, resume: function () { return this; }, pause: function () { return this; }, setEncoding: function () { return this; }};
+    process.title = "nw";
+    process.execArgv = [];
+    process.exitCode = undefined;
+    process.browser = false;
+    process.emitWarning = function (warning) { console.warn("Warning: " + (warning && warning.message || warning)); };
+    process.umask = function () { return 18; };
+    process.getuid = process.getgid = function () { return 1000; };
+    process.chdir = function () {};
+    process.uptime = function () { return performance.now() / 1000; };
+    process.binding = function (name) { throw new Error("No such module: " + name); };
+    process.config = {variables: {}};
+    process.release = {name: "node"};
 
     /* ---------- nw ---------- */
 
@@ -1024,17 +1037,122 @@
     }
     catch (e) {}
 
+    /* ---------- util ---------- */
+
+    function inspect(value, options) {
+        var seen = [];
+        var depth = options && typeof options.depth === "number" ? options.depth : 2;
+        function show(v, level) {
+            if (v && typeof v[inspect.custom] === "function") return String(v[inspect.custom](level, options || {}));
+            if (typeof v === "string") return level ? JSON.stringify(v) : v;
+            if (typeof v === "function") return "[Function: " + (v.name || "anonymous") + "]";
+            if (typeof v === "symbol" || typeof v === "bigint") return v.toString();
+            if (v === null || typeof v !== "object") return String(v);
+            if (v instanceof Error) return v.stack || String(v);
+            if (v instanceof Date) return v.toISOString();
+            if (v instanceof RegExp) return String(v);
+            if (seen.indexOf(v) >= 0) return "[Circular]";
+            if (level > depth) return Array.isArray(v) ? "[Array]" : "[Object]";
+            seen.push(v);
+            var out;
+            if (Array.isArray(v)) out = "[ " + v.map(function (x) { return show(x, level + 1); }).join(", ") + " ]";
+            else out = "{ " + Object.keys(v).map(function (k) { return k + ": " + show(v[k], level + 1); }).join(", ") + " }";
+            seen.pop();
+            return out === "[  ]" ? "[]" : out === "{  }" ? "{}" : out;
+        }
+        return show(value, 0);
+    }
+    inspect.custom = Symbol.for("nodejs.util.inspect.custom");
+    inspect.defaultOptions = {depth: 2, colors: false};
+    inspect.colors = {};
+    inspect.styles = {};
+    function formatWithOptions(options) {
+        var args = Array.prototype.slice.call(arguments, 1);
+        var first = args[0], rest = 1;
+        var out = typeof first === "string" ? first.replace(/%([sdifjoOc%])/g, function (all, kind) {
+            if (kind === "%") return "%";
+            if (rest >= args.length) return all;
+            var v = args[rest++];
+            switch (kind) {
+                case "s": return typeof v === "string" ? v : inspect(v, options);
+                case "d": case "i": return String(kind === "i" ? parseInt(v, 10) : Number(v));
+                case "f": return String(parseFloat(v));
+                case "j": try { return JSON.stringify(v); } catch (e) { return "[Circular]"; }
+                case "c": return "";
+                default: return inspect(v, options);
+            }
+        }) : inspect(first, options);
+        for (; rest < args.length; rest++) out += " " + (typeof args[rest] === "string" ? args[rest] : inspect(args[rest], options));
+        return out;
+    }
+    var typeTag = function (v) { return Object.prototype.toString.call(v); };
+    var nodeUtil = {
+        inherits: function (ctor, superCtor) {
+            ctor.super_ = superCtor;
+            Object.setPrototypeOf(ctor.prototype, superCtor.prototype);
+        },
+        format: function () { return formatWithOptions.apply(null, [{}].concat(Array.prototype.slice.call(arguments))); },
+        formatWithOptions: formatWithOptions,
+        inspect: inspect,
+        promisify: function (f) {
+            if (f && f[nodeUtilPromisifyCustom]) return f[nodeUtilPromisifyCustom];
+            return function () { var self = this, args = Array.prototype.slice.call(arguments); return new Promise(function (res, rej) { f.apply(self, args.concat([function (e, r) { if (e) rej(e); else res(r); }])); }); };
+        },
+        callbackify: function (f) {
+            return function () {
+                var args = Array.prototype.slice.call(arguments), callback = args.pop();
+                f.apply(this, args).then(function (r) { callback(null, r); }, function (e) { callback(e || new Error("rejected")); });
+            };
+        },
+        deprecate: function (f, message) {
+            var warned = false;
+            return function () {
+                if (!warned) { warned = true; console.warn("DeprecationWarning: " + message); }
+                return f.apply(this, arguments);
+            };
+        },
+        debuglog: function () { var log = function () {}; log.enabled = false; return log; },
+        isDeepStrictEqual: function (a, b) { try { return JSON.stringify(a) === JSON.stringify(b); } catch (e) { return a === b; } },
+        isArray: Array.isArray,
+        isBoolean: function (v) { return typeof v === "boolean"; },
+        isNull: function (v) { return v === null; },
+        isNullOrUndefined: function (v) { return v == null; },
+        isNumber: function (v) { return typeof v === "number"; },
+        isString: function (v) { return typeof v === "string"; },
+        isSymbol: function (v) { return typeof v === "symbol"; },
+        isUndefined: function (v) { return v === undefined; },
+        isRegExp: function (v) { return typeTag(v) === "[object RegExp]"; },
+        isObject: function (v) { return v !== null && typeof v === "object"; },
+        isDate: function (v) { return typeTag(v) === "[object Date]"; },
+        isError: function (v) { return v instanceof Error || typeTag(v) === "[object Error]"; },
+        isFunction: function (v) { return typeof v === "function"; },
+        isPrimitive: function (v) { return v === null || (typeof v !== "object" && typeof v !== "function"); },
+        isBuffer: function (v) { return v instanceof Buffer; },
+        types: {
+            isPromise: function (v) { return v instanceof Promise; },
+            isRegExp: function (v) { return typeTag(v) === "[object RegExp]"; },
+            isDate: function (v) { return typeTag(v) === "[object Date]"; },
+            isNativeError: function (v) { return v instanceof Error; },
+            isTypedArray: function (v) { return ArrayBuffer.isView(v) && !(v instanceof DataView); },
+            isUint8Array: function (v) { return v instanceof Uint8Array; },
+            isArrayBuffer: function (v) { return v instanceof ArrayBuffer; },
+            isAnyArrayBuffer: function (v) { return v instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && v instanceof SharedArrayBuffer); },
+            isMap: function (v) { return v instanceof Map; },
+            isSet: function (v) { return v instanceof Set; },
+            isAsyncFunction: function (v) { return typeTag(v) === "[object AsyncFunction]"; },
+            isGeneratorFunction: function (v) { return /GeneratorFunction\]$/.test(typeTag(v)); }
+        },
+        TextEncoder: TextEncoder, TextDecoder: TextDecoder
+    };
+    var nodeUtilPromisifyCustom = Symbol.for("nodejs.util.promisify.custom");
+    nodeUtil.promisify.custom = nodeUtilPromisifyCustom;
+
     /* ---------- require ---------- */
 
     var modules = {
         fs: fs, path: path, os: os, events: EventEmitter, buffer: {Buffer: Buffer},
         "nw.gui": nw,
-        util: {
-            inherits: function (ctor, superCtor) { Object.setPrototypeOf(ctor.prototype, superCtor.prototype); },
-            format: function () { return Array.prototype.join.call(arguments, " "); },
-            promisify: function (f) { return function () { var args = Array.prototype.slice.call(arguments); return new Promise(function (res, rej) { f.apply(null, args.concat([function (e, r) { if (e) rej(e); else res(r); }])); }); }; },
-            TextEncoder: TextEncoder, TextDecoder: TextDecoder
-        },
+        util: nodeUtil,
         child_process: {
             exec: function () { var cb = arguments[arguments.length - 1]; if (typeof cb === "function") setTimeout(function () { cb(new Error("not supported")); }, 0); },
             execSync: function () { throw new Error("child_process is not supported"); },
