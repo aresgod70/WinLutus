@@ -1,10 +1,14 @@
 --- a/src/eventthread.cpp
 +++ b/src/eventthread.cpp
-@@ -115,6 +115,15 @@
+@@ -115,6 +115,19 @@
  
  static uint32_t usrIdStart;
  
-+#ifdef MKXPZ_PORTABLE
++#if defined(MKXPZ_PORTABLE) || defined(__ANDROID__)
++#define WL_TOUCH_MOUSE 1
++#endif
++
++#ifdef WL_TOUCH_MOUSE
 +/* A finger on the game picture (not on a control button) is the mouse:
 + * the first one holds the left button where it touches, a second one
 + * held with it the right button. Mouse-only games need clicks. */
@@ -16,7 +20,7 @@
  bool EventThread::allocUserEvents()
  {
  	usrIdStart = SDL_RegisterEvents(EVENT_COUNT);
-@@ -230,8 +239,21 @@
+@@ -230,8 +243,21 @@
  #ifdef MKXPZ_PORTABLE
  		// On-screen touch controls take the fingers on their buttons
  		if (TouchOverlay::handleEvent(event, win, keyStates)) {
@@ -39,11 +43,11 @@
  			continue;
  		}
  #endif
-@@ -451,16 +473,49 @@
+@@ -451,16 +477,49 @@
  			case SDL_FINGERDOWN:
  				i = event.tfinger.fingerId;
  				touchState.fingers[i].down = true;
-+#ifdef MKXPZ_PORTABLE
++#ifdef WL_TOUCH_MOUSE
 +				if (wlMouseFinger < 0) {
 +					wlMouseFinger = i;
 +					mouseState.inWindow = true;
@@ -65,7 +69,7 @@
  				i = event.tfinger.fingerId;
  				touchState.fingers[i].x = event.tfinger.x * winW;
  				touchState.fingers[i].y = event.tfinger.y * winH;
-+#ifdef MKXPZ_PORTABLE
++#ifdef WL_TOUCH_MOUSE
 +				if (i == wlMouseFinger) {
 +					mouseState.x = touchState.fingers[i].x;
 +					mouseState.y = touchState.fingers[i].y;
@@ -76,7 +80,7 @@
  			case SDL_FINGERUP:
  				i = event.tfinger.fingerId;
  				memset(&touchState.fingers[i], 0, sizeof(touchState.fingers[0]));
-+#ifdef MKXPZ_PORTABLE
++#ifdef WL_TOUCH_MOUSE
 +				if (i == wlMouseFinger) {
 +					mouseState.buttons[SDL_BUTTON_LEFT] = false;
 +					wlMouseFinger = -1;
@@ -89,11 +93,11 @@
  				break;
  
  			default:
-@@ -672,6 +727,10 @@
+@@ -672,6 +731,10 @@
  	memset(&controllerState, 0, sizeof(controllerState));
  	memset(&mouseState.buttons, 0, sizeof(mouseState.buttons));
  	memset(&touchState, 0, sizeof(touchState));
-+#ifdef MKXPZ_PORTABLE
++#ifdef WL_TOUCH_MOUSE
 +	wlMouseFinger = -1;
 +	wlRightFinger = -1;
 +#endif
