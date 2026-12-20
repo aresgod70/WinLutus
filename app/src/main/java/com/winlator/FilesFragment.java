@@ -236,7 +236,6 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private volatile int loadGeneration;
     private final java.util.HashMap<String, android.os.Parcelable> folderScrollStates = new java.util.HashMap<>();
     private String pendingScrollToKey;
-    private String activeEntryKey;
 
     /** Cancels a running copy/move/delete. */
     private static final class CopyTask {
@@ -1328,22 +1327,13 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private void restoreOrScrollToExitedFolder(Entry location, List<Entry> list) {
         String targetKey = pendingScrollToKey;
         pendingScrollToKey = null;
-        if (targetKey != null) activeEntryKey = targetKey;
-        if (targetKey == null || recyclerView == null) {
-            if (recyclerView != null && !list.isEmpty() && !recyclerView.isInTouchMode()) {
-                recyclerView.post(this::focusPreferredItem);
-            }
-            return;
-        }
+        if (targetKey == null || recyclerView == null) return;
         RecyclerView.LayoutManager lm = recyclerView.getLayoutManager();
         if (lm == null) return;
 
         android.os.Parcelable savedState = folderScrollStates.remove(locationScrollKey(location));
         if (savedState != null) {
             lm.onRestoreInstanceState(savedState);
-            if (!recyclerView.isInTouchMode()) {
-                recyclerView.post(this::focusPreferredItem);
-            }
             return;
         }
 
@@ -1366,149 +1356,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             else if (curLm != null) {
                 curLm.scrollToPosition(idx);
             }
-            if (!recyclerView.isInTouchMode()) {
-                recyclerView.post(this::focusPreferredItem);
-            }
         });
-    }
-
-    private void markActiveEntry(Entry entry) {
-        if (entry == null) return;
-        String key = entry.key();
-        if (key == null || key.equals(activeEntryKey)) return;
-        activeEntryKey = key;
-        if (recyclerView != null && entries != null) {
-            for (int i = 0; i < recyclerView.getChildCount(); i++) {
-                View child = recyclerView.getChildAt(i);
-                RecyclerView.ViewHolder vh = recyclerView.getChildViewHolder(child);
-                int pos = vh != null ? vh.getBindingAdapterPosition() : RecyclerView.NO_POSITION;
-                if (pos >= 0 && pos < entries.size()) {
-                    View item = child.findViewById(R.id.item_select);
-                    View target = item != null ? item : child;
-                    target.setActivated(key.equals(entries.get(pos).key()));
-                }
-            }
-        }
-    }
-
-    public boolean hasActiveAnchor() {
-        return findActiveEntryPosition() >= 0;
-    }
-
-    private int findActiveEntryPosition() {
-        if (activeEntryKey == null || activeEntryKey.isEmpty() || entries == null) return -1;
-        for (int i = 0; i < entries.size(); i++) {
-            if (activeEntryKey.equals(entries.get(i).key())) return i;
-        }
-        return -1;
-    }
-
-    private int getGridSpanCount() {
-        if (recyclerView != null && recyclerView.getLayoutManager() instanceof androidx.recyclerview.widget.GridLayoutManager) {
-            return Math.max(1, ((androidx.recyclerview.widget.GridLayoutManager) recyclerView.getLayoutManager()).getSpanCount());
-        }
-        return 1;
-    }
-
-    public boolean navigateByKey(int keyCode) {
-        if (recyclerView == null || entries == null || entries.isEmpty()) return false;
-        int count = entries.size();
-        int cur = findActiveEntryPosition();
-        int span = getGridSpanCount();
-        int next;
-        if (cur < 0) {
-            next = keyCode == android.view.KeyEvent.KEYCODE_MOVE_END ? count - 1 : 0;
-        }
-        else {
-            switch (keyCode) {
-                case android.view.KeyEvent.KEYCODE_DPAD_LEFT:
-                    next = Math.max(0, cur - 1);
-                    break;
-                case android.view.KeyEvent.KEYCODE_DPAD_RIGHT:
-                    next = Math.min(count - 1, cur + 1);
-                    break;
-                case android.view.KeyEvent.KEYCODE_DPAD_UP:
-                    next = Math.max(0, cur - span);
-                    break;
-                case android.view.KeyEvent.KEYCODE_DPAD_DOWN:
-                    next = Math.min(count - 1, cur + span);
-                    break;
-                case android.view.KeyEvent.KEYCODE_MOVE_HOME:
-                    next = 0;
-                    break;
-                case android.view.KeyEvent.KEYCODE_MOVE_END:
-                    next = count - 1;
-                    break;
-                default:
-                    return false;
-            }
-        }
-        markActiveEntry(entries.get(next));
-        scrollToAndHighlight(next);
-        return true;
-    }
-
-    private void scrollToAndHighlight(final int pos) {
-        if (recyclerView == null || entries == null || pos < 0 || pos >= entries.size()) return;
-        RecyclerView.ViewHolder vh = recyclerView.findViewHolderForAdapterPosition(pos);
-        if (vh != null) {
-            View item = vh.itemView.findViewById(R.id.item_select);
-            View target = item != null ? item : vh.itemView;
-            target.setActivated(true);
-            if (!recyclerView.isInTouchMode()) target.requestFocus();
-            if (vh.itemView.getTop() < 0 || vh.itemView.getBottom() > recyclerView.getHeight()) {
-                recyclerView.scrollToPosition(pos);
-            }
-            return;
-        }
-        recyclerView.scrollToPosition(pos);
-        recyclerView.post(() -> {
-            if (!isAdded() || recyclerView == null) return;
-            RecyclerView.ViewHolder holder = recyclerView.findViewHolderForAdapterPosition(pos);
-            if (holder != null) {
-                View item = holder.itemView.findViewById(R.id.item_select);
-                View target = item != null ? item : holder.itemView;
-                target.setActivated(true);
-                if (!recyclerView.isInTouchMode()) target.requestFocus();
-            }
-        });
-    }
-
-    public boolean activateHighlightedItem() {
-        if (entries == null || entries.isEmpty()) return false;
-        int pos = findActiveEntryPosition();
-        if (pos < 0) {
-            markActiveEntry(entries.get(0));
-            scrollToAndHighlight(0);
-            return true;
-        }
-        Entry e = entries.get(pos);
-        if (!selectedKeys.isEmpty() && isSelectable(e)) toggleSelection(e);
-        else open(e);
-        return true;
-    }
-
-    public boolean openMenuForHighlightedItem() {
-        if (recyclerView == null || entries == null || entries.isEmpty()) return false;
-        int pos = findActiveEntryPosition();
-        if (pos < 0) pos = 0;
-        Entry e = entries.get(pos);
-        RecyclerView.ViewHolder vh = recyclerView.findViewHolderForAdapterPosition(pos);
-        View anchor = vh != null ? vh.itemView : recyclerView;
-        if (isSelectable(e)) toggleSelection(e);
-        else showItemMenu(anchor, e);
-        return true;
-    }
-
-    public boolean focusPreferredItem() {
-        if (recyclerView == null || entries == null || entries.isEmpty()) return false;
-        int targetPos = findActiveEntryPosition();
-        if (targetPos < 0) {
-            targetPos = 0;
-            markActiveEntry(entries.get(0));
-        }
-        scrollToAndHighlight(targetPos);
-        return true;
     }
 
     private void goToDepth(int depth) {
@@ -3750,7 +3598,6 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 int pos = holder.getBindingAdapterPosition();
                 if (pos == RecyclerView.NO_POSITION) return;
                 Entry e = data.get(pos);
-                markActiveEntry(e);
                 if (!selectedKeys.isEmpty() && isSelectable(e)) toggleSelection(e);
                 else open(e);
             };
@@ -3758,21 +3605,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 int pos = holder.getBindingAdapterPosition();
                 if (pos == RecyclerView.NO_POSITION) return true;
                 Entry e = data.get(pos);
-                markActiveEntry(e);
                 if (isSelectable(e)) toggleSelection(e);
                 else showItemMenu(holder.title, e);
                 return true;
             };
             View target = holder.item != null ? holder.item : holder.itemView;
-            target.setActivated(entry.key().equals(activeEntryKey));
-            target.setOnFocusChangeListener((v, hasFocus) -> {
-                if (hasFocus) {
-                    int pos = holder.getBindingAdapterPosition();
-                    if (pos != RecyclerView.NO_POSITION && pos < data.size()) {
-                        markActiveEntry(data.get(pos));
-                    }
-                }
-            });
             target.setOnClickListener(click);
             target.setOnLongClickListener(longClick);
             // Tapping the icon selects (and so starts selection mode) instead of opening.
@@ -3780,7 +3617,6 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 int pos = holder.getBindingAdapterPosition();
                 if (pos == RecyclerView.NO_POSITION) return;
                 Entry e = data.get(pos);
-                markActiveEntry(e);
                 if (isSelectable(e)) toggleSelection(e);
                 else open(e);
             });

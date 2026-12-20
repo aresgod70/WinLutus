@@ -19,8 +19,6 @@ import android.view.KeyEvent;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 
 import androidx.annotation.IntRange;
@@ -68,12 +66,6 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private long lastStickMoveTime = 0L;
     private static final float STICK_DEADZONE = 0.55f;
     private static final long STICK_REPEAT_MS = 170L;
-    private static final int[] MAIN_NAV_ITEMS = {
-        R.id.menu_item_shortcuts,
-        R.id.menu_item_containers,
-        R.id.menu_item_files,
-        R.id.menu_item_settings
-    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -369,8 +361,9 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
-        int source = ev.getSource();
-        if ((source & InputDevice.SOURCE_CLASS_POINTER) == 0
+        boolean drawerOpen = drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START);
+        if (!drawerOpen && currentFragment instanceof GamesFragment
+                && (ev.getSource() & InputDevice.SOURCE_CLASS_POINTER) == 0
                 && ev.getActionMasked() == MotionEvent.ACTION_MOVE) {
             float hx = ev.getAxisValue(MotionEvent.AXIS_HAT_X);
             float hy = ev.getAxisValue(MotionEvent.AXIS_HAT_Y);
@@ -398,9 +391,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             if (dir != lastStickDirection || (now - lastStickMoveTime) >= STICK_REPEAT_MS) {
                 lastStickDirection = dir;
                 lastStickMoveTime = now;
-                int devId = ev.getDeviceId();
-                dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, dir, 0, 0, devId, 0, 0, InputDevice.SOURCE_DPAD));
-                dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, dir, 0, 0, devId, 0, 0, InputDevice.SOURCE_DPAD));
+                ((GamesFragment) currentFragment).navigateByKey(dir);
             }
             return true;
         }
@@ -409,144 +400,55 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        int keyCode = event.getKeyCode();
-        int action = event.getAction();
-        View focused = getCurrentFocus();
-        boolean editingText = focused instanceof EditText;
-
-        // Gamepad Start toggles the main navigation drawer.
-        if (keyCode == KeyEvent.KEYCODE_BUTTON_START) {
-            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0 && drawerLayout != null) {
-                if (drawerLayout.isDrawerOpen(GravityCompat.START)) {
-                    drawerLayout.closeDrawer(GravityCompat.START);
-                    ensureInitialFocus();
-                }
-                else {
-                    drawerLayout.openDrawer(GravityCompat.START);
-                    NavigationView nav = findViewById(R.id.NavigationView);
-                    if (nav != null) nav.post(nav::requestFocus);
-                }
-            }
-            return true;
-        }
-
-        // L1 / R1 and PageUp / PageDown cycle between main sections (Games / File Manager / Containers / Settings).
-        if (keyCode == KeyEvent.KEYCODE_BUTTON_L1 || keyCode == KeyEvent.KEYCODE_BUTTON_R1
-                || keyCode == KeyEvent.KEYCODE_PAGE_UP || keyCode == KeyEvent.KEYCODE_PAGE_DOWN) {
-            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                boolean forward = (keyCode == KeyEvent.KEYCODE_BUTTON_R1 || keyCode == KeyEvent.KEYCODE_PAGE_DOWN);
-                cycleMainTab(forward ? 1 : -1);
-            }
-            return true;
-        }
-
-        // B / Esc goes back, closes drawer, or exits text input.
-        if (keyCode == KeyEvent.KEYCODE_BUTTON_B || keyCode == KeyEvent.KEYCODE_ESCAPE) {
-            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
-                    drawerLayout.closeDrawer(GravityCompat.START);
-                    ensureInitialFocus();
-                }
-                else if (editingText) {
-                    focused.clearFocus();
-                    InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                    if (imm != null) imm.hideSoftInputFromWindow(focused.getWindowToken(), 0);
-                    ensureInitialFocus();
-                }
-                else {
-                    onBackPressed();
-                }
-            }
-            return true;
-        }
-
-        if (editingText) {
+        boolean drawerOpen = drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START);
+        if (drawerOpen || !(currentFragment instanceof GamesFragment)) {
             return super.dispatchKeyEvent(event);
         }
 
-        boolean drawerOpen = drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START);
+        View focused = getCurrentFocus();
+        if (focused instanceof EditText) {
+            return super.dispatchKeyEvent(event);
+        }
 
-        // Y / Menu opens the context menu on the currently highlighted/focused item.
+        int keyCode = event.getKeyCode();
+        int action = event.getAction();
+        GamesFragment gamesFragment = (GamesFragment) currentFragment;
+
+        if (isDirectionalKey(keyCode) || keyCode == KeyEvent.KEYCODE_MOVE_HOME || keyCode == KeyEvent.KEYCODE_MOVE_END) {
+            if (action == KeyEvent.ACTION_DOWN) gamesFragment.navigateByKey(keyCode);
+            return true;
+        }
+
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_A || keyCode == KeyEvent.KEYCODE_DPAD_CENTER
+                || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                gamesFragment.activateHighlightedItem();
+            }
+            return true;
+        }
+
         if (keyCode == KeyEvent.KEYCODE_BUTTON_Y || keyCode == KeyEvent.KEYCODE_MENU) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                if (!drawerOpen && currentFragment instanceof GamesFragment && ((GamesFragment) currentFragment).openMenuForHighlightedItem()) {
-                    return true;
-                }
-                if (!drawerOpen && currentFragment instanceof FilesFragment && ((FilesFragment) currentFragment).openMenuForHighlightedItem()) {
-                    return true;
-                }
-                if (focused != null && focused.performLongClick()) return true;
+                gamesFragment.openMenuForHighlightedItem();
             }
             return true;
         }
 
-        // X toggles multi-selection on the highlighted item in GamesFragment.
         if (keyCode == KeyEvent.KEYCODE_BUTTON_X) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                if (!drawerOpen && currentFragment instanceof GamesFragment && ((GamesFragment) currentFragment).toggleSelectionForHighlightedItem()) {
-                    return true;
-                }
-                if (focused != null && focused.performLongClick()) return true;
+                gamesFragment.toggleSelectionForHighlightedItem();
             }
             return true;
         }
 
-        // Direct grid/list navigation in Games and File Manager (works identically for D-pad, stick, arrows, Home, End in any mode).
-        if (!drawerOpen && (isDirectionalKey(keyCode) || keyCode == KeyEvent.KEYCODE_MOVE_HOME || keyCode == KeyEvent.KEYCODE_MOVE_END)) {
-            if (currentFragment instanceof GamesFragment) {
-                if (action == KeyEvent.ACTION_DOWN) ((GamesFragment) currentFragment).navigateByKey(keyCode);
-                return true;
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_B || keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                onBackPressed();
             }
-            if (currentFragment instanceof FilesFragment) {
-                if (action == KeyEvent.ACTION_DOWN) ((FilesFragment) currentFragment).navigateByKey(keyCode);
-                return true;
-            }
-        }
-
-        // Activate highlighted item on A / Enter / Dpad-Center in Games and File Manager.
-        if (!drawerOpen && (keyCode == KeyEvent.KEYCODE_BUTTON_A || keyCode == KeyEvent.KEYCODE_DPAD_CENTER
-                || keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
-            if (currentFragment instanceof GamesFragment) {
-                if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                    ((GamesFragment) currentFragment).activateHighlightedItem();
-                }
-                return true;
-            }
-            if (currentFragment instanceof FilesFragment) {
-                if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                    ((FilesFragment) currentFragment).activateHighlightedItem();
-                }
-                return true;
-            }
-        }
-
-        // Map gamepad A to DPAD_CENTER for drawer, containers, and settings.
-        if (keyCode == KeyEvent.KEYCODE_BUTTON_A) {
-            KeyEvent center = new KeyEvent(event.getDownTime(), event.getEventTime(), action,
-                KeyEvent.KEYCODE_DPAD_CENTER, event.getRepeatCount(), event.getMetaState(),
-                event.getDeviceId(), event.getScanCode(), event.getFlags(), event.getSource());
-            return super.dispatchKeyEvent(center);
+            return true;
         }
 
         return super.dispatchKeyEvent(event);
-    }
-
-    private boolean needsFocusRecovery(View focused) {
-        if (focused == null || !focused.isShown()) return true;
-        boolean drawerOpen = drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START);
-        View nav = findViewById(R.id.NavigationView);
-        if (!drawerOpen && nav != null && isDescendantOf(focused, nav)) return true;
-        if (!drawerOpen && focused instanceof RecyclerView) return true;
-        return false;
-    }
-
-    private static boolean isDescendantOf(View view, View ancestor) {
-        android.view.ViewParent p = view.getParent();
-        while (p != null) {
-            if (p == ancestor) return true;
-            p = p.getParent();
-        }
-        return view == ancestor;
     }
 
     private static boolean isDirectionalKey(int keyCode) {
@@ -554,66 +456,5 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             || keyCode == KeyEvent.KEYCODE_DPAD_DOWN
             || keyCode == KeyEvent.KEYCODE_DPAD_LEFT
             || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
-    }
-
-    private void cycleMainTab(int delta) {
-        int currentIdx = 0;
-        if (currentFragment instanceof ContainersFragment) currentIdx = 1;
-        else if (currentFragment instanceof FilesFragment) currentIdx = 2;
-        else if (currentFragment instanceof SettingsFragment) currentIdx = 3;
-
-        int nextIdx = (currentIdx + delta + MAIN_NAV_ITEMS.length) % MAIN_NAV_ITEMS.length;
-        NavigationView nav = findViewById(R.id.NavigationView);
-        if (nav == null) return;
-        MenuItem item = nav.getMenu().findItem(MAIN_NAV_ITEMS[nextIdx]);
-        if (item != null) {
-            View cur = getCurrentFocus();
-            if (cur != null) cur.clearFocus();
-            nav.setCheckedItem(item.getItemId());
-            onNavigationItemSelected(item);
-            View container = findViewById(R.id.FLFragmentContainer);
-            if (container != null) container.post(this::ensureInitialFocus);
-        }
-    }
-
-    private boolean hasActiveAnchorInCurrentFragment() {
-        if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) return false;
-        if (currentFragment instanceof GamesFragment) return ((GamesFragment) currentFragment).hasActiveAnchor();
-        if (currentFragment instanceof FilesFragment) return ((FilesFragment) currentFragment).hasActiveAnchor();
-        return false;
-    }
-
-    private boolean ensureInitialFocus() {
-        if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
-            NavigationView nav = findViewById(R.id.NavigationView);
-            return nav != null && nav.requestFocusFromTouch();
-        }
-        if (currentFragment instanceof GamesFragment && ((GamesFragment) currentFragment).focusPreferredItem()) {
-            return true;
-        }
-        if (currentFragment instanceof FilesFragment && ((FilesFragment) currentFragment).focusPreferredItem()) {
-            return true;
-        }
-        View container = findViewById(R.id.FLFragmentContainer);
-        if (!(container instanceof ViewGroup)) return false;
-        return focusFirstChild((ViewGroup) container);
-    }
-
-    private static boolean focusFirstChild(ViewGroup group) {
-        for (int i = 0; i < group.getChildCount(); i++) {
-            View child = group.getChildAt(i);
-            if (child.getVisibility() != View.VISIBLE) continue;
-            if (child instanceof RecyclerView) {
-                RecyclerView rv = (RecyclerView) child;
-                if (rv.getChildCount() > 0) {
-                    View first = rv.getChildAt(0);
-                    if (first.isFocusable() && first.requestFocusFromTouch()) return true;
-                    if (first instanceof ViewGroup && focusFirstChild((ViewGroup) first)) return true;
-                }
-            }
-            if (child.isFocusable() && child.requestFocusFromTouch()) return true;
-            if (child instanceof ViewGroup && focusFirstChild((ViewGroup) child)) return true;
-        }
-        return false;
     }
 }
