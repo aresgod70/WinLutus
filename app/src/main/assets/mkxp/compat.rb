@@ -625,6 +625,16 @@ if $RGSS_SCRIPTS.is_a?(Array) && defined?(RubyVM::InstructionSequence)
           rows[n - 1] = row.sub(/\belse\b/, 'rescue ::Exception; raise; else')
           changed = true
         end
+        # Ruby 1.8 regexps matched bytes: /[\x7F-\xBF]/ is not valid UTF-8 in
+        # Ruby 3. Read such escapes as the characters U+0080..U+00FF.
+        e.message.scan(/:(\d+): invalid multibyte escape/).flatten.map(&:to_i).uniq.each do |n|
+          row = rows[n - 1]
+          next unless row
+          fixed = row.gsub(/(?<!\\)((?:\\\\)*)\\x([89A-Fa-f][0-9A-Fa-f])/) { "#{$1}\\u00#{$2.upcase}" }
+          next if fixed == row
+          rows[n - 1] = fixed
+          changed = true
+        end
         break unless changed
         code = rows.join("\n")
       end
