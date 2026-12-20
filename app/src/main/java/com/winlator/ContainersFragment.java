@@ -150,6 +150,11 @@ public class ContainersFragment extends Fragment {
             holder.wineVersion.setText(item.getWineVersion());
             holder.runButton.setOnClickListener((view) -> runContainer(item));
             holder.menuButton.setOnClickListener((view) -> showListItemMenu(view, item));
+            holder.itemView.setOnClickListener((view) -> runContainer(item));
+            holder.itemView.setOnLongClickListener((view) -> {
+                showListItemMenu(holder.menuButton, item);
+                return true;
+            });
         }
 
         @Override

@@ -2487,7 +2487,14 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             if (holder.cardView != null) {
                 holder.cardView.setOnClickListener((v) -> {
                     int pos = holder.getBindingAdapterPosition();
-                    if (pos != RecyclerView.NO_POSITION) toggleSelection(pos, data.get(pos));
+                    if (pos == RecyclerView.NO_POSITION) return;
+                    if (!selectedIds.isEmpty()) toggleSelection(pos, data.get(pos));
+                    else runGame(data.get(pos));
+                });
+                holder.cardView.setOnLongClickListener((v) -> {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION) showListItemMenu(holder.menuButton, data.get(pos));
+                    return true;
                 });
             }
 
@@ -2498,5 +2505,16 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         public int getItemCount() {
             return data.size();
         }
+    }
+
+    /** Toggles selection on the game item containing the currently focused view (e.g. gamepad X button). */
+    public boolean toggleSelectionForView(View focused) {
+        if (recyclerView == null || focused == null) return false;
+        RecyclerView.ViewHolder vh = recyclerView.findContainingViewHolder(focused);
+        if (vh == null) return false;
+        int pos = vh.getBindingAdapterPosition();
+        if (pos == RecyclerView.NO_POSITION || pos >= games.size()) return false;
+        toggleSelection(pos, games.get(pos));
+        return true;
     }
 }
