@@ -1135,6 +1135,10 @@
         if (/^(greenworks|steam4c2|steamworks)([-_.].*)?$/.test(modBase)) {
             return steamStub;
         }
+        // a package the game ships in its own node_modules (NW.js resolves
+        // the page's require from the game folder)
+        var packageDir = findPackageDir("/", String(name));
+        if (packageDir) return loadModule(packageDir, pageModules, require);
         var error = new Error("Cannot find module '" + name + "'");
         error.code = "MODULE_NOT_FOUND";
         throw error;
@@ -1724,9 +1728,42 @@
         });
     }
 
+    var pageModules = {};
+
+    function isPath(name, dir) {
+        var info = bridge.stat(name);
+        if (info == null) return false;
+        return dir === undefined || !!JSON.parse(info).dir === dir;
+    }
+
+    // node_modules/<package>[/sub/path] in dir or a folder above it
+    function findPackageDir(dir, request) {
+        if (/^(\.{0,2}\/|[a-z]+:)/i.test(request) || request.indexOf("\\") >= 0) return null;
+        var parts = request.split("/");
+        var pkg = request.charAt(0) === "@" ? parts.slice(0, 2).join("/") : parts[0];
+        if (!pkg || pkg === "@") return null;
+        for (dir = path.resolve(dir); ; dir = path.dirname(dir)) {
+            if (path.basename(dir) !== "node_modules") {
+                var base = path.join(dir, "node_modules", pkg);
+                if (isPath(base, true)) return path.join(dir, "node_modules", request);
+            }
+            if (dir === "/" || dir === path.dirname(dir)) return null;
+        }
+    }
+
     function loadModule(file, cache, builtin) {
         file = path.resolve(file);
-        var candidates = [file, file + ".js", file + ".cjs", file + ".json", file + "/index.js"];
+        var candidates = [file, file + ".js", file + ".cjs", file + ".json"];
+        if (isPath(file, true)) {
+            try {
+                var main = JSON.parse(bridge.readText(file + "/package.json") || "{}").main;
+                if (typeof main === "string" && main && main !== "." && main !== "./") {
+                    var mainFile = path.resolve(file, main);
+                    candidates.push(mainFile, mainFile + ".js", mainFile + ".cjs", mainFile + ".json", mainFile + "/index.js");
+                }
+            } catch (e) {}
+        }
+        candidates.push(file + "/index.js", file + "/index.cjs", file + "/index.json");
         for (var i = 0; i < candidates.length; i++) {
             var name = candidates[i];
             if (cache[name]) return cache[name].exports;
@@ -1743,7 +1780,15 @@
             }
             var dirname = path.dirname(name);
             var localRequire = function (request) {
-                if (/^\.{0,2}\//.test(request)) return loadModule(path.resolve(dirname, request), cache, builtin);
+                request = String(request);
+                if (/^\.{0,2}\//.test(request) || request === "." || request === "..") {
+                    return loadModule(path.resolve(dirname, request), cache, builtin);
+                }
+                var bare = request.replace(/^node:/, "");
+                if (!Object.prototype.hasOwnProperty.call(modules, bare)) {
+                    var packageDir = findPackageDir(dirname, request);
+                    if (packageDir) return loadModule(packageDir, cache, builtin);
+                }
                 return builtin(request);
             };
             localRequire.resolve = function (request) { return path.resolve(dirname, request); };
