@@ -20,6 +20,73 @@ Object.const_set(:TRUE, true) unless Object.const_defined?(:TRUE)
 Object.const_set(:FALSE, false) unless Object.const_defined?(:FALSE)
 Object.const_set(:NIL, nil) unless Object.const_defined?(:NIL)
 
+# Ruby 1.9's DL library (RGSS3 scripts that call user32/kernel32 through
+# DL::CFunc). Ruby 3 has no DL; calls return 0 and pointers are plain buffers,
+# so scripts that patch RGSS301.dll memory see an unknown DLL and skip it.
+unless Object.const_defined?(:DL)
+  module DL
+    TYPE_VOID = 0; TYPE_VOIDP = 1; TYPE_CHAR = 2; TYPE_SHORT = 3; TYPE_INT = 4
+    TYPE_LONG = 5; TYPE_LONG_LONG = 6; TYPE_FLOAT = 7; TYPE_DOUBLE = 8
+
+    def self.dlopen(name = nil, *) Handle.new(name) end
+
+    class Handle
+      def initialize(name = nil, *) @name = name end
+      def [](_sym) 0 end
+      alias sym []
+      def close() 0 end
+    end
+
+    class CFunc
+      attr_reader :ptr, :ctype, :name
+      def initialize(addr = 0, type = TYPE_VOID, name = nil, *) @ptr = addr.to_i; @ctype = type; @name = name end
+      def call(*_args) 0 end
+      def to_i() @ptr end
+    end
+
+    class CPtr
+      def self.malloc(size, *) new(0, size) end
+      def self.[](obj) obj.is_a?(CPtr) ? obj : new(obj) end
+      def self.to_ptr(obj) self[obj] end
+
+      def initialize(addr = 0, size = 0, *)
+        if addr.is_a?(String)
+          @buf = addr.b + "\0".b
+        else
+          @buf = "\0".b * size.to_i
+        end
+      end
+      def to_i() 0 end
+      alias to_int to_i
+      def size() @buf.bytesize end
+      def null?() false end
+      def free() nil end
+      def to_s(len = nil)
+        return @buf.byteslice(0, len.to_i) if len
+        n = @buf.index("\0".b)
+        n ? @buf.byteslice(0, n) : @buf.dup
+      end
+      alias to_str to_s
+      def [](off, len = nil)
+        return @buf.getbyte(off.to_i).to_i if len.nil?
+        (@buf.byteslice(off.to_i, len.to_i) || "".b).ljust(len.to_i, "\0".b)
+      end
+      def []=(off, len, val = nil)
+        val, len = len, 1 if val.nil?
+        bytes = val.is_a?(Integer) ? [val].pack("C") : val.to_s.b
+        off = off.to_i; len = [len.to_i, bytes.bytesize].min
+        return val if off < 0 || len <= 0
+        @buf << "\0".b * (off + len - @buf.bytesize) if off + len > @buf.bytesize
+        @buf[off, len] = bytes.byteslice(0, len)
+        val
+      end
+    end
+  end
+end
+# Set by fullscreen scripts only after patching RGSS301.dll, but read outside
+# that branch.
+Graphics.const_set(:PlaneSpeedUp, false) unless Graphics.const_defined?(:PlaneSpeedUp)
+
 # Windows DLL functions (kernel32, user32, winmm, custom Windows .dlls) do not
 # exist on Android. Replace Win32API with a pure-Ruby Android shim that implements
 # the common calls RPG Maker XP/VX/Ace scripts depend on and returns 0 for the rest.
