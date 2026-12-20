@@ -1,0 +1,40 @@
+--- a/src/filesystem/filesystem.cpp
++++ b/src/filesystem/filesystem.cpp
+@@ -842,10 +842,23 @@
+     throw Exception(Exception::NoFileError, "%s", filename);
+ }
+ 
++/* Windows opens files whatever their case; a zip archive in PhysFS does
++ * not. Use the spelling the path cache holds when the exact name is missing. */
++static std::string wlCaseFallback(FileSystem &fs, const std::string &path) {
++  const char *mixed = fs.desensitize(path.c_str());
++  return mixed == path.c_str() ? std::string() : std::string(mixed);
++}
++
+ void FileSystem::openReadRaw(SDL_RWops &ops, const char *filename,
+                              bool freeOnClose) {
+ 
+-  PHYSFS_File *handle = PHYSFS_openRead(normalize(filename, 0, 0).c_str());
++  std::string path = normalize(filename, 0, 0);
++  PHYSFS_File *handle = PHYSFS_openRead(path.c_str());
++  if (!handle) {
++    std::string mixed = wlCaseFallback(*this, path);
++    if (!mixed.empty() && mixed != path)
++      handle = PHYSFS_openRead(mixed.c_str());
++  }
+ 
+   if (!handle)
+     throw Exception(Exception::NoFileError, "%s", filename);
+@@ -860,7 +873,11 @@
+ }
+ 
+ bool FileSystem::exists(const char *filename) {
+-  return PHYSFS_exists(normalize(filename, false, false).c_str());
++  std::string path = normalize(filename, false, false);
++  if (PHYSFS_exists(path.c_str()))
++    return true;
++  std::string mixed = wlCaseFallback(*this, path);
++  return !mixed.empty() && mixed != path && PHYSFS_exists(mixed.c_str());
+ }
+ 
+ const char *FileSystem::desensitize(const char *filename) {

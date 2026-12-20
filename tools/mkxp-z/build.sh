@@ -142,6 +142,8 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     patch -p1 --forward < "$SCRIPT_DIR/patches/table-oob-write.patch"
     # fonts are found by every family name in them, as on Windows
     patch -p1 --forward < "$SCRIPT_DIR/patches/font-family-names.patch"
+    # files are opened whatever their case, as on Windows (zipped games)
+    patch -p1 --forward < "$SCRIPT_DIR/patches/case-fallback.patch"
     sh make_xxd.sh
 )
 (
