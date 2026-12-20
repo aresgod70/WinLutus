@@ -70,8 +70,8 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private static final long STICK_REPEAT_MS = 170L;
     private static final int[] MAIN_NAV_ITEMS = {
         R.id.menu_item_shortcuts,
-        R.id.menu_item_files,
         R.id.menu_item_containers,
+        R.id.menu_item_files,
         R.id.menu_item_settings
     };
 
@@ -558,8 +558,8 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
     private void cycleMainTab(int delta) {
         int currentIdx = 0;
-        if (currentFragment instanceof FilesFragment) currentIdx = 1;
-        else if (currentFragment instanceof ContainersFragment) currentIdx = 2;
+        if (currentFragment instanceof ContainersFragment) currentIdx = 1;
+        else if (currentFragment instanceof FilesFragment) currentIdx = 2;
         else if (currentFragment instanceof SettingsFragment) currentIdx = 3;
 
         int nextIdx = (currentIdx + delta + MAIN_NAV_ITEMS.length) % MAIN_NAV_ITEMS.length;
