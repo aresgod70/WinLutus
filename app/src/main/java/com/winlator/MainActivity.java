@@ -369,7 +369,10 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent ev) {
-        if ((ev.getSource() & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+        int source = ev.getSource();
+        if (((source & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                || (source & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD
+                || (source & InputDevice.SOURCE_CLASS_JOYSTICK) != 0)
                 && ev.getAction() == MotionEvent.ACTION_MOVE) {
             float hx = ev.getAxisValue(MotionEvent.AXIS_HAT_X);
             float hy = ev.getAxisValue(MotionEvent.AXIS_HAT_Y);
@@ -397,8 +400,9 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
             if (dir != lastStickDirection || (now - lastStickMoveTime) >= STICK_REPEAT_MS) {
                 lastStickDirection = dir;
                 lastStickMoveTime = now;
-                dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, dir, 0));
-                dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, dir, 0));
+                int devId = ev.getDeviceId();
+                dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, dir, 0, 0, devId, 0, 0, InputDevice.SOURCE_DPAD));
+                dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, dir, 0, 0, devId, 0, 0, InputDevice.SOURCE_DPAD));
             }
             return true;
         }
@@ -566,7 +570,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     private boolean ensureInitialFocus() {
         if (drawerLayout != null && drawerLayout.isDrawerOpen(GravityCompat.START)) {
             NavigationView nav = findViewById(R.id.NavigationView);
-            return nav != null && nav.requestFocus();
+            return nav != null && nav.requestFocusFromTouch();
         }
         if (currentFragment instanceof GamesFragment && ((GamesFragment) currentFragment).focusPreferredItem()) {
             return true;
@@ -587,11 +591,11 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
                 RecyclerView rv = (RecyclerView) child;
                 if (rv.getChildCount() > 0) {
                     View first = rv.getChildAt(0);
-                    if (first.requestFocus()) return true;
+                    if (first.isFocusable() && first.requestFocusFromTouch()) return true;
                     if (first instanceof ViewGroup && focusFirstChild((ViewGroup) first)) return true;
                 }
             }
-            if (child.isFocusable() && child.requestFocus()) return true;
+            if (child.isFocusable() && child.requestFocusFromTouch()) return true;
             if (child instanceof ViewGroup && focusFirstChild((ViewGroup) child)) return true;
         }
         return false;

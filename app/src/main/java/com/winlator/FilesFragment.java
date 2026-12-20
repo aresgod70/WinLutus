@@ -1377,8 +1377,17 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         String key = entry.key();
         if (key == null || key.equals(activeEntryKey)) return;
         activeEntryKey = key;
-        if (recyclerView != null && recyclerView.getAdapter() != null) {
-            recyclerView.getAdapter().notifyDataSetChanged();
+        if (recyclerView != null && entries != null) {
+            for (int i = 0; i < recyclerView.getChildCount(); i++) {
+                View child = recyclerView.getChildAt(i);
+                RecyclerView.ViewHolder vh = recyclerView.getChildViewHolder(child);
+                int pos = vh != null ? vh.getBindingAdapterPosition() : RecyclerView.NO_POSITION;
+                if (pos >= 0 && pos < entries.size()) {
+                    View item = child.findViewById(R.id.item_select);
+                    View target = item != null ? item : child;
+                    target.setActivated(key.equals(entries.get(pos).key()));
+                }
+            }
         }
     }
 
@@ -1401,8 +1410,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         RecyclerView.ViewHolder vh = recyclerView.findViewHolderForAdapterPosition(targetPos);
         if (vh != null) {
             View item = vh.itemView.findViewById(R.id.item_select);
-            if (item != null && item.requestFocus()) return true;
-            return vh.itemView.requestFocus();
+            if (item != null && item.requestFocusFromTouch()) return true;
+            return vh.itemView.requestFocusFromTouch();
         }
         final int scrollPos = targetPos;
         recyclerView.scrollToPosition(scrollPos);
@@ -1411,8 +1420,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             RecyclerView.ViewHolder holder = recyclerView.findViewHolderForAdapterPosition(scrollPos);
             if (holder != null) {
                 View item = holder.itemView.findViewById(R.id.item_select);
-                if (item != null) item.requestFocus();
-                else holder.itemView.requestFocus();
+                if (item != null) item.requestFocusFromTouch();
+                else holder.itemView.requestFocusFromTouch();
             }
         });
         return true;
@@ -3672,6 +3681,14 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             };
             View target = holder.item != null ? holder.item : holder.itemView;
             target.setActivated(entry.key().equals(activeEntryKey));
+            target.setOnFocusChangeListener((v, hasFocus) -> {
+                if (hasFocus) {
+                    int pos = holder.getBindingAdapterPosition();
+                    if (pos != RecyclerView.NO_POSITION && pos < data.size()) {
+                        markActiveEntry(data.get(pos));
+                    }
+                }
+            });
             target.setOnClickListener(click);
             target.setOnLongClickListener(longClick);
             // Tapping the icon selects (and so starts selection mode) instead of opening.

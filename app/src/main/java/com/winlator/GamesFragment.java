@@ -1480,16 +1480,28 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     }
 
     private void markLastPlayedGame(NativeGameEntry game) {
+        markLastPlayedGame(game, true);
+    }
+
+    private void markLastPlayedGame(NativeGameEntry game, boolean persist) {
         if (game == null || game.isFolder()) return;
         String key = game.getSelectionKey();
         if (key == null || key.isEmpty()) return;
-        if (key.equals(lastPlayedKey)) return;
+        boolean changed = !key.equals(lastPlayedKey);
         lastPlayedKey = key;
-        if (preferences != null) {
+        if (persist && preferences != null) {
             preferences.edit().putString(PREF_LAST_PLAYED_GAME, key).apply();
         }
-        if (recyclerView != null && recyclerView.getAdapter() != null) {
-            recyclerView.getAdapter().notifyDataSetChanged();
+        if (changed && recyclerView != null) {
+            for (int i = 0; i < recyclerView.getChildCount(); i++) {
+                View child = recyclerView.getChildAt(i);
+                RecyclerView.ViewHolder vh = recyclerView.getChildViewHolder(child);
+                int pos = vh != null ? vh.getBindingAdapterPosition() : RecyclerView.NO_POSITION;
+                if (pos >= 0 && pos < games.size()) {
+                    View card = child.findViewById(R.id.CardView);
+                    if (card != null) card.setActivated(key.equals(games.get(pos).getSelectionKey()));
+                }
+            }
         }
     }
 
@@ -1513,8 +1525,8 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         RecyclerView.ViewHolder vh = recyclerView.findViewHolderForAdapterPosition(targetPos);
         if (vh != null) {
             View card = vh.itemView.findViewById(R.id.CardView);
-            if (card != null && card.requestFocus()) return true;
-            return vh.itemView.requestFocus();
+            if (card != null && card.requestFocusFromTouch()) return true;
+            return vh.itemView.requestFocusFromTouch();
         }
         final int scrollPos = targetPos;
         recyclerView.scrollToPosition(scrollPos);
@@ -1523,8 +1535,8 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             RecyclerView.ViewHolder holder = recyclerView.findViewHolderForAdapterPosition(scrollPos);
             if (holder != null) {
                 View card = holder.itemView.findViewById(R.id.CardView);
-                if (card != null) card.requestFocus();
-                else holder.itemView.requestFocus();
+                if (card != null) card.requestFocusFromTouch();
+                else holder.itemView.requestFocusFromTouch();
             }
         });
         return true;
@@ -2568,6 +2580,14 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
 
             if (holder.cardView != null) {
                 holder.cardView.setActivated(selectionKey.equals(lastPlayedKey));
+                holder.cardView.setOnFocusChangeListener((v, hasFocus) -> {
+                    if (hasFocus) {
+                        int pos = holder.getBindingAdapterPosition();
+                        if (pos != RecyclerView.NO_POSITION && pos < data.size()) {
+                            markLastPlayedGame(data.get(pos), false);
+                        }
+                    }
+                });
                 holder.cardView.setOnClickListener((v) -> {
                     int pos = holder.getBindingAdapterPosition();
                     if (pos == RecyclerView.NO_POSITION) return;
