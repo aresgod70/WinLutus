@@ -33,6 +33,25 @@
         };
     }
 
+    // NW.js's Chrome turned NaN pixel coordinates into 0; current Chromium
+    // enforces the range and throws "Value is not of type 'long'". RPG Maker
+    // plugins that ask for textColor(undefined) hit this on start.
+    if (window.CanvasRenderingContext2D) {
+        var finite = function (args) {
+            for (var i = 0; i < args.length; i++) {
+                if (typeof args[i] === "number" && !isFinite(args[i])) args[i] = 0;
+            }
+            return args;
+        };
+        ["getImageData", "putImageData"].forEach(function (name) {
+            var orig = CanvasRenderingContext2D.prototype[name];
+            if (typeof orig !== "function") return;
+            CanvasRenderingContext2D.prototype[name] = function () {
+                return orig.apply(this, finite(Array.prototype.slice.call(arguments)));
+            };
+        });
+    }
+
     // Older RPG Maker MV calls preventDefault() in document/window touch listeners
     // registered with boolean useCapture; Chromium defaults those to passive:true.
     // Also map deprecated "unload" listeners to "pagehide" to avoid Permissions-Policy errors.
