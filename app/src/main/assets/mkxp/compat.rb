@@ -20,6 +20,15 @@ Object.const_set(:TRUE, true) unless Object.const_defined?(:TRUE)
 Object.const_set(:FALSE, false) unless Object.const_defined?(:FALSE)
 Object.const_set(:NIL, nil) unless Object.const_defined?(:NIL)
 
+# Ruby 1.9 returned a new string from nil.to_s; Ruby 3 returns one shared
+# frozen "". Scripts do text.to_s.clone (clone keeps it frozen) and then
+# gsub! the result, which raises FrozenError on Ruby 3.
+class NilClass
+  def to_s
+    String.new("", encoding: Encoding::US_ASCII)
+  end
+end
+
 # Ruby 1.9's DL library (RGSS3 scripts that call user32/kernel32 through
 # DL::CFunc). Ruby 3 has no DL. Function and buffer addresses are fake numbers;
 # calls go to the Win32API shim below with buffers passed as Strings, and
