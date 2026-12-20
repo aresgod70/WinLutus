@@ -12,9 +12,11 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
@@ -68,7 +70,15 @@ public class Html5Archive {
         }
     }
 
-    private static final HashMap<String, Html5Archive> cache = new HashMap<>();
+    /* the last archives opened, with their whole index: a scan opens every zip
+     * of a folder once, and keeping them all ran the app out of memory */
+    private static final int CACHE_SIZE = 8;
+    private static final LinkedHashMap<String, Html5Archive> cache = new LinkedHashMap<String, Html5Archive>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Html5Archive> eldest) {
+            return size() > CACHE_SIZE;
+        }
+    };
 
     public final File file;
     private final long fileLength;
