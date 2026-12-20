@@ -76,6 +76,8 @@ class Html5GameServer {
     private final Consumer<String> logger;
     private final String shimUrl;
     private final long[] projectorSwfRange;
+    /** "build/" when the game's own server makes that folder the site root, else "" */
+    private final String webRoot;
 
     Html5GameServer(Context context, Html5Game game, Consumer<String> logger) {
         this.context = context;
@@ -94,6 +96,7 @@ class Html5GameServer {
         // the shim runs an Electron game's main script (including Electron-packaged TyranoScript);
         // it learns which script from its url
         String main = (game.engine == Html5Engine.ELECTRON || game.engine == Html5Engine.TYRANOSCRIPT) ? readElectronMain() : null;
+        this.webRoot = main != null ? findWebRoot(main) : "";
         if (main != null) this.shimUrl = SHIM_PATH + "?electron=" + Uri.encode(main, "/");
         else if (game.engine == Html5Engine.WEB) this.shimUrl = SHIM_PATH + "?node=0";
         else this.shimUrl = SHIM_PATH;
@@ -125,10 +128,43 @@ class Html5GameServer {
         }
     }
 
+    /**
+     * Electron games that serve their page with electron-serve (app://-/) see
+     * the page's folder as the site root: the page asks for /_app/... and its
+     * router expects the address "/". Serve that folder at "/" the same way.
+     */
+    private String findWebRoot(String main) {
+        int slash = game.entry.lastIndexOf('/');
+        if (slash <= 0) return "";
+        try {
+            byte[] data;
+            Html5Archive.Entry entry = archive != null ? archive.getEntry(main) : null;
+            if (entry != null) data = archive.read(entry);
+            else {
+                File file = new File(game.gameDir, main);
+                if (!file.isFile()) return "";
+                data = readAll(new FileInputStream(file));
+            }
+            String script = new String(data, StandardCharsets.UTF_8);
+            if (!script.contains("electron-serve")) return "";
+            return game.entry.substring(0, slash + 1);
+        }
+        catch (IOException e) {
+            return "";
+        }
+    }
+
+    private boolean gameFileExists(String path) {
+        if (archive != null && findArchiveEntry(path) != null) return true;
+        File file = Html5FileBridge.resolve(rootDir, path);
+        return file != null && file.isFile();
+    }
+
     String getEntryUrl() {
         if (game.engine == Html5Engine.FLASH) {
             return "https://" + host + RUFFLE_PLAYER_PATH;
         }
+        if (!webRoot.isEmpty()) return "https://" + host + "/";
         String url = "https://" + host + "/" + Uri.encode(game.entry, "/");
         if (game.engine == Html5Engine.RPGMAKER_MV) {
             String mode = "canvas".equals(game.renderer) ? "canvas" : "webgl";
@@ -147,6 +183,10 @@ class Html5GameServer {
 
         String path = url.getPath();
         if (path == null || path.isEmpty() || path.equals("/")) path = "/" + game.entry;
+        else if (!webRoot.isEmpty() && !path.startsWith("/__winlator") && !path.startsWith("/" + webRoot)) {
+            String rooted = "/" + webRoot + path.substring(1);
+            if (gameFileExists(rooted)) path = rooted;
+        }
 
         if (path.equals(SHIM_PATH)) return serveAsset("html5/shim.js", "text/javascript");
         if (game.engine == Html5Engine.FLASH) {

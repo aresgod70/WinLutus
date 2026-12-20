@@ -2201,7 +2201,29 @@
         var webContents = new EventEmitter();
         var customUserAgent = navigator.userAgent;
         webContents.id = 1;
-        webContents.session = looseObject({});
+        // schemes the game serves itself (protocol.handle, registerFileProtocol...):
+        // their pages and files come from our server, like the rest of the game
+        var customSchemes = {};
+        var addScheme = function (scheme) { if (scheme) customSchemes[String(scheme).toLowerCase()] = true; return true; };
+        var protocol = looseObject({
+            registerSchemesAsPrivileged: function (list) { (list || []).forEach(function (item) { addScheme(item && item.scheme); }); },
+            handle: addScheme, registerFileProtocol: addScheme, registerBufferProtocol: addScheme,
+            registerStringProtocol: addScheme, registerHttpProtocol: addScheme, registerStreamProtocol: addScheme,
+            interceptFileProtocol: addScheme, interceptBufferProtocol: addScheme, interceptStringProtocol: addScheme,
+            interceptHttpProtocol: addScheme, interceptStreamProtocol: addScheme,
+            isProtocolHandled: function (scheme) { return !!customSchemes[String(scheme).toLowerCase()]; },
+            isProtocolRegistered: function (scheme) { return !!customSchemes[String(scheme).toLowerCase()]; },
+            unhandle: function () {}, unregisterProtocol: function () { return true; }
+        });
+        var defaultSession = looseObject({
+            protocol: protocol,
+            webRequest: looseObject({}),
+            clearCache: function () { return Promise.resolve(); },
+            clearStorageData: function () { return Promise.resolve(); },
+            setPermissionRequestHandler: function () {}, setPermissionCheckHandler: function () {},
+            getUserAgent: function () { return navigator.userAgent; }, setUserAgent: function () {}
+        });
+        webContents.session = defaultSession;
         webContents.getUserAgent = function () { return customUserAgent; };
         webContents.setUserAgent = function (ua) { customUserAgent = String(ua || navigator.userAgent); };
         webContents.executeJavaScript = function (code) {
@@ -2228,6 +2250,10 @@
 
         function loadPage(file) {
             var target = new URL(String(file).replace(/\\/g, "/").replace(/^file:\/\/\/?[A-Za-z]:/i, "").replace(/^file:\/+/i, "/"), location.origin + "/");
+            // the game's own scheme (electron-serve's app://-/...) is served by our server
+            if (customSchemes[target.protocol.replace(/:$/, "").toLowerCase()]) {
+                target = new URL((target.pathname || "/") + target.search + target.hash, location.origin + "/");
+            }
             if (target.origin === location.origin && target.pathname !== location.pathname) location.replace(target.href);
             else if (target.origin !== location.origin) location.href = target.href;
             return Promise.resolve();
@@ -2265,6 +2291,9 @@
             if (preload) {
                 try { loadModule(preload, {}, rendererRequire); }
                 catch (e) { console.error("Electron preload: " + (e && e.stack || e)); }
+                // Electron tells the preload that it has run (process.once("loaded", ...))
+                try { process.emit("loaded"); }
+                catch (e) { console.error("Electron preload loaded: " + (e && e.stack || e)); }
             }
             if (options.title) document.title = options.title;
             if (options.webPreferences && options.webPreferences.zoomFactor) setZoom(options.webPreferences.zoomFactor);
@@ -2322,8 +2351,8 @@
                 showErrorBox: function (title, content) { console.error(title + ": " + content); }
             }),
             Menu: looseObject({buildFromTemplate: function () { return looseObject({}); }}),
-            globalShortcut: looseObject({}), protocol: looseObject({}), nativeTheme: looseObject({}),
-            session: {defaultSession: looseObject({})}, powerSaveBlocker: looseObject({}),
+            globalShortcut: looseObject({}), protocol: protocol, nativeTheme: looseObject({}),
+            session: {defaultSession: defaultSession, fromPartition: function () { return defaultSession; }}, powerSaveBlocker: looseObject({}),
             nativeImage: looseObject({createFromPath: function () { return looseObject({}); }}),
             crashReporter: looseObject({getLastCrashReport: function () { return null; }, getUploadedReports: function () { return []; }})
         };
