@@ -21,26 +21,52 @@ Object.const_set(:FALSE, false) unless Object.const_defined?(:FALSE)
 Object.const_set(:NIL, nil) unless Object.const_defined?(:NIL)
 
 # Ruby 1.9's DL library (RGSS3 scripts that call user32/kernel32 through
-# DL::CFunc). Ruby 3 has no DL; calls return 0 and pointers are plain buffers,
-# so scripts that patch RGSS301.dll memory see an unknown DLL and skip it.
+# DL::CFunc). Ruby 3 has no DL. Function and buffer addresses are fake numbers;
+# calls go to the Win32API shim below with buffers passed as Strings, and
+# writes to any other address (DLL memory patches) are dropped.
 unless Object.const_defined?(:DL)
   module DL
     TYPE_VOID = 0; TYPE_VOIDP = 1; TYPE_CHAR = 2; TYPE_SHORT = 3; TYPE_INT = 4
     TYPE_LONG = 5; TYPE_LONG_LONG = 6; TYPE_FLOAT = 7; TYPE_DOUBLE = 8
 
+    FUNCS = {}
+    PTRS = ObjectSpace::WeakMap.new
+    @next_addr = 0x10000000
+
+    def self.new_addr
+      @next_addr += 0x1000
+    end
+
     def self.dlopen(name = nil, *) Handle.new(name) end
 
     class Handle
-      def initialize(name = nil, *) @name = name end
-      def [](_sym) 0 end
+      def initialize(name = nil, *) @name = File.basename(name.to_s).sub(/\.dll\z/i, "") end
+      def [](sym)
+        addr = DL.new_addr
+        FUNCS[addr] = [@name, sym.to_s]
+        addr
+      end
       alias sym []
       def close() 0 end
     end
 
     class CFunc
       attr_reader :ptr, :ctype, :name
-      def initialize(addr = 0, type = TYPE_VOID, name = nil, *) @ptr = addr.to_i; @ctype = type; @name = name end
-      def call(*_args) 0 end
+      def initialize(addr = 0, type = TYPE_VOID, name = nil, *)
+        @ptr = addr.to_i; @ctype = type
+        @func = FUNCS[@ptr]
+        @name = name || (@func && @func[1])
+      end
+      def call(args = [], *)
+        return 0 unless @func
+        args = Array(args).map do |x|
+          ptr = x.is_a?(CPtr) ? x : (x.is_a?(Integer) && x >= 0x10000000 ? PTRS[x] : nil)
+          ptr ? ptr.call_arg : x
+        end
+        Win32API.new(@func[0], @func[1]).call(*args).to_i
+      rescue StandardError
+        0
+      end
       def to_i() @ptr end
     end
 
@@ -51,13 +77,20 @@ unless Object.const_defined?(:DL)
 
       def initialize(addr = 0, size = 0, *)
         if addr.is_a?(String)
+          @str = addr.dup
           @buf = addr.b + "\0".b
+        elsif addr.is_a?(Integer) && PTRS[addr]
+          @buf = PTRS[addr].instance_variable_get(:@buf)
+          @addr = addr
         else
           @buf = "\0".b * size.to_i
         end
       end
-      def to_i() 0 end
+      def to_i
+        @addr ||= DL.new_addr.tap { |a| PTRS[a] = self }
+      end
       alias to_int to_i
+      def call_arg() @str || @buf end
       def size() @buf.bytesize end
       def null?() false end
       def free() nil end
@@ -86,6 +119,23 @@ end
 # Set by fullscreen scripts only after patching RGSS301.dll, but read outside
 # that branch.
 Graphics.const_set(:PlaneSpeedUp, false) unless Graphics.const_defined?(:PlaneSpeedUp)
+
+# Windows Ruby splits paths on backslashes too; scripts take the RGSS DLL name
+# from Game.ini's "Library=System\RGSS301.dll" this way.
+class << File
+  alias_method :__wl_basename, :basename
+  alias_method :__wl_dirname, :dirname
+  def basename(path, *rest)
+    path = path.to_path if path.respond_to?(:to_path)
+    path = path.tr("\\", "/") if path.is_a?(String) && path.include?("\\")
+    __wl_basename(path, *rest)
+  end
+  def dirname(path, *rest)
+    path = path.to_path if path.respond_to?(:to_path)
+    path = path.tr("\\", "/") if path.is_a?(String) && path.include?("\\")
+    __wl_dirname(path, *rest)
+  end
+end
 
 # Windows DLL functions (kernel32, user32, winmm, custom Windows .dlls) do not
 # exist on Android. Replace Win32API with a pure-Ruby Android shim that implements
