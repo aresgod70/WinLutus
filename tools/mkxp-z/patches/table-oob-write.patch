@@ -1,0 +1,20 @@
+--- a/binding/table-binding.cpp
++++ b/binding/table-binding.cpp
+@@ -120,6 +120,17 @@
+   if (argc < 2)
+     rb_raise(rb_eArgError, "wrong number of arguments");
+ 
++  /* RGSS ignores writes outside the table before looking at the value, so
++   * scripts that copy one cell past the edge (reading nil) keep running. */
++  if (argc <= 4) {
++    int cx = NUM2INT(argv[0]);
++    int cy = argc > 2 ? NUM2INT(argv[1]) : 0;
++    int cz = argc > 3 ? NUM2INT(argv[2]) : 0;
++    if (cx < 0 || cx >= t->xSize() || cy < 0 || cy >= t->ySize() ||
++        cz < 0 || cz >= t->zSize())
++      return argv[argc - 1];
++  }
++
+   switch (argc) {
+   default:
+   case 2:
