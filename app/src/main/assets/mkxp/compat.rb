@@ -734,7 +734,7 @@ module WlZipFs
     name = file(path)
     return nil unless name
     data = begin
-             RAW_LOAD_DATA.call("__wlzip/" + name, true)
+             RAW_LOAD_DATA.call("__wlzip/" + name, true) || "".b # nil for an empty file
            rescue StandardError => e
              note("zip read failed: #{name}: #{e.class}: #{e.message}")
              nil
