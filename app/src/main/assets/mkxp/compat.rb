@@ -166,6 +166,7 @@ class Win32API
 
   def call(*a)
     return Win32API.tktk_bitmap(@func, a) if @dll =~ TKTK_DLLS
+    return Win32API.trgssx(@func, a) if @dll =~ TRGSSX_DLLS
     return Win32API.wfcrypt(@func, a) if @dll =~ WFCRYPT_DLLS
     case @func
     when "MultiByteToWideChar"
@@ -364,6 +365,220 @@ class Win32API
     else
       log_unhandled("tktk_bitmap", func, a)
       0
+    end
+  end
+
+  # TRGSSX.dll (RGSS2 bitmap extension): text drawing and sizing, blits and
+  # chart shapes. Bitmaps come as [object_id, width, height] packs.
+  TRGSSX_DLLS = /\Atrgssx(\.dll)?\z/
+  TRGSSX_FS_BOLD = 0x01
+  TRGSSX_FS_ITALIC = 0x02
+  TRGSSX_FS_SHADOW = 0x10
+  TRGSSX_FS_FRAME = 0x20
+  TRGSSX_SRCCOPY = 0x00CC0020
+  @trgssx_modes = { interpolation: 0, smoothing: 0 }
+
+  def self.trgssx(func, a)
+    case func
+    when "DllGetVersion"
+      175
+    when "GetInterpolationMode" then @trgssx_modes[:interpolation]
+    when "SetInterpolationMode" then @trgssx_modes[:interpolation] = a[0].to_i; 0
+    when "GetSmoothingMode" then @trgssx_modes[:smoothing]
+    when "SetSmoothingMode" then @trgssx_modes[:smoothing] = a[0].to_i; 0
+    when "DrawTextFastA", "DrawTextNAA", "DrawTextFast", "DrawTextNA"
+      bmp = trgssx_bitmap(a[0])
+      return -1 unless bmp
+      colors = a[8].is_a?(String) ? a[8].unpack("l!4") : [a[8].to_i]
+      trgssx_with_font(bmp, a[6], a[7], a[10].to_i, colors[0]) do
+        trgssx_call(bmp, :_draw_text, :draw_text, a[1].to_i, a[2].to_i, a[3].to_i, a[4].to_i,
+                    trgssx_text(a[5]), a[9].to_i)
+      end
+      0
+    when "GetTextSizeFastA", "GetTextSizeNAA", "GetTextSizeFast", "GetTextSizeNA"
+      bmp = trgssx_bitmap(a[0])
+      return -1 unless bmp && a[5].is_a?(String)
+      rect = trgssx_with_font(bmp, a[2], a[3], a[4].to_i, nil) do
+        trgssx_call(bmp, :_text_size, :text_size, trgssx_text(a[1]))
+      end
+      write_bytes(a[5], [rect.width, rect.height].pack("l!2"), 8)
+      0
+    when "BlendBlt", "RopBlt", "ClipBlt"
+      dst = trgssx_bitmap(a[0])
+      src = trgssx_bitmap(a[5])
+      return -1 unless dst && src
+      x, y, w, h = a[1].to_i, a[2].to_i, a[3].to_i, a[4].to_i
+      rect = Rect.new(a[6].to_i, a[7].to_i, w, h)
+      if func == "BlendBlt"
+        dst.__wl_blend_blt(x, y, src, rect, a[8].to_i, 255)
+      else
+        dst.fill_rect(x, y, w, h, Color.new(0, 0, 0, 0)) if func == "RopBlt" && a[8].to_i == TRGSSX_SRCCOPY
+        dst.blt(x, y, src, rect)
+      end
+      0
+    when "StretchBltR"
+      dst = trgssx_bitmap(a[0])
+      src = trgssx_bitmap(a[5])
+      return -1 unless dst && src
+      dst.stretch_blt(Rect.new(a[1].to_i, a[2].to_i, a[3].to_i, a[4].to_i), src,
+                      Rect.new(a[6].to_i, a[7].to_i, a[8].to_i, a[9].to_i), a[10].to_i)
+      0
+    when "SkewBltR"
+      dst = trgssx_bitmap(a[0])
+      src = trgssx_bitmap(a[3])
+      return -1 unless dst && src
+      rect = Rect.new(a[4].to_i, a[5].to_i, a[6].to_i, a[7].to_i)
+      if dst.respond_to?(:skew_blt)
+        dst.skew_blt(a[1].to_i, a[2].to_i, src, rect, a[8].to_i, a[9].to_i)
+      else
+        dst.blt(a[1].to_i, a[2].to_i, src, rect, a[9].to_i)
+      end
+      0
+    when "DrawPolygon"
+      bmp = trgssx_bitmap(a[0])
+      return -1 unless bmp && a[1].is_a?(String)
+      pts = a[1].unpack("l!*").each_slice(2).first(a[2].to_i)
+      trgssx_lines(bmp, pts.each_with_index.map { |pt, i| [pt, pts[(i + 1) % pts.size]] }, a[3].to_i, a[4].to_i)
+      0
+    when "DrawRegularPolygon", "DrawSpoke"
+      bmp = trgssx_bitmap(a[0])
+      return -1 unless bmp
+      cx, cy = a[1].to_i, a[2].to_i
+      pts = trgssx_regular_points(cx, cy, a[3].to_i, a[4].to_i)
+      segs = if func == "DrawSpoke"
+               pts.map { |pt| [[cx, cy], pt] }
+             else
+               pts.each_with_index.map { |pt, i| [pt, pts[(i + 1) % pts.size]] }
+             end
+      trgssx_lines(bmp, segs, a[5].to_i, a[6].to_i)
+      0
+    when "FillPolygon", "FillRegularPolygon"
+      bmp = trgssx_bitmap(a[0])
+      return -1 unless bmp
+      if func == "FillPolygon"
+        return -1 unless a[1].is_a?(String)
+        pts = a[1].unpack("l!*").each_slice(2).first(a[2].to_i)
+        st, ed = a[3].to_i, a[4].to_i
+      else
+        pts = trgssx_regular_points(a[1].to_i, a[2].to_i, a[3].to_i, a[4].to_i)
+        st, ed = a[5].to_i, a[6].to_i
+      end
+      trgssx_fill(bmp, pts, st, ed)
+      0
+    when "SaveToBitmapA", "SaveToBitmap"
+      bmp = trgssx_bitmap(a[1])
+      return -1 unless bmp
+      (bmp.to_file(a[0].to_s) rescue (return -1))
+      0
+    else
+      log_unhandled("trgssx", func, a)
+      0
+    end
+  end
+
+  def self.trgssx_bitmap(info)
+    id = info.is_a?(String) ? info.unpack1("l!") : info
+    bitmap_from_id(id)
+  end
+
+  def self.trgssx_text(text)
+    t = text.to_s.dup
+    t.force_encoding(Encoding::UTF_8)
+    t.valid_encoding? ? t : t.force_encoding(Encoding::Windows_31J).encode(Encoding::UTF_8, invalid: :replace, undef: :replace)
+  end
+
+  # the engine's own draw_text/text_size: the script replaces both with
+  # versions that call back into this DLL
+  def self.trgssx_call(bmp, orig, plain, *args)
+    bmp.respond_to?(orig) ? bmp.send(orig, *args) : bmp.send(plain, *args)
+  end
+
+  def self.trgssx_color(argb)
+    v = argb.to_i & 0xffffffff
+    Color.new((v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff, (v >> 24) & 0xff)
+  end
+
+  def self.trgssx_with_font(bmp, name, size, flags, argb)
+    f = bmp.font
+    saved = [f.name, f.size, f.bold, f.italic, f.color.dup,
+             (f.shadow if f.respond_to?(:shadow)), (f.outline if f.respond_to?(:outline))]
+    begin
+      n = name.is_a?(String) ? name.dup.force_encoding(Encoding::UTF_8).delete("\0") : ""
+      f.name = n unless n.empty?
+      f.size = size.to_i if size.to_i > 0
+      f.bold = (flags & TRGSSX_FS_BOLD) != 0
+      f.italic = (flags & TRGSSX_FS_ITALIC) != 0
+      frame = (flags & TRGSSX_FS_FRAME) != 0
+      f.outline = frame if f.respond_to?(:outline=)
+      f.shadow = (flags & TRGSSX_FS_SHADOW) != 0 || (frame && !f.respond_to?(:outline=)) if f.respond_to?(:shadow=)
+      f.color = trgssx_color(argb) if argb
+      yield
+    ensure
+      f.name, f.size, f.bold, f.italic, f.color = saved[0], saved[1], saved[2], saved[3], saved[4]
+      f.shadow = saved[5] if f.respond_to?(:shadow=) && !saved[5].nil?
+      f.outline = saved[6] if f.respond_to?(:outline=) && !saved[6].nil?
+    end
+  end
+
+  # vertices of a regular polygon, the first one straight up
+  def self.trgssx_regular_points(cx, cy, r, n)
+    return [] if n < 1
+    (0...n).map do |i|
+      rad = Math::PI * (360.0 * i / n - 90.0) / 180.0
+      [cx + (r * Math.cos(rad)).round, cy + (r * Math.sin(rad)).round]
+    end
+  end
+
+  # lines of the given pen width, as small rectangles along each segment
+  def self.trgssx_lines(bmp, segs, argb, width)
+    color = trgssx_color(argb)
+    w = [width, 1].max
+    half = (w - 1) / 2
+    segs.each do |(x0, y0), (x1, y1)|
+      dx, dy = x1 - x0, y1 - y0
+      steps = [dx.abs, dy.abs, 1].max
+      (0..steps).each do |i|
+        x = x0 + (dx * i.to_f / steps).round
+        y = y0 + (dy * i.to_f / steps).round
+        bmp.fill_rect(x - half, y - half, w, w, color)
+      end
+    end
+  end
+
+  # even-odd fill, shaded from st at the centre to ed at the edge
+  def self.trgssx_fill(bmp, pts, st, ed)
+    return if pts.size < 3
+    c0 = trgssx_color(st)
+    c1 = trgssx_color(ed)
+    cx = pts.sum { |p| p[0] } / pts.size.to_f
+    cy = pts.sum { |p| p[1] } / pts.size.to_f
+    rmax = pts.map { |x, y| Math.hypot(x - cx, y - cy) }.max
+    rmax = 1.0 if rmax < 1.0
+    ymin = [pts.map { |p| p[1] }.min, 0].max
+    ymax = [pts.map { |p| p[1] }.max, bmp.height - 1].min
+    (ymin..ymax).each do |y|
+      yc = y + 0.5
+      xs = []
+      pts.each_with_index do |(x0, y0), i|
+        x1, y1 = pts[(i + 1) % pts.size]
+        next if (y0 <= yc) == (y1 <= yc)
+        xs << x0 + (yc - y0) * (x1 - x0) / (y1 - y0).to_f
+      end
+      xs.sort!
+      xs.each_slice(2) do |xa, xb|
+        next unless xb
+        xa = [xa.ceil, 0].max
+        xb = [xb.floor, bmp.width - 1].min
+        x = xa
+        while x <= xb
+          run = [4, xb - x + 1].min
+          t = [Math.hypot(x + run / 2.0 - cx, yc - cy) / rmax, 1.0].min
+          col = Color.new(c0.red + (c1.red - c0.red) * t, c0.green + (c1.green - c0.green) * t,
+                          c0.blue + (c1.blue - c0.blue) * t, c0.alpha + (c1.alpha - c0.alpha) * t)
+          bmp.fill_rect(x, y, run, 1, col)
+          x += run
+        end
+      end
     end
   end
 
