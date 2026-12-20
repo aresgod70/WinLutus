@@ -911,6 +911,12 @@
     };
 
     function EventEmitter() { this._events = {}; }
+    // stream classes in npm packages inherit without calling the constructor
+    Object.defineProperty(EventEmitter.prototype, "_events", {
+        configurable: true,
+        get: function () { var events = {}; Object.defineProperty(this, "_events", {value: events, writable: true, configurable: true}); return events; },
+        set: function (value) { Object.defineProperty(this, "_events", {value: value, writable: true, configurable: true}); }
+    });
     EventEmitter.prototype.on = function (name, listener) { (this._events[name] = this._events[name] || []).push(listener); return this; };
     EventEmitter.prototype.addListener = EventEmitter.prototype.on;
     EventEmitter.prototype.once = function (name, listener) {
@@ -931,6 +937,14 @@
         list.slice().forEach(function (l) { l.apply(this, args); }, this);
         return true;
     };
+    EventEmitter.prototype.prependListener = function (name, listener) { (this._events[name] = this._events[name] || []).unshift(listener); return this; };
+    EventEmitter.prototype.listeners = function (name) { return (this._events[name] || []).slice(); };
+    EventEmitter.prototype.listenerCount = function (name) { return (this._events[name] || []).length; };
+    EventEmitter.prototype.eventNames = function () { return Object.keys(this._events); };
+    EventEmitter.prototype.setMaxListeners = function () { return this; };
+    EventEmitter.prototype.getMaxListeners = function () { return 10; };
+    EventEmitter.listenerCount = function (emitter, name) { return emitter.listenerCount(name); };
+    EventEmitter.defaultMaxListeners = 10;
     EventEmitter.EventEmitter = EventEmitter;
 
     var process = new EventEmitter();
@@ -1073,6 +1087,182 @@
     modules["csv-parse"] = looseObject({});
     modules["csv-stringify"] = looseObject({});
     modules["node:fs"] = fs; modules["node:path"] = path; modules["node:os"] = os;
+
+    // Node built-ins that npm packages load at start. Nothing here reaches the
+    // network: requests fail with an error event, as when offline.
+    function inheritFrom(ctor, base) {
+        Object.setPrototypeOf(ctor.prototype, base.prototype);
+        Object.setPrototypeOf(ctor, base);
+        return ctor;
+    }
+    function Stream() { EventEmitter.call(this); }
+    inheritFrom(Stream, EventEmitter);
+    Stream.prototype.pipe = function (dest) {
+        this.on("data", function (chunk) { dest.write(chunk); });
+        this.on("end", function () { if (dest.end) dest.end(); });
+        return dest;
+    };
+    function Readable(options) { Stream.call(this); this.readable = true; this._readableState = {objectMode: !!(options && options.objectMode)}; }
+    inheritFrom(Readable, Stream);
+    Readable.prototype.push = function (chunk) {
+        var self = this;
+        process.nextTick(function () { if (chunk === null) self.emit("end"); else self.emit("data", chunk); });
+        return true;
+    };
+    Readable.prototype.read = function () { return null; };
+    Readable.prototype.pause = Readable.prototype.resume = Readable.prototype.setEncoding = function () { return this; };
+    Readable.prototype.destroy = function (error) { if (error) this.emit("error", error); this.emit("close"); return this; };
+    Readable.from = function (items) {
+        var stream = new Readable();
+        process.nextTick(function () { Array.from(items).forEach(function (item) { stream.emit("data", item); }); stream.emit("end"); });
+        return stream;
+    };
+    function Writable(options) { Stream.call(this); this.writable = true; this._writeOptions = options || {}; }
+    inheritFrom(Writable, Stream);
+    Writable.prototype.write = function (chunk, encoding, callback) {
+        var self = this, done = typeof encoding === "function" ? encoding : callback;
+        var write = this._write || this._writeOptions.write;
+        if (write) write.call(this, chunk, typeof encoding === "string" ? encoding : "buffer", function (error) { if (error) self.emit("error", error); if (done) done(error); });
+        else if (done) process.nextTick(done);
+        return true;
+    };
+    Writable.prototype.end = function (chunk, encoding, callback) {
+        var self = this;
+        if (typeof chunk === "function") { callback = chunk; chunk = null; }
+        if (chunk != null) this.write(chunk, encoding);
+        var finish = function () { self.emit("finish"); self.emit("close"); if (typeof callback === "function") callback(); };
+        if (this._final) this._final(function () { finish(); }); else process.nextTick(finish);
+        return this;
+    };
+    Writable.prototype.destroy = Readable.prototype.destroy;
+    Writable.prototype.cork = Writable.prototype.uncork = Writable.prototype.setDefaultEncoding = function () { return this; };
+    function Duplex(options) { Readable.call(this, options); Writable.call(this, options); }
+    inheritFrom(Duplex, Readable);
+    ["write", "end", "cork", "uncork", "setDefaultEncoding"].forEach(function (name) { Duplex.prototype[name] = Writable.prototype[name]; });
+    function Transform(options) { Duplex.call(this, options); if (options && options.transform) this._transform = options.transform; }
+    inheritFrom(Transform, Duplex);
+    Transform.prototype._write = function (chunk, encoding, callback) {
+        var self = this;
+        if (!this._transform) { this.push(chunk); callback(); return; }
+        this._transform(chunk, encoding, function (error, data) { if (data != null) self.push(data); callback(error); });
+    };
+    Transform.prototype._final = function (callback) {
+        var self = this;
+        var end = function () { self.push(null); callback(); };
+        if (this._flush) this._flush(function (error, data) { if (data != null) self.push(data); end(); }); else end();
+    };
+    function PassThrough(options) { Transform.call(this, options); }
+    inheritFrom(PassThrough, Transform);
+    Stream.Stream = Stream; Stream.Readable = Readable; Stream.Writable = Writable;
+    Stream.Duplex = Duplex; Stream.Transform = Transform; Stream.PassThrough = PassThrough;
+    Stream.pipeline = function () {
+        var streams = Array.prototype.slice.call(arguments), callback = typeof streams[streams.length - 1] === "function" ? streams.pop() : null;
+        for (var i = 0; i < streams.length - 1; i++) streams[i].pipe(streams[i + 1]);
+        if (callback) streams[streams.length - 1].on("finish", function () { callback(); }).on("error", callback);
+        return streams[streams.length - 1];
+    };
+    Stream.finished = function (stream, callback) { stream.on("end", function () { callback(); }).on("finish", function () { callback(); }).on("error", callback); };
+    modules.stream = Stream;
+
+    function offlineRequest() {
+        var request = new EventEmitter();
+        request.write = function () { return true; };
+        request.end = request.abort = request.destroy = function () {
+            if (!request._failed) {
+                request._failed = true;
+                process.nextTick(function () {
+                    var error = new Error("getaddrinfo ENOTFOUND (no network in this runtime)");
+                    error.code = "ENOTFOUND";
+                    request.emit("error", error);
+                });
+            }
+            return request;
+        };
+        request.setHeader = request.removeHeader = request.setTimeout = request.setNoDelay = request.setSocketKeepAlive = function () { return request; };
+        request.getHeader = function () { return undefined; };
+        return request;
+    }
+    function Agent(options) { EventEmitter.call(this); this.options = options || {}; }
+    inheritFrom(Agent, EventEmitter);
+    Agent.prototype.destroy = function () {};
+    var httpModule = {
+        Agent: Agent, globalAgent: new Agent(),
+        STATUS_CODES: {200: "OK", 301: "Moved Permanently", 302: "Found", 304: "Not Modified", 400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 500: "Internal Server Error"},
+        METHODS: ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"],
+        request: function () { return offlineRequest(); },
+        get: function () { var request = offlineRequest(); request.end(); return request; },
+        createServer: function () { var server = new EventEmitter(); server.listen = server.close = function () { return server; }; return server; },
+        IncomingMessage: Readable, ClientRequest: Writable, OutgoingMessage: Writable, ServerResponse: Writable
+    };
+    modules.http = httpModule;
+    modules.https = Object.assign({}, httpModule, {Agent: Agent, globalAgent: new Agent()});
+    function Socket() { Duplex.call(this); }
+    inheritFrom(Socket, Duplex);
+    Socket.prototype.connect = function () { var self = this; process.nextTick(function () { self.emit("error", new Error("no network in this runtime")); }); return this; };
+    Socket.prototype.setTimeout = Socket.prototype.setNoDelay = Socket.prototype.setKeepAlive = Socket.prototype.ref = Socket.prototype.unref = function () { return this; };
+    var isIPv4 = function (s) { return /^(\d{1,3}\.){3}\d{1,3}$/.test(String(s)); };
+    var isIPv6 = function (s) { return String(s).indexOf(":") >= 0 && /^[0-9a-f:.]+$/i.test(String(s)); };
+    modules.net = {
+        Socket: Socket, Stream: Socket,
+        connect: function () { return new Socket().connect(); },
+        createConnection: function () { return new Socket().connect(); },
+        createServer: httpModule.createServer,
+        isIP: function (s) { return isIPv4(s) ? 4 : isIPv6(s) ? 6 : 0; }, isIPv4: isIPv4, isIPv6: isIPv6
+    };
+    modules.tls = {TLSSocket: Socket, connect: modules.net.connect, createSecureContext: function () { return {}; }, DEFAULT_MIN_VERSION: "TLSv1.2"};
+    modules.tty = {isatty: function () { return false; }, ReadStream: Readable, WriteStream: Writable};
+
+    // zlib through the pako that RPG Maker MZ games load, when it is there
+    function zlibCall(name) {
+        var method = {deflateSync: "deflate", inflateSync: "inflate", gzipSync: "gzip", gunzipSync: "ungzip",
+                      deflateRawSync: "deflateRaw", inflateRawSync: "inflateRaw", unzipSync: "inflate"}[name];
+        return function (data) {
+            if (!window.pako || !window.pako[method]) throw new Error("zlib." + name + " is not supported");
+            var bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data.buffer || data, data.byteOffset || 0, data.byteLength);
+            if (name === "unzipSync" && bytes[0] === 0x1f && bytes[1] === 0x8b) method = "ungzip";
+            return Buffer.from(window.pako[method](bytes));
+        };
+    }
+    var zlib = {constants: {}};
+    ["deflateSync", "inflateSync", "gzipSync", "gunzipSync", "deflateRawSync", "inflateRawSync", "unzipSync"].forEach(function (name) {
+        var sync = zlibCall(name);
+        zlib[name] = sync;
+        zlib[name.replace(/Sync$/, "")] = function (data, options, callback) {
+            if (typeof options === "function") callback = options;
+            var result, error = null;
+            try { result = sync(data); } catch (e) { error = e; }
+            process.nextTick(function () { callback(error, result); });
+        };
+    });
+    ["createGzip", "createGunzip", "createDeflate", "createInflate", "createUnzip", "createDeflateRaw", "createInflateRaw"].forEach(function (name) {
+        zlib[name] = function () { return new PassThrough(); };
+    });
+    modules.zlib = zlib;
+
+    function AssertionError(options) {
+        var error = new Error(options && options.message || "Assertion failed");
+        Object.setPrototypeOf(error, AssertionError.prototype);
+        error.code = "ERR_ASSERTION";
+        return error;
+    }
+    AssertionError.prototype = Object.create(Error.prototype, {constructor: {value: AssertionError}, name: {value: "AssertionError"}});
+    function assert(value, message) { if (!value) throw new AssertionError({message: message}); }
+    var sameJson = function (a, b) { try { return JSON.stringify(a) === JSON.stringify(b); } catch (e) { return a === b; } };
+    assert.ok = assert;
+    assert.equal = function (a, b, message) { assert(a == b, message || a + " == " + b); };
+    assert.notEqual = function (a, b, message) { assert(a != b, message || a + " != " + b); };
+    assert.strictEqual = function (a, b, message) { assert(a === b, message || a + " === " + b); };
+    assert.notStrictEqual = function (a, b, message) { assert(a !== b, message || a + " !== " + b); };
+    assert.deepEqual = assert.deepStrictEqual = function (a, b, message) { assert(sameJson(a, b), message); };
+    assert.notDeepEqual = assert.notDeepStrictEqual = function (a, b, message) { assert(!sameJson(a, b), message); };
+    assert.fail = function (message) { throw new AssertionError({message: message}); };
+    assert.throws = function (block, expected, message) {
+        try { block(); } catch (e) { return; }
+        throw new AssertionError({message: message || "Missing expected exception"});
+    };
+    assert.AssertionError = AssertionError;
+    assert.strict = assert;
+    modules.assert = assert;
     modules["crypto"] = nodeCrypto; modules["node:crypto"] = nodeCrypto;
 
     // Minimal electron shim for TyranoScript Ver5 games packaged in Electron
@@ -1795,7 +1985,13 @@
             localRequire.main = process.mainModule;
             var run = new Function("exports", "require", "module", "__filename", "__dirname", "process", "Buffer", "global",
                                    text.replace(/^#!.*/, "") + "\n//# sourceURL=" + location.origin + name);
-            run.call(module.exports, module.exports, localRequire, module, name, dirname, process, Buffer, window);
+            try {
+                run.call(module.exports, module.exports, localRequire, module, name, dirname, process, Buffer, window);
+            }
+            catch (e) {
+                delete cache[name];
+                throw e;
+            }
             module.loaded = true;
             return module.exports;
         }
