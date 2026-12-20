@@ -1,6 +1,6 @@
 --- a/src/eventthread.cpp
 +++ b/src/eventthread.cpp
-@@ -115,6 +115,14 @@
+@@ -115,6 +115,15 @@
  
  static uint32_t usrIdStart;
  
@@ -10,16 +10,21 @@
 + * held with it the right button. Mouse-only games need clicks. */
 +static int wlMouseFinger = -1;
 +static int wlRightFinger = -1;
++static int wlTouchLogs = 0;
 +#endif
 +
  bool EventThread::allocUserEvents()
  {
  	usrIdStart = SDL_RegisterEvents(EVENT_COUNT);
-@@ -230,8 +238,17 @@
+@@ -230,8 +239,21 @@
  #ifdef MKXPZ_PORTABLE
  		// On-screen touch controls take the fingers on their buttons
  		if (TouchOverlay::handleEvent(event, win, keyStates)) {
 -			if (event.type == SDL_FINGERUP)
++			if (event.type == SDL_FINGERDOWN && wlTouchLogs < 10) {
++				++wlTouchLogs;
++				Debug() << "Touch: finger" << (int)event.tfinger.fingerId << "on a control button";
++			}
 +			if (event.type == SDL_FINGERUP) {
  				memset(&touchState.fingers[event.tfinger.fingerId % MAX_FINGERS], 0, sizeof(touchState.fingers[0]));
 +				if (event.tfinger.fingerId == wlMouseFinger) {
@@ -34,7 +39,7 @@
  			continue;
  		}
  #endif
-@@ -451,16 +468,44 @@
+@@ -451,16 +473,49 @@
  			case SDL_FINGERDOWN:
  				i = event.tfinger.fingerId;
  				touchState.fingers[i].down = true;
@@ -45,6 +50,11 @@
 +					mouseState.x = event.tfinger.x * winW;
 +					mouseState.y = event.tfinger.y * winH;
 +					mouseState.buttons[SDL_BUTTON_LEFT] = true;
++					if (wlTouchLogs < 10) {
++						++wlTouchLogs;
++						Debug() << "Touch: finger" << i << "is the mouse at" << mouseState.x << mouseState.y
++						        << "window" << winW << winH;
++					}
 +				} else if (wlRightFinger < 0 && i != wlMouseFinger) {
 +					wlRightFinger = i;
 +					mouseState.buttons[SDL_BUTTON_RIGHT] = true;
@@ -79,7 +89,7 @@
  				break;
  
  			default:
-@@ -672,6 +717,10 @@
+@@ -672,6 +727,10 @@
  	memset(&controllerState, 0, sizeof(controllerState));
  	memset(&mouseState.buttons, 0, sizeof(mouseState.buttons));
  	memset(&touchState, 0, sizeof(touchState));

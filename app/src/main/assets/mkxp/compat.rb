@@ -283,7 +283,14 @@ class Win32API
   # game picture is the mouse on Android) and keys known to the engine.
   def self.key_down?(vk)
     case vk
-    when 1 then Input.press?(Input::MOUSELEFT)
+    when 1
+      down = Input.press?(Input::MOUSELEFT)
+      if down != @wl_left_down
+        @wl_left_down = down
+        @wl_left_logs = (@wl_left_logs || 0) + 1
+        System.puts("GetAsyncKeyState: left button #{down ? 'down' : 'up'} at #{Input.mouse_x},#{Input.mouse_y}") rescue nil if @wl_left_logs <= 10
+      end
+      down
     when 2 then Input.press?(Input::MOUSERIGHT)
     when 4 then Input.press?(Input::MOUSEMIDDLE)
     else Input.respond_to?(:pressex?) && vk > 0 && vk < 256 && Input.pressex?(vk)
