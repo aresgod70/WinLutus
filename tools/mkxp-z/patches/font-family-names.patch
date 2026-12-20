@@ -1,0 +1,114 @@
+--- a/src/display/font.cpp
++++ b/src/display/font.cpp
+@@ -21,6 +21,10 @@
+ 
+ #include "font.h"
+ 
++#include <algorithm>
++#include <cstring>
++#include <vector>
++
+ #include "sharedstate.h"
+ #include "filesystem.h"
+ #include "exception.h"
+@@ -133,6 +137,81 @@
+ 	delete p;
+ }
+ 
++/* All family names in the font's "name" table (ids 1 and 16, every
++ * language). FreeType reports one of them, usually the English one, but
++ * Windows finds a font by any of them, and games ask for the localized
++ * name (a Chinese family name when FreeType says just "M"). */
++static uint32_t wlBE32(const uint8_t *b) { return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3]; }
++static uint16_t wlBE16(const uint8_t *b) { return (uint16_t)(b[0] << 8 | b[1]); }
++
++static void wlAppendUtf8(std::string &out, uint32_t c)
++{
++	if (c < 0x80) out += (char)c;
++	else if (c < 0x800) { out += (char)(0xc0 | c >> 6); out += (char)(0x80 | (c & 0x3f)); }
++	else if (c < 0x10000) { out += (char)(0xe0 | c >> 12); out += (char)(0x80 | (c >> 6 & 0x3f)); out += (char)(0x80 | (c & 0x3f)); }
++	else { out += (char)(0xf0 | c >> 18); out += (char)(0x80 | (c >> 12 & 0x3f)); out += (char)(0x80 | (c >> 6 & 0x3f)); out += (char)(0x80 | (c & 0x3f)); }
++}
++
++static std::vector<std::string> wlSfntFamilyNames(SDL_RWops &ops)
++{
++	std::vector<std::string> names;
++	uint8_t head[12];
++	if (SDL_RWseek(&ops, 0, RW_SEEK_SET) < 0 || SDL_RWread(&ops, head, 1, 12) != 12)
++		return names;
++	Sint64 base = 0;
++	if (memcmp(head, "ttcf", 4) == 0) {
++		uint8_t first[4];
++		if (SDL_RWread(&ops, first, 1, 4) != 4) return names;
++		base = wlBE32(first);
++		if (SDL_RWseek(&ops, base, RW_SEEK_SET) < 0 || SDL_RWread(&ops, head, 1, 12) != 12)
++			return names;
++	}
++	uint16_t tables = wlBE16(head + 4);
++	if (tables == 0 || tables > 512) return names;
++	std::vector<uint8_t> dir(tables * 16);
++	if (SDL_RWread(&ops, dir.data(), 1, dir.size()) != dir.size()) return names;
++	uint32_t offset = 0, length = 0;
++	for (uint16_t i = 0; i < tables; i++) {
++		if (memcmp(&dir[i * 16], "name", 4) == 0) {
++			offset = wlBE32(&dir[i * 16 + 8]);
++			length = wlBE32(&dir[i * 16 + 12]);
++			break;
++		}
++	}
++	if (offset == 0 || length < 6 || length > (1u << 20)) return names;
++	std::vector<uint8_t> table(length);
++	if (SDL_RWseek(&ops, offset, RW_SEEK_SET) < 0 || SDL_RWread(&ops, table.data(), 1, length) != length)
++		return names;
++	uint16_t count = wlBE16(&table[2]), strings = wlBE16(&table[4]);
++	for (uint16_t i = 0; i < count && 6u + i * 12u + 12u <= length; i++) {
++		const uint8_t *rec = &table[6 + i * 12];
++		uint16_t platform = wlBE16(rec), encoding = wlBE16(rec + 2), nameId = wlBE16(rec + 6);
++		uint16_t size = wlBE16(rec + 8), at = wlBE16(rec + 10);
++		if (nameId != 1 && nameId != 16) continue;
++		if ((size_t)strings + at + size > length) continue;
++		const uint8_t *raw = &table[strings + at];
++		std::string name;
++		if (platform == 0 || platform == 3) {
++			for (uint16_t k = 0; k + 1 < size; k += 2) {
++				uint32_t c = wlBE16(raw + k);
++				if (c >= 0xd800 && c < 0xdc00 && k + 3 < size) {
++					uint32_t low = wlBE16(raw + k + 2);
++					if (low >= 0xdc00 && low < 0xe000) { c = 0x10000 + ((c - 0xd800) << 10) + (low - 0xdc00); k += 2; }
++				}
++				wlAppendUtf8(name, c);
++			}
++		}
++		else if (platform == 1 && encoding == 0) {
++			bool ascii = true;
++			for (uint16_t k = 0; k < size; k++) if (raw[k] >= 0x80) ascii = false;
++			if (ascii) name.assign((const char *)raw, size);
++		}
++		if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end())
++			names.push_back(name);
++	}
++	return names;
++}
++
+ void SharedFontState::initFontSetCB(SDL_RWops &ops,
+                                     const std::string &filename)
+ {
+@@ -152,6 +231,18 @@
+ 		set.regular = filename;
+ 	else
+ 		set.other = filename;
++
++	/* the other names lead to the same file, unless a font of that
++	 * name of its own was found */
++	std::vector<std::string> names = wlSfntFamilyNames(ops);
++	for (size_t i = 0; i < names.size(); i++) {
++		if (names[i] == family) continue;
++		FontSet &alias = p->sets[names[i]];
++		if (style == "Regular") {
++			if (alias.regular.empty()) alias.regular = filename;
++		}
++		else if (alias.other.empty()) alias.other = filename;
++	}
+ }
+ 
+ TTF_Font *SharedFontState::getFont(std::string family,

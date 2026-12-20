@@ -140,6 +140,8 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     patch -p1 --forward < "$SCRIPT_DIR/patches/marshal-binary-strings.patch"
     # Table#[]= outside the table is ignored even when the value is nil
     patch -p1 --forward < "$SCRIPT_DIR/patches/table-oob-write.patch"
+    # fonts are found by every family name in them, as on Windows
+    patch -p1 --forward < "$SCRIPT_DIR/patches/font-family-names.patch"
     sh make_xxd.sh
 )
 (
