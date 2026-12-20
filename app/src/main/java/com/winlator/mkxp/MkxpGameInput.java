@@ -57,6 +57,8 @@ class MkxpGameInput extends GameInputTarget {
     private final float[] tapStartX = new float[2];
     private final float[] tapStartY = new float[2];
 
+    private int mouseButtons;
+
     MkxpGameInput(View surfaceView) {
         this.surfaceView = surfaceView;
     }
@@ -69,12 +71,19 @@ class MkxpGameInput extends GameInputTarget {
     public void onKey(Binding binding, boolean pressed) {
         if (!isSdlReady() || binding == null) return;
 
+        // Mouse buttons also act as Enter / Escape for games that read only keys
         if (binding == Binding.MOUSE_LEFT_BUTTON) {
+            sendNativeMouseButton(MotionEvent.BUTTON_PRIMARY, pressed);
             sendNativeKey(KeyEvent.KEYCODE_ENTER, pressed);
             return;
         }
         if (binding == Binding.MOUSE_RIGHT_BUTTON) {
+            sendNativeMouseButton(MotionEvent.BUTTON_SECONDARY, pressed);
             sendNativeKey(KeyEvent.KEYCODE_ESCAPE, pressed);
+            return;
+        }
+        if (binding == Binding.MOUSE_MIDDLE_BUTTON) {
+            sendNativeMouseButton(MotionEvent.BUTTON_TERTIARY, pressed);
             return;
         }
 
@@ -93,6 +102,17 @@ class MkxpGameInput extends GameInputTarget {
         if (!isSdlReady()) return;
         sendNativeKey(keyCode, true);
         handler.postDelayed(() -> sendNativeKey(keyCode, false), 60);
+    }
+
+    /** Presses a mouse button where the mouse is, without moving it (mouse-only games). */
+    private void sendNativeMouseButton(int button, boolean pressed) {
+        int state = pressed ? (mouseButtons | button) : (mouseButtons & ~button);
+        if (state == mouseButtons) return;
+        mouseButtons = state;
+        try {
+            SDLActivity.onNativeMouse(state, pressed ? MotionEvent.ACTION_DOWN : MotionEvent.ACTION_UP, 0f, 0f, true);
+        }
+        catch (UnsatisfiedLinkError ignored) {}
     }
 
     private void sendNativeKey(int keyCode, boolean pressed) {
