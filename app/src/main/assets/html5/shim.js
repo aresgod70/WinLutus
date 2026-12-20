@@ -1433,6 +1433,52 @@
         }
     }));
 
+    // koffi loads native .dll files (Steam wrappers); there are none here.
+    // Every foreign function answers like Steam not running: false, 0, "".
+    function koffiDefault(type) {
+        type = String(type || "").replace(/\s+/g, " ").trim().toLowerCase();
+        if (type === "void") return undefined;
+        if (type === "bool") return false;
+        if (/char ?\*|str|string/.test(type)) return "";
+        if (/\*/.test(type)) return null;
+        if (/64/.test(type)) return 0;
+        return 0;
+    }
+    function koffiFunc(signature, result) {
+        var type = result;
+        if (type === undefined) {
+            var match = /^\s*(.*?)\s*[A-Za-z_]\w*\s*\(/.exec(String(signature));
+            type = match ? match[1] : "int";
+        }
+        var value = koffiDefault(typeof type === "string" ? type : "int");
+        var fn = function () { return value; };
+        fn.async = function () {
+            var callback = arguments[arguments.length - 1];
+            if (typeof callback === "function") setTimeout(function () { callback(null, value); }, 0);
+        };
+        return fn;
+    }
+    var koffiType = function (name) { return looseObject({name: String(name || "")}); };
+    var koffiStub = looseObject({
+        load: function () {
+            return looseObject({
+                func: function (signature, result) { return koffiFunc(signature, typeof result === "string" ? result : undefined); },
+                symbol: function () { return null; },
+                unload: function () {}
+            });
+        },
+        func: function (signature, result) { return koffiFunc(signature, typeof result === "string" ? result : undefined); },
+        struct: koffiType, pack: koffiType, union: koffiType, opaque: koffiType, pointer: koffiType,
+        array: koffiType, alias: koffiType, proto: koffiType, callback: koffiType, types: {},
+        out: function (t) { return t; }, inout: function (t) { return t; },
+        register: function () { return null; }, unregister: function () {},
+        sizeof: function () { return 8; }, alignof: function () { return 8; },
+        decode: function () { return null; }, encode: function () {}, address: function () { return 0; },
+        as: function (v) { return v; }, free: function () {}, alloc: function () { return null; },
+        config: function () { return {}; }, version: "0.0.0-stub"
+    });
+    modules.koffi = koffiStub;
+
     function require(name) {
         if (Object.prototype.hasOwnProperty.call(modules, name)) return modules[name];
         // node:fs, node:path/posix...
