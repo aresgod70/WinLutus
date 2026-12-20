@@ -1,0 +1,92 @@
+--- a/src/eventthread.cpp
++++ b/src/eventthread.cpp
+@@ -115,6 +115,14 @@
+ 
+ static uint32_t usrIdStart;
+ 
++#ifdef MKXPZ_PORTABLE
++/* A finger on the game picture (not on a control button) is the mouse:
++ * the first one holds the left button where it touches, a second one
++ * held with it the right button. Mouse-only games need clicks. */
++static int wlMouseFinger = -1;
++static int wlRightFinger = -1;
++#endif
++
+ bool EventThread::allocUserEvents()
+ {
+ 	usrIdStart = SDL_RegisterEvents(EVENT_COUNT);
+@@ -230,8 +238,17 @@
+ #ifdef MKXPZ_PORTABLE
+ 		// On-screen touch controls take the fingers on their buttons
+ 		if (TouchOverlay::handleEvent(event, win, keyStates)) {
+-			if (event.type == SDL_FINGERUP)
++			if (event.type == SDL_FINGERUP) {
+ 				memset(&touchState.fingers[event.tfinger.fingerId % MAX_FINGERS], 0, sizeof(touchState.fingers[0]));
++				if (event.tfinger.fingerId == wlMouseFinger) {
++					mouseState.buttons[SDL_BUTTON_LEFT] = false;
++					wlMouseFinger = -1;
++				}
++				if (event.tfinger.fingerId == wlRightFinger) {
++					mouseState.buttons[SDL_BUTTON_RIGHT] = false;
++					wlRightFinger = -1;
++				}
++			}
+ 			continue;
+ 		}
+ #endif
+@@ -451,16 +468,44 @@
+ 			case SDL_FINGERDOWN:
+ 				i = event.tfinger.fingerId;
+ 				touchState.fingers[i].down = true;
++#ifdef MKXPZ_PORTABLE
++				if (wlMouseFinger < 0) {
++					wlMouseFinger = i;
++					mouseState.inWindow = true;
++					mouseState.x = event.tfinger.x * winW;
++					mouseState.y = event.tfinger.y * winH;
++					mouseState.buttons[SDL_BUTTON_LEFT] = true;
++				} else if (wlRightFinger < 0 && i != wlMouseFinger) {
++					wlRightFinger = i;
++					mouseState.buttons[SDL_BUTTON_RIGHT] = true;
++				}
++#endif
+ 
+ 			case SDL_FINGERMOTION:
+ 				i = event.tfinger.fingerId;
+ 				touchState.fingers[i].x = event.tfinger.x * winW;
+ 				touchState.fingers[i].y = event.tfinger.y * winH;
++#ifdef MKXPZ_PORTABLE
++				if (i == wlMouseFinger) {
++					mouseState.x = touchState.fingers[i].x;
++					mouseState.y = touchState.fingers[i].y;
++				}
++#endif
+ 				break;
+ 
+ 			case SDL_FINGERUP:
+ 				i = event.tfinger.fingerId;
+ 				memset(&touchState.fingers[i], 0, sizeof(touchState.fingers[0]));
++#ifdef MKXPZ_PORTABLE
++				if (i == wlMouseFinger) {
++					mouseState.buttons[SDL_BUTTON_LEFT] = false;
++					wlMouseFinger = -1;
++				}
++				if (i == wlRightFinger) {
++					mouseState.buttons[SDL_BUTTON_RIGHT] = false;
++					wlRightFinger = -1;
++				}
++#endif
+ 				break;
+ 
+ 			default:
+@@ -672,6 +717,10 @@
+ 	memset(&controllerState, 0, sizeof(controllerState));
+ 	memset(&mouseState.buttons, 0, sizeof(mouseState.buttons));
+ 	memset(&touchState, 0, sizeof(touchState));
++#ifdef MKXPZ_PORTABLE
++	wlMouseFinger = -1;
++	wlRightFinger = -1;
++#endif
+ }
+ 
+ void EventThread::setFullscreen(SDL_Window *win, bool mode)

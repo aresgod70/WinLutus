@@ -144,6 +144,8 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     patch -p1 --forward < "$SCRIPT_DIR/patches/font-family-names.patch"
     # files are opened whatever their case, as on Windows (zipped games)
     patch -p1 --forward < "$SCRIPT_DIR/patches/case-fallback.patch"
+    # a finger on the game picture is the mouse (mouse-only games)
+    patch -p1 --forward < "$SCRIPT_DIR/patches/touch-mouse.patch"
     sh make_xxd.sh
 )
 (

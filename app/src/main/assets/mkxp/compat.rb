@@ -217,7 +217,7 @@ class Win32API
       path = ((Dir.pwd rescue ".") + "/Game.exe").to_s
       Win32API.write_cstr(buf, path, size)
     when "GetAsyncKeyState", "GetKeyState"
-      0
+      Win32API.key_down?(a[0].to_i) ? -32768 : 0
     when "GetKeyboardState"
       1
     when "FindWindow", "FindWindowA", "FindWindowW", "FindWindowEx", "FindWindowExA",
@@ -278,6 +278,19 @@ class Win32API
   alias Call call
 
   LOGGED = {}
+
+  # Virtual-key state for GetAsyncKeyState: mouse buttons (a finger on the
+  # game picture is the mouse on Android) and keys known to the engine.
+  def self.key_down?(vk)
+    case vk
+    when 1 then Input.press?(Input::MOUSELEFT)
+    when 2 then Input.press?(Input::MOUSERIGHT)
+    when 4 then Input.press?(Input::MOUSEMIDDLE)
+    else Input.respond_to?(:pressex?) && vk > 0 && vk < 256 && Input.pressex?(vk)
+    end
+  rescue StandardError
+    false
+  end
 
   # tktk_bitmap.dll (older names hn_rg_bitmap / hn_rx_bitmap): bitmap effects
   # used by many scripts, e.g. HN_Light darkness. Bitmaps come as object_id.
