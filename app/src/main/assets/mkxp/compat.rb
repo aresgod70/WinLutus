@@ -29,6 +29,11 @@ class NilClass
   end
 end
 
+# Hash#index(value) was Ruby 1.9's name for Hash#key; Ruby 3 removed it.
+class Hash
+  alias_method :index, :key unless method_defined?(:index)
+end
+
 # Ruby 1.9's DL library (RGSS3 scripts that call user32/kernel32 through
 # DL::CFunc). Ruby 3 has no DL. Function and buffer addresses are fake numbers;
 # calls go to the Win32API shim below with buffers passed as Strings, and
