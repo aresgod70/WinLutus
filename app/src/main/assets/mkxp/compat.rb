@@ -34,6 +34,18 @@ class Hash
   alias_method :index, :key unless method_defined?(:index)
 end
 
+# Ruby 1.9 (RGSS3) ignored arguments to new for a class without its own
+# initialize (Scene_Menu.new(0)); Ruby 3 raises ArgumentError.
+if defined?(rgss_main)
+  verbose, $VERBOSE = $VERBOSE, nil
+  class Object
+    private
+    def initialize(*_args)
+    end
+  end
+  $VERBOSE = verbose
+end
+
 # Ruby 1.8 (RGSS1/2) had String#to_a: the lines of the string, [] if empty.
 # Only for those games: it changes what Array(str) and [*str] return.
 unless defined?(rgss_main)
