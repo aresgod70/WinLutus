@@ -892,6 +892,17 @@ if $RGSS_SCRIPTS.is_a?(Array) && defined?(RubyVM::InstructionSequence)
           rows[n - 1] = fixed
           changed = true
         end
+        # Ruby 1.8 compiled next/break/redo outside a block (a method body)
+        # and raised LocalJumpError only if that line ran; Ruby 3 refuses
+        # the whole script. Raise the same error at that point instead.
+        e.message.scan(/:(\d+): Invalid (next|break|redo)\b/).uniq.each do |n, word|
+          row = rows[n.to_i - 1]
+          next unless row
+          fixed = row.sub(/(?<![.:\w])#{word}\b(?!\?|!)/) { "raise(LocalJumpError, \"unexpected #{word}\")" }
+          next if fixed == row
+          rows[n.to_i - 1] = fixed
+          changed = true
+        end
         break unless changed
         code = rows.join("\n")
       end
