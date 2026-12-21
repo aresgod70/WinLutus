@@ -1094,7 +1094,14 @@
             openExternal: function (url) { window.open(url, "_blank"); },
             openItem: noop, showItemInFolder: noop
         },
-        Screen: {Init: noop, screens: [], on: noop},
+        // one screen, the size of the page (games place their window on it)
+        Screen: {Init: noop, on: noop, removeListener: noop, screens: [(function () {
+            function rect() { return {x: 0, y: 0, width: window.innerWidth, height: window.innerHeight}; }
+            var screen = {id: 1, scaleFactor: window.devicePixelRatio || 1, isBuiltIn: true, rotation: 0, touchSupport: 1};
+            Object.defineProperty(screen, "bounds", {enumerable: true, get: rect});
+            Object.defineProperty(screen, "work_area", {enumerable: true, get: rect});
+            return screen;
+        })()]},
         Menu: function () { return stubObject({items: [], append: noop, insert: noop, createMacBuiltin: noop}); },
         MenuItem: function (options) { return stubObject(options || {}); },
         Clipboard: {get: function () { return stubObject({get: function () { return ""; }, set: noop, clear: noop}); }},
