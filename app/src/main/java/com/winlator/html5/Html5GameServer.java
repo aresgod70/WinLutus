@@ -181,7 +181,7 @@ class Html5GameServer {
         Uri url = request.getUrl();
         if (!isGameUrl(url)) return null;
 
-        String path = url.getPath();
+        String path = decodePath(url.getEncodedPath());
         if (path == null || path.isEmpty() || path.equals("/")) path = "/" + game.entry;
         else if (!webRoot.isEmpty() && !path.startsWith("/__winlator") && !path.startsWith("/" + webRoot)) {
             String rooted = "/" + webRoot + path.substring(1);
@@ -335,6 +335,36 @@ class Html5GameServer {
         catch (Exception ignored) {
             return null;
         }
+    }
+
+    /**
+     * Decodes %XX escapes in a URL path. Like NW.js file URLs, a '%' that
+     * doesn't start a valid escape stays as it is: a game can ask for a file
+     * named "a%(9).png" without encoding it, and Uri.getPath() would turn
+     * that into a replacement character.
+     */
+    static String decodePath(String encoded) {
+        if (encoded == null || encoded.indexOf('%') < 0) return encoded;
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream(encoded.length());
+        StringBuilder result = new StringBuilder(encoded.length());
+        int length = encoded.length();
+        for (int i = 0; i < length; ) {
+            char c = encoded.charAt(i);
+            if (c == '%' && i + 2 < length
+                    && Character.digit(encoded.charAt(i + 1), 16) >= 0 && Character.digit(encoded.charAt(i + 2), 16) >= 0) {
+                bytes.write(Integer.parseInt(encoded.substring(i + 1, i + 3), 16));
+                i += 3;
+                continue;
+            }
+            if (bytes.size() > 0) {
+                result.append(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
+                bytes.reset();
+            }
+            result.append(c);
+            i++;
+        }
+        if (bytes.size() > 0) result.append(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
+        return result.toString();
     }
 
     private static boolean isHtml(String path) {
