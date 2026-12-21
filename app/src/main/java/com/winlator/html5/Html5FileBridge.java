@@ -34,6 +34,14 @@ class Html5FileBridge {
     private final HashSet<String> hidden = new HashSet<>();
     private final File hiddenList;
 
+    /** unpacks a zip entry to the cache once (the game server's), or null */
+    private java.util.function.Function<Html5Archive.Entry, File> unpacker;
+    private static final long UNPACK_FOR_RANGES = 4L * 1024 * 1024;
+
+    void setUnpacker(java.util.function.Function<Html5Archive.Entry, File> unpacker) {
+        this.unpacker = unpacker;
+    }
+
     Html5FileBridge(Html5GameActivity activity, Html5Game game) {
         this.activity = activity;
         this.rootDir = canonical(game.gameDir);
@@ -225,6 +233,28 @@ class Html5FileBridge {
         if (entry == null) return null;
         if (offset >= entry.size) return "";
         int toRead = (int) Math.min(length, entry.size - offset);
+        // a compressed entry can only be read from its start: a game that
+        // reads parts of a large pack file would inflate it again for every
+        // part, so unpack it to the cache once and read that
+        if (entry.isCompressed() && entry.size > UNPACK_FOR_RANGES && unpacker != null) {
+            File unpacked = unpacker.apply(entry);
+            if (unpacked != null) {
+                try (RandomAccessFile raf = new RandomAccessFile(unpacked, "r")) {
+                    byte[] buf = new byte[toRead];
+                    raf.seek(offset);
+                    int total = 0;
+                    while (total < toRead) {
+                        int n = raf.read(buf, total, toRead - total);
+                        if (n < 0) break;
+                        total += n;
+                    }
+                    return Base64.encodeToString(buf, 0, total, Base64.NO_WRAP);
+                }
+                catch (IOException e) {
+                    // fall back to reading the zip
+                }
+            }
+        }
         try (InputStream in = archive.openStream(entry)) {
             long remaining = offset;
             while (remaining > 0) {

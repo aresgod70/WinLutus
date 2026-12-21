@@ -131,7 +131,9 @@ public class Html5GameActivity extends AppCompatActivity {
         }
 
         server = new Html5GameServer(this, game, this::log);
-        webView.addJavascriptInterface(new Html5FileBridge(this, game), "WinlatorFS");
+        Html5FileBridge fileBridge = new Html5FileBridge(this, game);
+        fileBridge.setUnpacker(server::extractEntry);
+        webView.addJavascriptInterface(fileBridge, "WinlatorFS");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override

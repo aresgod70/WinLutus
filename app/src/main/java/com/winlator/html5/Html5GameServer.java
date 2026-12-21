@@ -486,7 +486,7 @@ class Html5GameServer {
      * ranges from the start, and inflating from the start for each one is slow.
      * Null when it can't be unpacked (then it is served from the zip).
      */
-    private File extractEntry(Html5Archive.Entry entry) {
+    File extractEntry(Html5Archive.Entry entry) {
         Object lock = extractLocks.computeIfAbsent(entry.name, (key) -> new Object());
         synchronized (lock) {
             File target = new File(extractDir, entry.name);
