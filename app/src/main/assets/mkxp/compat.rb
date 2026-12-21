@@ -1064,7 +1064,21 @@ module WlZipFs
       data.force_encoding(enc ? (Encoding.find(enc.to_s) rescue Encoding::UTF_8) : Encoding.default_external)
       data = data.byteslice(3..-1).force_encoding(data.encoding) if bom && data.b.start_with?("\xEF\xBB\xBF".b)
     end
-    StringIO.new(data, "r")
+    io = StringIO.new(data, "r")
+    io.instance_variable_set(:@__wl_path, real)
+    io.extend(FileLike)
+  end
+
+  # File methods games call on an open file (the save screen compares
+  # file.mtime of each save); a file read from the zip has the zip's date
+  module FileLike
+    def path; @__wl_path; end
+    alias_method :to_path, :path
+    def mtime; WlZipFs.time; end
+    def atime; WlZipFs.time; end
+    def ctime; WlZipFs.time; end
+    def flock(*); 0; end
+    def chmod(*); 0; end
   end
 
   # A file written into a folder that exists only in the zip (Save/,
