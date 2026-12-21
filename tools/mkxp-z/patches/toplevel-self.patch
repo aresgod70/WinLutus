@@ -1,0 +1,14 @@
+--- a/binding/binding-mri.cpp
++++ b/binding/binding-mri.cpp
+@@ -862,7 +862,10 @@
+ };
+ 
+ static VALUE evalHelper(evalArg *arg) {
+-    VALUE argv[] = {arg->string, Qnil, arg->filename};
++    // As in RGSS, top-level self is main (scripts call include Module at the
++    // top); a copy of TOPLEVEL_BINDING per script keeps locals to that script.
++    VALUE binding = rb_obj_dup(rb_const_get(rb_cObject, rb_intern("TOPLEVEL_BINDING")));
++    VALUE argv[] = {arg->string, binding, arg->filename};
+     return rb_funcall2(Qnil, rb_intern("eval"), ARRAY_SIZE(argv), argv);
+ }
+ 

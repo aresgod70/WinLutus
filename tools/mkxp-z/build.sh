@@ -148,6 +148,8 @@ echo "== [3/6] Fetching native dependencies & applying Winlator patches"
     patch -p1 --forward < "$SCRIPT_DIR/patches/touch-mouse.patch"
     # bool properties take any value, as in RGSS (visible = 1)
     patch -p1 --forward < "$SCRIPT_DIR/patches/bool-truthy.patch"
+    # top-level self is main, as in RGSS (include Module at the top of a script)
+    patch -p1 --forward < "$SCRIPT_DIR/patches/toplevel-self.patch"
     sh make_xxd.sh
 )
 (
