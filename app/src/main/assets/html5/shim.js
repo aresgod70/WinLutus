@@ -66,7 +66,32 @@
                 (options === undefined || typeof options === "boolean")) {
                 options = {capture: !!options, passive: false};
             }
+            // NW.js gives a window error listener added while the page is
+            // still loading only a muted "Script error." (error null), so
+            // RPG Maker MZ starts even when a plugin throws at load time.
+            if (type === "error" && this === window && typeof listener === "function" &&
+                document.readyState !== "complete" && !listener.__winlatorRawError) {
+                var inner = listener;
+                listener = mutedErrorListeners.get(inner);
+                if (!listener) {
+                    listener = function (e) {
+                        if (e instanceof ErrorEvent && e.error) {
+                            e = new ErrorEvent("error", {message: "Script error.", filename: "", lineno: 0, colno: 0, error: null});
+                        }
+                        return inner.call(this, e);
+                    };
+                    mutedErrorListeners.set(inner, listener);
+                }
+            }
             return origAddEventListener.call(this, type, listener, options);
+        };
+        var mutedErrorListeners = new WeakMap();
+        var origRemoveEventListener = EventTarget.prototype.removeEventListener;
+        EventTarget.prototype.removeEventListener = function (type, listener, options) {
+            if (type === "error" && this === window && mutedErrorListeners.has(listener)) {
+                listener = mutedErrorListeners.get(listener);
+            }
+            return origRemoveEventListener.call(this, type, listener, options);
         };
     }
 
@@ -89,7 +114,9 @@
             logged++;
             console.log("Winlator " + kind + " stack: " + String(err.stack).slice(0, 2000));
         }
-        window.addEventListener("error", function (e) { logStack("error", e.error); }, true);
+        var onError = function (e) { logStack("error", e.error); };
+        onError.__winlatorRawError = true;
+        window.addEventListener("error", onError, true);
         window.addEventListener("unhandledrejection", function (e) { logStack("rejection", e.reason); });
     })();
     // RPG Maker: a plugin file renamed with a prefix (villaA_Foo.js) is
