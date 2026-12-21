@@ -31,7 +31,7 @@ public class Html5GameScanner {
     /** "x://" for any scheme but app (cleanPath), file and http(s) */
     private static final Pattern CUSTOM_SCHEME = Pattern.compile("^(?!(?:app|file|https?):)[a-z][a-z0-9+.-]*://", Pattern.CASE_INSENSITIVE);
     private static final Pattern HTML_LITERAL = Pattern.compile("['\"`]([^'\"`\\r\\n]+\\.html?)['\"`]", Pattern.CASE_INSENSITIVE);
-    private static final Pattern REQUIRE_ELECTRON = Pattern.compile("require\\(\\s*['\"]electron['\"]\\s*\\)|from\\s+['\"]electron['\"]");
+    static final Pattern REQUIRE_ELECTRON = Pattern.compile("require\\(\\s*['\"]electron['\"]\\s*\\)|from\\s+['\"]electron['\"]");
     private static final Set<String> FLASH_ENTRY_NAMES = new HashSet<>(Arrays.asList(
         "index.swf", "main.swf", "game.swf", "start.swf", "loader.swf", "preloader.swf", "play.swf", "title.swf"
     ));

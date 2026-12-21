@@ -96,6 +96,12 @@ class Html5GameServer {
         // the shim runs an Electron game's main script (including Electron-packaged TyranoScript);
         // it learns which script from its url
         String main = (game.engine == Html5Engine.ELECTRON || game.engine == Html5Engine.TYRANOSCRIPT) ? readElectronMain() : null;
+        // RPG Maker games packaged with Electron: their main script's preload
+        // sets things up the game checks for (window.isElectron, mainModule)
+        if (main == null && (game.engine == Html5Engine.RPGMAKER_MV || game.engine == Html5Engine.RPGMAKER_MZ)) {
+            main = readElectronMain();
+            if (main != null && !requiresElectron(main)) main = null;
+        }
         this.webRoot = main != null ? findWebRoot(main) : "";
         if (main != null) this.shimUrl = SHIM_PATH + "?electron=" + Uri.encode(main, "/");
         else if (game.engine == Html5Engine.WEB) this.shimUrl = SHIM_PATH + "?node=0";
@@ -125,6 +131,23 @@ class Html5GameServer {
         catch (Exception e) {
             logger.accept("package.json: " + e);
             return null;
+        }
+    }
+
+    private boolean requiresElectron(String main) {
+        try {
+            byte[] data;
+            Html5Archive.Entry entry = archive != null ? archive.getEntry(main) : null;
+            if (entry != null) data = archive.read(entry);
+            else {
+                File file = new File(game.gameDir, main);
+                if (!file.isFile()) return false;
+                data = readAll(new FileInputStream(file));
+            }
+            return Html5GameScanner.REQUIRE_ELECTRON.matcher(new String(data, StandardCharsets.UTF_8)).find();
+        }
+        catch (IOException e) {
+            return false;
         }
     }
 
