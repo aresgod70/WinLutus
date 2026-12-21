@@ -183,6 +183,30 @@
         if (electronMain || /[?&]node=0(&|$)/.test(shimSrc)) withNode = false;
     }
     catch (e) {}
+    // NW.js reads game files from disk: a request for a missing file fails
+    // (error event, status 0) instead of loading a 404 page. RPG Maker MV's
+    // image decrypter only handles the failure; after a 404 load it left the
+    // picture loading forever. Plain web pages keep the 404.
+    if (window.XMLHttpRequest && !/[?&]node=0(&|$)/.test(shimSrc || "")) {
+        (function () {
+            var OrigXHR = window.XMLHttpRequest;
+            var WinlatorXHR = function () {
+                var xhr = new OrigXHR();
+                xhr.addEventListener("load", function (e) {
+                    if (xhr.status !== 404) return;
+                    try { if (new URL(xhr.responseURL || location.href).origin !== location.origin) return; }
+                    catch (err) { return; }
+                    e.stopImmediatePropagation();
+                    Object.defineProperty(xhr, "status", {configurable: true, get: function () { return 0; }});
+                    xhr.dispatchEvent(new ProgressEvent("error"));
+                });
+                return xhr;
+            };
+            WinlatorXHR.prototype = OrigXHR.prototype;
+            ["UNSENT", "OPENED", "HEADERS_RECEIVED", "LOADING", "DONE"].forEach(function (k) { WinlatorXHR[k] = OrigXHR[k]; });
+            window.XMLHttpRequest = WinlatorXHR;
+        })();
+    }
     var noop = function () {};
 
     /* ---------- Buffer (just enough for fs) ---------- */
