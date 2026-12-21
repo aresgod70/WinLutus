@@ -1448,3 +1448,96 @@ class << Dir
     end
   end
 end
+
+# A game can name a font from its Fonts/ folder that has (almost) no glyph
+# outlines. RPG Maker XP/VX never load that folder, so on Windows such a name
+# is simply missing and the next name in the list is used; mkxp-z loads the
+# folder for every version and would draw blank text. Treat such fonts as
+# missing.
+module WlBlankFonts
+  def self.names
+    @names ||= begin
+      found = []
+      files = (Dir.glob("Fonts/*") rescue []) + (Dir.glob("fonts/*") rescue [])
+      files.uniq.each do |f|
+        next unless f =~ /\.(ttf|otf)\z/i
+        data = (File.binread(f) rescue nil)
+        found.concat(blank_families(data)) if data
+      end
+      System.puts("Fonts without glyphs, treated as missing: #{found.uniq.join(', ')}") rescue nil unless found.empty?
+      found.map(&:downcase).uniq
+    end
+  end
+
+  def self.blank?(name)
+    name.is_a?(String) && names.include?(name.downcase)
+  end
+
+  # family names of a TrueType font whose glyphs are nearly all empty
+  def self.blank_families(d)
+    return [] if d.bytesize < 12
+    tables = {}
+    d.byteslice(4, 2).unpack1("n").times do |i|
+      tag, _sum, off, len = d.byteslice(12 + 16 * i, 16).unpack("a4NNN")
+      tables[tag] = [off, len]
+    end
+    return [] unless tables["glyf"] && tables["loca"] && tables["maxp"] && tables["head"] && tables["name"]
+    glyphs = d.byteslice(tables["maxp"][0] + 4, 2).unpack1("n")
+    return [] if glyphs < 100
+    long = d.byteslice(tables["head"][0] + 50, 2).unpack1("n") != 0
+    loca = d.byteslice(tables["loca"][0], (glyphs + 1) * (long ? 4 : 2)).unpack(long ? "N*" : "n*")
+    outlined = (0...glyphs).count { |i| loca[i + 1].to_i > loca[i].to_i }
+    return [] if outlined * 50 > glyphs # more than 2% have shapes
+    off = tables["name"][0]
+    _fmt, count, strings = d.byteslice(off, 6).unpack("nnn")
+    count.times.map do |j|
+      pid, _eid, _lid, nid, len, o = d.byteslice(off + 6 + 12 * j, 12).unpack("n6")
+      next unless [1, 4, 16].include?(nid)
+      raw = d.byteslice(off + strings + o, len)
+      (pid == 0 || pid == 3) ? raw.force_encoding("UTF-16BE").encode("UTF-8") : raw.force_encoding("ISO-8859-1").encode("UTF-8")
+    end.compact.uniq
+  rescue StandardError
+    []
+  end
+
+  def self.filter(names)
+    list = names.is_a?(Array) ? names : [names]
+    kept = list.reject { |n| blank?(n) }
+    return names if kept.size == list.size
+    kept.empty? ? (Font.__winlator_cjk_fallback || names) : (names.is_a?(Array) ? kept : kept.first)
+  end
+end
+
+if defined?(Font)
+  class Font
+    class << self
+      alias_method :__wl_blank_exist?, :exist?
+      def exist?(name)
+        return false if WlBlankFonts.blank?(name)
+        __wl_blank_exist?(name)
+      end
+
+      alias_method :__wl_blank_default_name=, :default_name=
+      def default_name=(names)
+        send(:__wl_blank_default_name=, WlBlankFonts.filter(names))
+      end
+    end
+
+    alias_method :__wl_blank_initialize, :initialize
+    def initialize(*args)
+      args[0] = WlBlankFonts.filter(args[0]) if !args.empty? && !args[0].nil?
+      __wl_blank_initialize(*args)
+    end
+
+    alias_method :__wl_blank_name=, :name=
+    def name=(names)
+      send(:__wl_blank_name=, WlBlankFonts.filter(names))
+    end
+  end
+
+  begin
+    Font.default_name = Font.default_name
+  rescue StandardError
+    nil
+  end
+end
