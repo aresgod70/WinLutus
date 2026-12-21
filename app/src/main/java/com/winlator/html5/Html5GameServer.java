@@ -151,10 +151,15 @@ class Html5GameServer {
         }
     }
 
+    private static final Pattern PROTOCOL_HANDLER = Pattern.compile(
+        "protocol\\.(handle|register(File|Buffer|Stream|String)Protocol)\\s*\\(");
+
     /**
-     * Electron games that serve their page with electron-serve (app://-/) see
-     * the page's folder as the site root: the page asks for /_app/... and its
-     * router expects the address "/". Serve that folder at "/" the same way.
+     * Electron games that serve their page with electron-serve (app://-/), or
+     * with their own handler for a scheme (protocol.handle("app", ...) that
+     * serves the app/ folder for app://game/index.html), see the page's folder
+     * as the site root: the page asks for /_app/... and its router expects the
+     * address "/". Serve that folder at "/" the same way.
      */
     private String findWebRoot(String main) {
         int slash = game.entry.lastIndexOf('/');
@@ -169,7 +174,7 @@ class Html5GameServer {
                 data = readAll(new FileInputStream(file));
             }
             String script = new String(data, StandardCharsets.UTF_8);
-            if (!script.contains("electron-serve")) return "";
+            if (!script.contains("electron-serve") && !PROTOCOL_HANDLER.matcher(script).find()) return "";
             return game.entry.substring(0, slash + 1);
         }
         catch (IOException e) {
