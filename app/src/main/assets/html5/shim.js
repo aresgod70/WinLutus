@@ -119,6 +119,23 @@
         window.addEventListener("error", onError, true);
         window.addEventListener("unhandledrejection", function (e) { logStack("rejection", e.reason); });
     })();
+    // RPG Maker MoviePicture: an "outer" movie is joined to the save folder's
+    // parent into a full path; on Windows its drive letter tells the plugin to
+    // use it as is. Our full paths start with "/" instead, so without this the
+    // folder and extension were added a second time.
+    window.addEventListener("load", function () {
+        var im = window.ImageManager;
+        if (!im || typeof im.getVideoFilePath !== "function" || im.getVideoFilePath.__winlator) return;
+        var orig = im.getVideoFilePath;
+        var patched = function (filename) {
+            if (typeof filename === "string" && filename.charAt(0) === "/") {
+                return encodeURI(filename);
+            }
+            return orig.apply(this, arguments);
+        };
+        patched.__winlator = true;
+        im.getVideoFilePath = patched;
+    });
     // RPG Maker: a plugin file renamed with a prefix (villaA_Foo.js) is
     // registered under the new name, while the plugin still asks for the
     // settings of its own name (Foo). Fall back to "<prefix>_Foo" then.
