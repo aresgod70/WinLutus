@@ -987,6 +987,17 @@ module WlZipFs
     Android.wl_zip_lookup(r) rescue nil
   end
 
+  # time for files that are only in the zip: the zip's own date (the game
+  # zip sits next to its work folder), so files saved later are newer
+  def self.time
+    @time ||= begin
+      zip = base.to_s + ".zip"
+      File.__wl_real_exist?(zip) ? File.__wl_real_mtime(zip) : Time.at(0)
+    rescue StandardError
+      Time.at(0)
+    end
+  end
+
   def self.file(path)
     res = lookup(path)
     res && !res[1] ? res[0] : nil
@@ -1161,6 +1172,15 @@ class << File
   def size?(name)
     s = (size(name) rescue nil)
     s && s > 0 ? s : nil
+  end
+
+  # games compare save times (File.mtime of a save that is still in the zip)
+  [:mtime, :atime, :ctime].each do |m|
+    alias_method :"__wl_real_#{m}", m
+    define_method(m) do |name|
+      return send(:"__wl_real_#{m}", name) if __wl_real_exist?(name) || WlZipFs.lookup(name).nil?
+      WlZipFs.time
+    end
   end
 
   def write(name, *args, **opts)
