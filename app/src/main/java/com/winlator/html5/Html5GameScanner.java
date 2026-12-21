@@ -11,6 +11,7 @@ import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -187,6 +188,18 @@ public class Html5GameScanner {
         if (new File(app, "package.json").isFile()) {
             candidate = detect(app, null, new FolderTree(app), existing, dir.getName());
             if (candidate != null) return candidate;
+            // an Electron shell whose page is in another folder of resources/
+            // (resources/content/index.html served through its own scheme)
+            File[] others = new File(dir, "resources").listFiles(File::isDirectory);
+            if (others != null) {
+                Arrays.sort(others, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+                for (File other : others) {
+                    if (other.getName().equalsIgnoreCase("app")) continue;
+                    if (!new File(other, "index.html").isFile() && !new File(other, "index.htm").isFile()) continue;
+                    candidate = detectPlainPage(other, null, new FolderTree(other), existing, dir.getName());
+                    if (candidate != null) return candidate;
+                }
+            }
         }
 
         for (String name : findPackedCandidates(dir)) {
@@ -515,6 +528,24 @@ public class Html5GameScanner {
             Candidate candidate = detect(dataDir, archiveName, tree, existing, name);
             if (candidate == null && sub.isEmpty()) candidate = detectPlainPage(dataDir, archiveName, tree, existing, name);
             if (candidate != null) return candidate;
+        }
+        // an Electron shell whose page is in another folder of resources/
+        String resources = root.isEmpty() ? "resources" : root + "/resources";
+        if (whole.getEntry(resources + "/app/package.json") != null) {
+            List<String> others = whole.list(resources);
+            if (others != null) {
+                Collections.sort(others, String.CASE_INSENSITIVE_ORDER);
+                for (String other : others) {
+                    String path = resources + "/" + other;
+                    if (other.equalsIgnoreCase("app") || !whole.isDirectory(path)) continue;
+                    if (whole.getEntry(path + "/index.html") == null && whole.getEntry(path + "/index.htm") == null) continue;
+                    Html5Archive archive = Html5Archive.open(zip, path);
+                    if (archive == null) continue;
+                    String archiveName = "../" + zip.getName() + "!/" + path + "/";
+                    Candidate candidate = detectPlainPage(dataDir, archiveName, new ArchiveTree(archive), existing, name);
+                    if (candidate != null) return candidate;
+                }
+            }
         }
         return null;
     }
