@@ -89,6 +89,7 @@ public class Html5Archive {
     private final HashMap<String, Entry> entries = new HashMap<>();
     private final HashMap<String, Entry> entriesByLowerName = new HashMap<>();
     private final HashMap<String, Set<String>> directories = new HashMap<>();
+    private final HashMap<String, String> directoriesByLowerName = new HashMap<>();
 
     private Html5Archive(File file) {
         this.file = file;
@@ -337,6 +338,7 @@ public class Html5Archive {
     private void addDirectory(String dir) {
         if (directories.containsKey(dir)) return;
         directories.put(dir, new LinkedHashSet<>());
+        directoriesByLowerName.putIfAbsent(dir.toLowerCase(Locale.ENGLISH), dir);
         if (dir.isEmpty()) return;
         String parent = parentOf(dir);
         addDirectory(parent);
@@ -378,13 +380,19 @@ public class Html5Archive {
     }
 
     public boolean isDirectory(String path) {
+        return directoryName(path) != null;
+    }
+
+    /** the archive's spelling of a directory; Windows paths are case-insensitive */
+    private String directoryName(String path) {
         String name = normalize(path);
-        return name != null && directories.containsKey(name);
+        if (name == null || directories.containsKey(name)) return name;
+        return directoriesByLowerName.get(name.toLowerCase(Locale.ENGLISH));
     }
 
     /** names in a directory of the archive, or null if there is no such directory */
     public List<String> list(String path) {
-        String name = normalize(path);
+        String name = directoryName(path);
         Set<String> names = name != null ? directories.get(name) : null;
         return names != null ? new ArrayList<>(names) : null;
     }

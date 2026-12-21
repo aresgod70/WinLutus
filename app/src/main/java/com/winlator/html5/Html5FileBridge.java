@@ -91,8 +91,38 @@ class Html5FileBridge {
         File file = canonical(new File(rootDir, path));
         String root = rootDir.getPath();
         String filePath = file.getPath();
-        if (filePath.equals(root) || filePath.startsWith(root + "/")) return file;
-        return null;
+        if (!filePath.equals(root) && !filePath.startsWith(root + "/")) return null;
+        return file.exists() ? file : matchCase(rootDir, file);
+    }
+
+    /**
+     * Windows paths are case-insensitive and games rely on it (code asks for
+     * audio/voice, the folder is Audio/voice). Finds each missing part of the
+     * path by a case-insensitive match; parts that don't exist stay as given.
+     */
+    private static File matchCase(File rootDir, File file) {
+        String root = rootDir.getPath();
+        String rest = file.getPath().substring(root.length());
+        File current = rootDir;
+        boolean changed = false;
+        for (String part : rest.split("/")) {
+            if (part.isEmpty()) continue;
+            File next = new File(current, part);
+            if (!next.exists()) {
+                String[] names = current.list();
+                if (names != null) {
+                    for (String name : names) {
+                        if (name.equalsIgnoreCase(part)) {
+                            next = new File(current, name);
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            current = next;
+        }
+        return changed ? current : file;
     }
 
     private File resolve(String path) {
