@@ -456,6 +456,10 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             return evb != null;
         }
 
+        boolean isEvbOverLooseGame() {
+            return evb != null && evb.overLooseGame;
+        }
+
         File getGameDir() {
             if (evb != null) return evb.gameDir;
             if (krkr != null) return krkr.gameDir;
@@ -1090,6 +1094,36 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         }
     }
 
+    /** dir itself or a folder directly in it (an MV game's www). */
+    private static boolean isDirOrChild(String path, String dir) {
+        if (path.equals(dir)) return true;
+        int slash = path.lastIndexOf('/');
+        return slash > 0 && path.substring(0, slash).equals(dir);
+    }
+
+    /** Removes the scan candidates for dir or a folder directly in it; true if there were any. */
+    private static boolean removeCandidatesInDir(List<ScanCandidate> candidates, String dir) {
+        if (dir.isEmpty()) return false;
+        boolean removed = false;
+        for (int i = candidates.size() - 1; i >= 0; i--) {
+            String candidateDir = canonicalPath(candidates.get(i).getGameDir());
+            if (isDirOrChild(candidateDir, dir)) {
+                candidates.remove(i);
+                removed = true;
+            }
+        }
+        return removed;
+    }
+
+    /** An added game lives in dir or a folder directly in it. */
+    private static boolean isGameInDir(String dir, HashSet<String> existingDirs) {
+        if (dir.isEmpty()) return false;
+        for (String existing : existingDirs) {
+            if (isDirOrChild(existing, dir)) return true;
+        }
+        return false;
+    }
+
     private static boolean isGameDirAlreadyAdded(File dir, HashSet<String> existingDirs) {
         String canon = canonicalPath(dir);
         if (canon.isEmpty()) return false;
@@ -1175,11 +1209,17 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                     candidates.add(new ScanCandidate(c));
                 }
             }
-            HashSet<String> skipForEvb = new HashSet<>(detectedDirs);
-            skipForEvb.addAll(existingDirs);
-            for (EvbUnpacker.Candidate c : EvbUnpacker.scan(root, skipForEvb)) {
+            // folders already found or added too: an exe that packs the whole game can sit
+            // next to a partial loose copy, which Windows overlays with the packed files
+            for (EvbUnpacker.Candidate c : EvbUnpacker.scan(root, new HashSet<>())) {
                 String dirKey = canonicalPath(c.gameDir);
-                if (!isGameDirAlreadyAdded(c.gameDir, existingDirs) && detectedDirs.add(dirKey)) {
+                boolean loose = removeCandidatesInDir(candidates, dirKey);
+                if (loose || isGameInDir(dirKey, existingDirs)) {
+                    c.overLooseGame = true;
+                    detectedDirs.add(dirKey);
+                    candidates.add(new ScanCandidate(c));
+                }
+                else if (!isGameDirAlreadyAdded(c.gameDir, existingDirs) && detectedDirs.add(dirKey)) {
                     candidates.add(new ScanCandidate(c));
                 }
             }
@@ -1196,7 +1236,8 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         final Context context = getContext();
         final ArrayList<ScanCandidate> newGames = new ArrayList<>();
         for (ScanCandidate candidate : candidates) {
-            if (!candidate.isAlreadyAdded() && !isGameDirAlreadyAdded(candidate.getGameDir(), existingDirs)) {
+            if (candidate.isEvbOverLooseGame() ||
+                (!candidate.isAlreadyAdded() && !isGameDirAlreadyAdded(candidate.getGameDir(), existingDirs))) {
                 newGames.add(candidate);
             }
         }
@@ -1244,7 +1285,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             for (int i = 0; i < newGames.size(); i++) {
                 if (!listView.isItemChecked(i)) continue;
                 ScanCandidate item = newGames.get(i);
-                if (isGameDirAlreadyAdded(item.getGameDir(), existingDirs)) continue;
+                if (!item.isEvbOverLooseGame() && isGameDirAlreadyAdded(item.getGameDir(), existingDirs)) continue;
                 if (item.isEvb()) {
                     evbToExtract.add(item.evb);
                 }
@@ -1323,7 +1364,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             for (final EvbUnpacker.Candidate evb : evbList) {
                 final int[] lastPercent = {-1};
                 try {
-                    EvbUnpacker.extractAll(evb.evbFiles, evb.gameDir, (extracted, total, bytesDone, totalBytes) -> {
+                    EvbUnpacker.extractAll(evb.evbFiles, evb.gameDir, evb.overLooseGame, (extracted, total, bytesDone, totalBytes) -> {
                         int percent = totalBytes > 0 ? (int) (bytesDone * 100L / totalBytes) : (total > 0 ? extracted * 100 / total : 0);
                         if (percent != lastPercent[0]) {
                             lastPercent[0] = percent;
@@ -1332,27 +1373,34 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                         }
                     });
 
+                    // a game already in the list (unpacked over its loose copy) keeps its entry
                     boolean gameAdded = false;
                     Html5GameScanner.Candidate html5 = Html5GameScanner.detect(evb.gameDir, existingHtml5);
-                    if (html5 != null && !html5.alreadyAdded) {
-                        Html5Game.create(html5).save(activity);
-                        existingHtml5.add(Html5Game.makeKey(html5.gameDir, html5.archive, html5.entry));
+                    if (html5 != null && (!html5.alreadyAdded || evb.overLooseGame)) {
+                        if (!html5.alreadyAdded) {
+                            Html5Game.create(html5).save(activity);
+                            existingHtml5.add(Html5Game.makeKey(html5.gameDir, html5.archive, html5.entry));
+                        }
                         added++;
                         gameAdded = true;
                     }
                     else {
                         MkxpGameScanner.Candidate mkxp = MkxpGameScanner.detect(evb.gameDir, existingMkxp);
-                        if (mkxp != null && !mkxp.alreadyAdded) {
-                            MkxpGame.create(mkxp).save(activity);
-                            existingMkxp.add(MkxpGame.makeKey(mkxp.gameDir));
+                        if (mkxp != null && (!mkxp.alreadyAdded || evb.overLooseGame)) {
+                            if (!mkxp.alreadyAdded) {
+                                MkxpGame.create(mkxp).save(activity);
+                                existingMkxp.add(MkxpGame.makeKey(mkxp.gameDir));
+                            }
                             added++;
                             gameAdded = true;
                         }
                         else {
                             KrkrGameScanner.Candidate krkr = KrkrGameScanner.detect(evb.gameDir, existingKrkr);
-                            if (krkr != null && !krkr.alreadyAdded) {
-                                KrkrGame.create(krkr).save(activity);
-                                existingKrkr.add(KrkrGame.makeKey(krkr.gameDir, krkr.entry));
+                            if (krkr != null && (!krkr.alreadyAdded || evb.overLooseGame)) {
+                                if (!krkr.alreadyAdded) {
+                                    KrkrGame.create(krkr).save(activity);
+                                    existingKrkr.add(KrkrGame.makeKey(krkr.gameDir, krkr.entry));
+                                }
                                 added++;
                                 gameAdded = true;
                             }

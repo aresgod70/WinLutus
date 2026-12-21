@@ -36,6 +36,12 @@ public class EvbUnpacker {
         public final List<File> evbFiles;
         public final String name;
         public final String engineLabel;
+        /**
+         * The folder also holds a loose copy of the game (often partial, with
+         * placeholder files) or the game is already in the list: the packed
+         * files replace the loose ones, as they win on Windows.
+         */
+        public boolean overLooseGame;
 
         Candidate(File gameDir, List<File> evbFiles, String name, String engineLabel) {
             this.gameDir = gameDir;
@@ -256,6 +262,14 @@ public class EvbUnpacker {
      * with combined progress. Existing files in outDir are never overwritten.
      */
     public static int extractAll(List<File> evbFiles, File outDir, ProgressListener listener) throws IOException {
+        return extractAll(evbFiles, outDir, false, listener);
+    }
+
+    /**
+     * replaceGameFiles: an existing file that differs in size from the packed one
+     * is replaced, save files excepted; otherwise existing files are kept.
+     */
+    public static int extractAll(List<File> evbFiles, File outDir, boolean replaceGameFiles, ProgressListener listener) throws IOException {
         List<File> validFiles = new ArrayList<>();
         List<List<FileEntry>> allEntries = new ArrayList<>();
         int totalFiles = 0;
@@ -302,6 +316,14 @@ public class EvbUnpacker {
                         if (parent != null && !parent.isDirectory()) parent.mkdirs();
                         extractEntry(raf, entry, target, ioBuf);
                     }
+                    else if (replaceGameFiles && target.isFile() && target.length() != entry.originalSize && !isSaveFile(entry.path)) {
+                        File tmp = new File(target.getPath() + ".evbtmp");
+                        extractEntry(raf, entry, tmp, ioBuf);
+                        if (!tmp.renameTo(target)) {
+                            tmp.delete();
+                            throw new IOException("Cannot replace " + target);
+                        }
+                    }
 
                     extracted++;
                     bytesDone += entry.originalSize;
@@ -312,6 +334,13 @@ public class EvbUnpacker {
             }
         }
         return extracted;
+    }
+
+    private static boolean isSaveFile(String path) {
+        String lower = path.replace('\\', '/').toLowerCase(Locale.ENGLISH);
+        if (lower.startsWith("save/") || lower.contains("/save/")) return true;
+        String name = lower.substring(lower.lastIndexOf('/') + 1);
+        return name.startsWith("save") || name.endsWith(".rpgsave") || name.endsWith(".rmmzsave") || name.endsWith(".sav");
     }
 
     /**
