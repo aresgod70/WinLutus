@@ -80,12 +80,7 @@ public class Html5GameActivity extends AppCompatActivity {
         openLog();
         log("HTML5 runtime: " + game.name + " (" + game.engine.title + ") " + new File(game.gameDir, game.entry));
 
-        if ("portrait".equals(game.orientation)) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
-        }
-        else if ("landscape".equals(game.orientation)) {
-            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-        }
+        applyOrientation();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         FrameLayout rootView = new FrameLayout(this);
@@ -227,8 +222,29 @@ public class Html5GameActivity extends AppCompatActivity {
                 reload(true);
             }));
         }
+        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.html5_portrait), () -> "portrait".equals(game.orientation), () -> setOrientation("portrait")));
+        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.html5_landscape), () -> "landscape".equals(game.orientation), () -> setOrientation("landscape")));
         options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.html5_reset), null, () -> reload(false)));
         return options;
+    }
+
+    private void setOrientation(String orientation) {
+        if (orientation.equals(game.orientation)) return;
+        game.orientation = orientation;
+        game.save(this);
+        applyOrientation();
+    }
+
+    private void applyOrientation() {
+        if ("portrait".equals(game.orientation)) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+        }
+        else if ("landscape".equals(game.orientation)) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        }
+        else {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        }
     }
 
     private void reload(boolean newEntryUrl) {
