@@ -286,6 +286,37 @@
         slice(start, end) { return Buffer._wrap(this.subarray(start, end)); }
     }
 
+    // Node's number readers and writers (readUInt32LE, writeInt16BE...), and
+    // their lowercase "Uint" names; games read their own pack file headers
+    (function () {
+        var types = [["UInt8", 1, "Uint8"], ["Int8", 1, "Int8"], ["UInt16", 2, "Uint16"], ["Int16", 2, "Int16"],
+                     ["UInt32", 4, "Uint32"], ["Int32", 4, "Int32"], ["Float", 4, "Float32"], ["Double", 8, "Float64"],
+                     ["BigUInt64", 8, "BigUint64"], ["BigInt64", 8, "BigInt64"]];
+        function view(buffer) { return new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength); }
+        function check(buffer, offset, size) {
+            offset = offset === undefined ? 0 : offset;
+            if (offset < 0 || offset + size > buffer.length || offset !== Math.floor(offset)) {
+                var error = new RangeError("The value of \"offset\" is out of range. It must be >= 0 and <= " + (buffer.length - size) + ". Received " + offset);
+                error.code = "ERR_OUT_OF_RANGE";
+                throw error;
+            }
+            return offset;
+        }
+        types.forEach(function (type) {
+            var name = type[0], size = type[1], get = "get" + type[2], set = "set" + type[2];
+            var endings = size === 1 ? [""] : ["LE", "BE"];
+            endings.forEach(function (end) {
+                var little = end === "LE";
+                var read = function (offset) { offset = check(this, offset, size); return view(this)[get](offset, little); };
+                var write = function (value, offset) { offset = check(this, offset, size); view(this)[set](offset, value, little); return offset + size; };
+                [name, name.replace("UInt", "Uint")].forEach(function (n) {
+                    if (!Buffer.prototype["read" + n + end]) Buffer.prototype["read" + n + end] = read;
+                    if (!Buffer.prototype["write" + n + end]) Buffer.prototype["write" + n + end] = write;
+                });
+            });
+        });
+    })();
+
     /* ---------- crypto (AES-GCM / AES-CTR decipher and cipher, random bytes) ----------
      * Synchronous like Node's: WebCrypto only offers promises. Some games keep their
      * plugins sealed with aes-256-gcm and open them at start through createDecipheriv. */
