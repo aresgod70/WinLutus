@@ -578,9 +578,6 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                 public void afterTextChanged(Editable s) {}
             });
         }
-        View exportAll = view.findViewById(R.id.BTExportAll);
-        if (exportAll != null) exportAll.setOnClickListener((v) -> exportSelectedShortcuts());
-
         view.findViewById(R.id.BTCancelSelection).setOnClickListener((v) -> {
             selectedIds.clear();
             updateSelection();
@@ -2289,24 +2286,6 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         catch (JSONException e) {
             AppUtils.showToast(context, "Error Importing File Malformed");
         }
-    }
-
-    private void exportSelectedShortcuts() {
-        File exportDir = new File(AppUtils.INTERNAL_STORAGE, "Winlator/Shortcuts");
-        int count = 0;
-        for (NativeGameEntry game : allGames) {
-            if (!game.isWine() || game.isFolder() || !selectedIds.contains(game.getSelectionKey())) continue;
-            if (!exportDir.exists()) exportDir.mkdirs();
-            manager.exportShortcutConfigAsync(game.shortcut, new File(exportDir, game.shortcut.name + ".json"), () -> {});
-            count++;
-        }
-        if (count == 0) {
-            AppUtils.showToast(getContext(), R.string.games_export_only_wine);
-            return;
-        }
-        AppUtils.showToast(getContext(), "Shortcuts exported to Winlator/Shortcuts");
-        selectedIds.clear();
-        updateSelection();
     }
 
     private void instantiateClipboard(Shortcut shortcut, boolean cutMode) {
