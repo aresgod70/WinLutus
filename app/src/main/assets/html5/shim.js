@@ -1069,8 +1069,10 @@
 
     var nwWindow = new EventEmitter();
     nwWindow.x = 0; nwWindow.y = 0;
-    Object.defineProperty(nwWindow, "width", {get: function () { return window.innerWidth; }});
-    Object.defineProperty(nwWindow, "height", {get: function () { return window.innerHeight; }});
+    // the window always fills the screen; games that resize it (strict-mode
+    // class code throws on a getter-only property) are ignored
+    Object.defineProperty(nwWindow, "width", {get: function () { return window.innerWidth; }, set: function () {}});
+    Object.defineProperty(nwWindow, "height", {get: function () { return window.innerHeight; }, set: function () {}});
     nwWindow.title = document.title;
     nwWindow.isFullscreen = true;
     nwWindow.isKioskMode = false;
@@ -1559,6 +1561,11 @@
         }
         // a package the game ships in its own node_modules (NW.js resolves
         // the page's require from the game folder)
+        // a file of the game: require("/www/js/x.js"), require("./data.json")
+        var request = normalizeSlashes(String(name));
+        if (/^\.{0,2}\//.test(request) || request === "." || request === "..") {
+            return loadModule(toPath(request), pageModules, require);
+        }
         var packageDir = findPackageDir("/", String(name));
         if (packageDir) return loadModule(packageDir, pageModules, require);
         var error = new Error("Cannot find module '" + name + "'");
