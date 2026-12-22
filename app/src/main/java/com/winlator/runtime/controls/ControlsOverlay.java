@@ -47,7 +47,7 @@ public final class ControlsOverlay {
         MENU_EDIT = 1010, MENU_KEYBOARD = 1011, MENU_TRANSLATOR = 1012, MENU_TOGGLE_CONTROLS = 1013,
         MENU_SUB_ENGINE = 1020, MENU_SUB_CONTROLS = 1021, MENU_SUB_PROFILE = 1022, MENU_SUB_KEYS = 1023,
         MENU_BACK = 1024, MENU_CONTROLLER = 1025, MENU_AUTO_HIDE = 1026;
-    /** the side buttons and controls fade away after this long without a touch */
+    /** the side buttons (menu, show/hide controls) go away after this long without a touch */
     private static final long AUTO_HIDE_MS = 5000;
     private static final String AUTO_HIDE_KEY = "auto_hide";
 
@@ -138,7 +138,14 @@ public final class ControlsOverlay {
             public boolean dispatchTouchEvent(MotionEvent ev) {
                 onScreenTouch(ev);
                 if (translatorOverlay != null) translatorOverlay.onActivityTouch(ev);
-                return super.dispatchTouchEvent(ev);
+                boolean handled = super.dispatchTouchEvent(ev);
+                // a touch that misses the controls goes to the game view: its lift never
+                // comes here, so count the hide time from the press
+                if (ev.getActionMasked() == MotionEvent.ACTION_DOWN && !handled) {
+                    fingersDown = 0;
+                    scheduleAutoHide();
+                }
+                return handled;
             }
         };
 
@@ -269,7 +276,7 @@ public final class ControlsOverlay {
 
     private void applyControlsVisible(boolean visible) {
         controlsVisible = visible;
-        controlsView.setShowTouchscreenControls(visible && !autoHidden);
+        controlsView.setShowTouchscreenControls(visible);
         controlsView.invalidate();
         updateToolbar();
     }
@@ -313,11 +320,10 @@ public final class ControlsOverlay {
         setAutoHidden(true);
     }
 
+    /** only the side buttons; the on-screen controls stay as they are */
     private void setAutoHidden(boolean hidden) {
         autoHidden = hidden;
         toolbar.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
-        controlsView.setShowTouchscreenControls(controlsVisible && !hidden);
-        controlsView.invalidate();
     }
 
     private void toggleKeyboard() {

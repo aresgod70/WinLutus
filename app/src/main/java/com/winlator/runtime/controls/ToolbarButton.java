@@ -41,8 +41,12 @@ public class ToolbarButton extends View {
         float r = Math.min(w, h) * 0.12f;
         rect.set(0, 0, w, h);
         paint.setStyle(Paint.Style.FILL);
+        boolean bare = icon == Icon.GAMEPAD || icon == Icon.GAMEPAD_OFF;
         if (icon == Icon.MENU) {
             paint.setColor(isPressed() ? 0x88555555 : 0x44222222);
+        } else if (bare) {
+            // no background, only a hint while pressed
+            paint.setColor(isPressed() ? 0x66555555 : 0x00000000);
         } else {
             paint.setColor(isPressed() ? 0xdd555555 : 0xcc333333);
         }
@@ -69,10 +73,6 @@ public class ToolbarButton extends View {
                 canvas.drawCircle(cx + s * 0.12f, cy - s * 0.03f, u * 0.8f, paint);
                 canvas.drawCircle(cx + s * 0.18f, cy + s * 0.04f, u * 0.8f, paint);
                 if (icon == Icon.GAMEPAD_OFF) {
-                    paint.setColor(0xcc333333);
-                    paint.setStrokeWidth(u * 2.2f);
-                    canvas.drawLine(cx - s * 0.3f, cy - s * 0.3f, cx + s * 0.3f, cy + s * 0.3f, paint);
-                    paint.setColor(0xffffffff);
                     paint.setStrokeWidth(u);
                     canvas.drawLine(cx - s * 0.3f, cy - s * 0.3f, cx + s * 0.3f, cy + s * 0.3f, paint);
                 }
