@@ -1637,10 +1637,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         RecyclerView.ViewHolder vh = recyclerView.findViewHolderForAdapterPosition(pos);
         if (vh != null) {
             View card = vh.itemView.findViewById(R.id.CardView);
-            if (card != null) {
-                card.setActivated(true);
-                if (!recyclerView.isInTouchMode()) card.requestFocus();
-            }
+            if (card != null) card.setActivated(true);
             // Ensure the item is fully visible if partially clipped at top/bottom.
             if (vh.itemView.getTop() < 0 || vh.itemView.getBottom() > recyclerView.getHeight()) {
                 recyclerView.scrollToPosition(pos);
@@ -1653,10 +1650,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             RecyclerView.ViewHolder holder = recyclerView.findViewHolderForAdapterPosition(pos);
             if (holder != null) {
                 View card = holder.itemView.findViewById(R.id.CardView);
-                if (card != null) {
-                    card.setActivated(true);
-                    if (!recyclerView.isInTouchMode()) card.requestFocus();
-                }
+                if (card != null) card.setActivated(true);
             }
         });
     }
@@ -2758,14 +2752,6 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
 
             if (holder.cardView != null) {
                 holder.cardView.setActivated(selectionKey.equals(lastPlayedKey));
-                holder.cardView.setOnFocusChangeListener((v, hasFocus) -> {
-                    if (hasFocus) {
-                        int pos = holder.getBindingAdapterPosition();
-                        if (pos != RecyclerView.NO_POSITION && pos < data.size()) {
-                            markLastPlayedGame(data.get(pos), false);
-                        }
-                    }
-                });
                 holder.cardView.setOnClickListener((v) -> {
                     int pos = holder.getBindingAdapterPosition();
                     if (pos == RecyclerView.NO_POSITION) return;

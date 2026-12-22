@@ -6,7 +6,7 @@
     android:layout_height="wrap_content"
     android:background="@drawable/focus_item_background"
     android:clickable="true"
-    android:focusable="true"
+    android:focusable="false"
     android:descendantFocusability="blocksDescendants"
     android:gravity="center_vertical"
     android:orientation="horizontal"
