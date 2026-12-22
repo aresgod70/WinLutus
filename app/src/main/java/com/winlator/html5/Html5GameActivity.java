@@ -32,6 +32,7 @@ import androidx.preference.PreferenceManager;
 import com.winlator.R;
 import com.winlator.contentdialog.ContentDialog;
 import com.winlator.core.AppUtils;
+import com.winlator.krkr2.KrkrCursorView;
 import com.winlator.runtime.controls.ControlsOverlay;
 import com.winlator.widget.LogView;
 
@@ -52,6 +53,7 @@ public class Html5GameActivity extends AppCompatActivity {
     /* profile used the first time a game starts: Keyboard */
     private static final int DEFAULT_PROFILE_ID = 103;
     private ControlsOverlay controlsOverlay;
+    private Html5VirtualMouse virtualMouse;
     private Html5GameInput gameInput;
     private WebView webView;
     private Html5Game game;
@@ -96,6 +98,10 @@ public class Html5GameActivity extends AppCompatActivity {
         rootView.addView(webView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         gameInput = new Html5GameInput(webView, game.engine == Html5Engine.TYRANOSCRIPT);
+        KrkrCursorView cursorView = new KrkrCursorView(this);
+        rootView.addView(cursorView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        virtualMouse = new Html5VirtualMouse(webView, cursorView);
+        webView.post(this::applyVirtualMouse);
         // touches that miss the on-screen controls reach the WebView; with touch input off the game gets none.
         // Touches on the bare screen take the same way as those the controls pass on, so a
         // two-finger tap is a right click with or without the controls
@@ -219,6 +225,12 @@ public class Html5GameActivity extends AppCompatActivity {
             game.save(this);
             AppUtils.showToast(this, game.touchInput ? R.string.html5_touch_input_on : R.string.html5_touch_input_off);
         }));
+        options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.krkr_virtual_mouse), () -> game.virtualMouse, () -> {
+            game.virtualMouse = !game.virtualMouse;
+            game.save(this);
+            applyVirtualMouse();
+            AppUtils.showToast(this, game.virtualMouse ? R.string.krkr_virtual_mouse_on : R.string.krkr_virtual_mouse_off);
+        }));
         options.menuItems.add(new ControlsOverlay.MenuItem(getString(R.string.html5_fullscreen), () -> game.stretch, () -> {
             game.stretch = !game.stretch;
             game.save(this);
@@ -263,6 +275,11 @@ public class Html5GameActivity extends AppCompatActivity {
         webView.stopLoading();
         webView.clearHistory();
         webView.loadUrl(entryUrl);
+    }
+
+    private void applyVirtualMouse() {
+        virtualMouse.setEnabled(game.virtualMouse);
+        gameInput.setVirtualMouse(game.virtualMouse ? virtualMouse : null);
     }
 
     private void applyStretch() {

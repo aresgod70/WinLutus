@@ -35,6 +35,8 @@ class Html5GameInput extends GameInputTarget {
     private float tapX, tapY;
     private final int[] tapPointerIds = new int[2];
     private final float[] tapStartX = new float[2], tapStartY = new float[2];
+    /** set while the virtual mouse is on: fingers drive its pointer instead of touching */
+    private Html5VirtualMouse virtualMouse;
 
     Html5GameInput(WebView webView, boolean useMousePointer) {
         this.webView = webView;
@@ -101,9 +103,17 @@ class Html5GameInput extends GameInputTarget {
         );
     }
 
+    void setVirtualMouse(Html5VirtualMouse virtualMouse) {
+        this.virtualMouse = virtualMouse;
+    }
+
     /** passes one finger at a time to the game; fingers on the controls stay out of it */
     @Override
     public void onTouch(MotionEvent event) {
+        if (virtualMouse != null && !isMouseEvent(event)) {
+            virtualMouse.onTouch(event);
+            return;
+        }
         if (isMouseEvent(event)) {
             sending = true;
             try {

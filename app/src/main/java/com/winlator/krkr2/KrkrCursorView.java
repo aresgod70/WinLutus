@@ -8,10 +8,11 @@ import android.view.MotionEvent;
 import android.view.View;
 
 /**
- * Lightweight overlay view that draws a crisp arrow cursor for KiriKiri2's virtual mouse mode.
+ * Lightweight overlay view that draws a crisp arrow cursor for the virtual mouse mode
+ * (KiriKiri2 and HTML5 games).
  * Purely visual (non-interactive) so all touches pass straight through to the surface / controls.
  */
-class KrkrCursorView extends View {
+public class KrkrCursorView extends View {
     private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -25,7 +26,7 @@ class KrkrCursorView extends View {
     private float offsetY = 0f;
     private boolean pressed = false;
 
-    KrkrCursorView(Context context) {
+    public KrkrCursorView(Context context) {
         super(context);
         density = context.getResources().getDisplayMetrics().density;
         setClickable(false);
@@ -73,7 +74,7 @@ class KrkrCursorView extends View {
         }
     }
 
-    void setCursorState(float x, float y, boolean pressed) {
+    public void setCursorState(float x, float y, boolean pressed) {
         this.cursorX = x;
         this.cursorY = y;
         this.pressed = pressed;

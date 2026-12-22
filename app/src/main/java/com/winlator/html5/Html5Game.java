@@ -48,6 +48,8 @@ public class Html5Game {
     public boolean stretch = false;
     /** taps on the screen reach the game (off: only the on-screen gamepad works) */
     public boolean touchInput = true;
+    /** the screen is a touchpad that moves a mouse pointer (Html5VirtualMouse) */
+    public boolean virtualMouse = false;
     /** RPG Maker MV renderer: "webgl" (default) or "canvas" */
     public String renderer = "webgl";
     /** Html5Protection ran on the first start and the game didn't need Wine, or the user started it anyway */
@@ -194,6 +196,7 @@ public class Html5Game {
             data.put("showControls", showControls);
             data.put("stretch", stretch);
             data.put("touchInput", touchInput);
+            if (virtualMouse) data.put("virtualMouse", true);
             data.put("renderer", renderer);
             if (protectionChecked) data.put("protectionChecked", true);
             FileUtils.writeString(getFile(context), data.toString(2));
@@ -227,6 +230,7 @@ public class Html5Game {
             game.showControls = data.optBoolean("showControls", false) || game.isRpgMaker();
             game.stretch = data.optBoolean("stretch", false);
             game.touchInput = data.optBoolean("touchInput", true);
+            game.virtualMouse = data.optBoolean("virtualMouse", false);
             game.renderer = data.optString("renderer", "webgl");
             game.protectionChecked = data.optBoolean("protectionChecked", false);
             return game;

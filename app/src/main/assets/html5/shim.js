@@ -2359,6 +2359,47 @@
         leftButtonAt(window, x * window.innerWidth, y * window.innerHeight, state === 1, state === 0);
     };
 
+    /* ---------- virtual mouse: moves and wheel ---------- */
+
+    // The app's virtual mouse (a touchpad on the screen) moves a pointer;
+    // the page sees mouse moves there, with the button held while dragging.
+    function mouseTargetAt(win, x, y) {
+        var element = win.document.elementFromPoint(x, y);
+        if (element && element.tagName === "IFRAME") {
+            try {
+                var rect = element.getBoundingClientRect();
+                if (element.contentWindow && element.contentWindow.document) {
+                    return mouseTargetAt(element.contentWindow, x - rect.left - element.clientLeft, y - rect.top - element.clientTop);
+                }
+            }
+            catch (e) {}
+        }
+        return {win: win, element: element || win.document.body || win.document.documentElement, x: x, y: y};
+    }
+
+    var lastMouse = null;
+
+    window.__winlatorMouseMove = function (x, y) {
+        var t = mouseTargetAt(window, x * window.innerWidth, y * window.innerHeight);
+        var options = {bubbles: true, cancelable: true, composed: true, view: t.win, clientX: t.x, clientY: t.y, screenX: t.x, screenY: t.y,
+                       movementX: lastMouse ? t.x - lastMouse.x : 0, movementY: lastMouse ? t.y - lastMouse.y : 0,
+                       button: 0, buttons: pressed ? 1 : 0};
+        lastMouse = t;
+        var pointer = {pointerId: 1, pointerType: "mouse", isPrimary: true, width: 1, height: 1, pressure: pressed ? 0.5 : 0};
+        for (var key in options) pointer[key] = options[key];
+        var PointerCtor = t.win.PointerEvent || t.win.MouseEvent;
+        var prevented = !t.element.dispatchEvent(new PointerCtor("pointermove", pointer));
+        if (!prevented) t.element.dispatchEvent(new t.win.MouseEvent("mousemove", options));
+    };
+
+    // dy in pixels, positive scrolls down like a wheel turned towards you
+    window.__winlatorWheel = function (x, y, dy) {
+        var t = mouseTargetAt(window, x * window.innerWidth, y * window.innerHeight);
+        var WheelCtor = t.win.WheelEvent || WheelEvent;
+        t.element.dispatchEvent(new WheelCtor("wheel", {bubbles: true, cancelable: true, composed: true, view: t.win,
+            clientX: t.x, clientY: t.y, screenX: t.x, screenY: t.y, deltaX: 0, deltaY: dy, deltaMode: 0}));
+    };
+
     /* ---------- media errors ---------- */
 
     // audio and video fail without a word in the console; say why
