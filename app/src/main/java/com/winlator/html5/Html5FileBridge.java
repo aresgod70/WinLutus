@@ -119,12 +119,18 @@ class Html5FileBridge {
             if (!next.exists()) {
                 String[] names = current.list();
                 if (names != null) {
+                    String match = null;
                     for (String name : names) {
                         if (name.equalsIgnoreCase(part)) {
-                            next = new File(current, name);
-                            changed = true;
+                            match = name;
                             break;
                         }
+                    }
+                    // Japanese names a bad unzip turned into DOS code page characters
+                    if (match == null) match = Html5MojibakeNames.find(part, java.util.Arrays.asList(names));
+                    if (match != null) {
+                        next = new File(current, match);
+                        changed = true;
                     }
                 }
             }

@@ -90,6 +90,8 @@ public class Html5Archive {
     private final HashMap<String, Entry> entriesByLowerName = new HashMap<>();
     private final HashMap<String, Set<String>> directories = new HashMap<>();
     private final HashMap<String, String> directoriesByLowerName = new HashMap<>();
+    /** names asked for that only a damaged copy's names match (Html5MojibakeNames), null if none */
+    private final HashMap<String, String> repairedNames = new HashMap<>();
 
     private Html5Archive(File file) {
         this.file = file;
@@ -376,7 +378,39 @@ public class Html5Archive {
         Entry entry = entries.get(name);
         // Windows paths are case-insensitive and games rely on it
         if (entry == null) entry = entriesByLowerName.get(name.toLowerCase(Locale.ENGLISH));
+        if (entry == null) {
+            String repaired = repairName(name);
+            if (repaired != null) entry = entries.get(repaired);
+        }
         return entry;
+    }
+
+    /** the archive's damaged spelling of a Japanese path, part by part, or null */
+    private String repairName(String name) {
+        boolean ascii = true;
+        for (int i = 0; i < name.length() && ascii; i++) ascii = name.charAt(i) < 0x80;
+        if (ascii) return null;
+        synchronized (repairedNames) {
+            if (repairedNames.containsKey(name)) return repairedNames.get(name);
+        }
+        String path = "";
+        String[] parts = name.split("/");
+        for (int i = 0; i < parts.length && path != null; i++) {
+            String candidate = path.isEmpty() ? parts[i] : path + "/" + parts[i];
+            String dir = directoryName(candidate);
+            Entry entry = i == parts.length - 1 ? entriesByLowerName.get(candidate.toLowerCase(Locale.ENGLISH)) : null;
+            if (dir != null) path = dir;
+            else if (entry != null) path = entry.name;
+            else {
+                Set<String> names = directories.get(path);
+                String match = Html5MojibakeNames.find(parts[i], names);
+                path = match == null ? null : (path.isEmpty() ? match : path + "/" + match);
+            }
+        }
+        synchronized (repairedNames) {
+            repairedNames.put(name, path);
+        }
+        return path;
     }
 
     public boolean isDirectory(String path) {
