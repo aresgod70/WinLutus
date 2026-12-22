@@ -9,53 +9,91 @@ import java.util.Locale;
 
 /**
  * Finds games the WebView can't run, so they can be offered to Wine instead.
- * Today that is a game whose scripts load code compiled for its own NW.js build
- * (nwjc output run with evalNWBin): only that NW.js can run it, and the game
- * usually needs it to read its data.
  */
 public final class Html5Protection {
+    public enum Reason {
+        /** scripts load code compiled for the game's own NW.js build (nwjc output run with
+         *  evalNWBin); only that NW.js can run it, and the game usually needs it to read its data */
+        COMPILED_CODE,
+        /** the engine scripts on disk are stand-ins that throw; a modified NW.js puts
+         *  the real ones in place while loading them */
+        HIDDEN_ENGINE
+    }
+
+    private static final String[] ENGINE_SCRIPTS = {"rmmz_core.js", "rmmz_managers.js", "rpg_core.js", "rpg_managers.js"};
+    private static final int MAX_STAND_IN_SIZE = 1024;
+
     private static final byte[] MARKER = "evalNWBin".getBytes(StandardCharsets.US_ASCII);
     private static final long MAX_SCRIPT_SIZE = 4 * 1024 * 1024;
     private static final int MAX_SCRIPTS = 400;
 
     private Html5Protection() {}
 
-    /** true when the game's scripts run compiled NW.js code */
     public static boolean needsWine(Html5Game game) {
-        if (game == null || game.entry == null) return false;
+        return check(game) != null;
+    }
+
+    /** why the game needs Wine, or null when the WebView can run it */
+    public static Reason check(Html5Game game) {
+        if (game == null || game.entry == null) return null;
         int slash = game.entry.lastIndexOf('/');
         String webDir = slash >= 0 ? game.entry.substring(0, slash) : "";
-        String[] dirs = {webDir, join(webDir, "js"), join(webDir, "js/plugins")};
         try {
-            if (game.archive != null) {
-                Html5Archive archive = game.getArchive();
-                if (archive == null) return false;
-                if (archiveHasMarker(archive, game.entry)) return true;
-                int count = 0;
-                for (String dir : dirs) {
-                    List<String> names = archive.list(dir);
-                    if (names == null) continue;
-                    for (String name : names) {
-                        if (!isScript(name) || ++count > MAX_SCRIPTS) continue;
-                        if (archiveHasMarker(archive, join(dir, name))) return true;
-                    }
-                }
+            if (hasStandInEngine(game, join(webDir, "js"))) return Reason.HIDDEN_ENGINE;
+            if (hasCompiledCode(game, webDir)) return Reason.COMPILED_CODE;
+        }
+        catch (IOException | RuntimeException e) {
+            return null;
+        }
+        return null;
+    }
+
+    private static boolean hasStandInEngine(Html5Game game, String jsDir) throws IOException {
+        Html5Archive archive = game.archive != null ? game.getArchive() : null;
+        if (game.archive != null && archive == null) return false;
+        for (String name : ENGINE_SCRIPTS) {
+            String path = join(jsDir, name);
+            byte[] data = null;
+            if (archive != null) {
+                Html5Archive.Entry entry = archive.getEntry(path);
+                if (entry != null && entry.size < MAX_STAND_IN_SIZE) data = archive.read(entry);
             }
             else {
-                if (fileHasMarker(new File(game.gameDir, game.entry))) return true;
-                int count = 0;
-                for (String dir : dirs) {
-                    File[] files = new File(game.gameDir, dir).listFiles();
-                    if (files == null) continue;
-                    for (File file : files) {
-                        if (!file.isFile() || !isScript(file.getName()) || ++count > MAX_SCRIPTS) continue;
-                        if (fileHasMarker(file)) return true;
-                    }
+                File file = new File(game.gameDir, path);
+                if (file.isFile() && file.length() < MAX_STAND_IN_SIZE) data = Files.readAllBytes(file.toPath());
+            }
+            if (data != null && new String(data, StandardCharsets.UTF_8).trim().startsWith("throw ")) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasCompiledCode(Html5Game game, String webDir) throws IOException {
+        String[] dirs = {webDir, join(webDir, "js"), join(webDir, "js/plugins")};
+        if (game.archive != null) {
+            Html5Archive archive = game.getArchive();
+            if (archive == null) return false;
+            if (archiveHasMarker(archive, game.entry)) return true;
+            int count = 0;
+            for (String dir : dirs) {
+                List<String> names = archive.list(dir);
+                if (names == null) continue;
+                for (String name : names) {
+                    if (!isScript(name) || ++count > MAX_SCRIPTS) continue;
+                    if (archiveHasMarker(archive, join(dir, name))) return true;
                 }
             }
         }
-        catch (IOException | RuntimeException e) {
-            return false;
+        else {
+            if (fileHasMarker(new File(game.gameDir, game.entry))) return true;
+            int count = 0;
+            for (String dir : dirs) {
+                File[] files = new File(game.gameDir, dir).listFiles();
+                if (files == null) continue;
+                for (File file : files) {
+                    if (!file.isFile() || !isScript(file.getName()) || ++count > MAX_SCRIPTS) continue;
+                    if (fileHasMarker(file)) return true;
+                }
+            }
         }
         return false;
     }
