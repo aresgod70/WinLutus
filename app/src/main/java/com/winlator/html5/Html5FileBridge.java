@@ -126,7 +126,8 @@ class Html5FileBridge {
                             break;
                         }
                     }
-                    // Japanese names a bad unzip turned into DOS code page characters
+                    // Japanese names a bad unzip turned into DOS code page characters,
+                    // or names with the file mode left on the end
                     if (match == null) match = Html5MojibakeNames.find(part, java.util.Arrays.asList(names));
                     if (match != null) {
                         next = new File(current, match);

@@ -385,11 +385,30 @@ public class Html5Archive {
         return entry;
     }
 
-    /** the archive's damaged spelling of a Japanese path, part by part, or null */
+    private Boolean modeSuffixNames;
+
+    /** some entries have a file mode on the end of their names (Html5MojibakeNames) */
+    private boolean hasModeSuffixNames() {
+        synchronized (repairedNames) {
+            if (modeSuffixNames == null) {
+                boolean found = false;
+                for (String entryName : entries.keySet()) {
+                    if (Html5MojibakeNames.endsWithMode(entryName)) {
+                        found = true;
+                        break;
+                    }
+                }
+                modeSuffixNames = found;
+            }
+            return modeSuffixNames;
+        }
+    }
+
+    /** the archive's damaged spelling of a path, part by part, or null */
     private String repairName(String name) {
         boolean ascii = true;
         for (int i = 0; i < name.length() && ascii; i++) ascii = name.charAt(i) < 0x80;
-        if (ascii) return null;
+        if (ascii && !hasModeSuffixNames()) return null;
         synchronized (repairedNames) {
             if (repairedNames.containsKey(name)) return repairedNames.get(name);
         }
