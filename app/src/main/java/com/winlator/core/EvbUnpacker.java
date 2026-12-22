@@ -161,7 +161,7 @@ public class EvbUnpacker {
         }
         if (evbFiles.isEmpty()) return null;
 
-        String engineLabel = peekGameEngine(evbFiles);
+        String engineLabel = peekGameEngine(evbFiles, dir);
         if (engineLabel != null) {
             return new Candidate(dir, evbFiles, dir.getName(), engineLabel + " - Enigma VB");
         }
@@ -189,6 +189,11 @@ public class EvbUnpacker {
 
     /** Fast metadata-only peek across one or more EVB files (.exe + external .dat packages). */
     public static String peekGameEngine(List<File> evbFiles) {
+        return peekGameEngine(evbFiles, null);
+    }
+
+    /** gameDir: loose files there count too (the package can hold only js/ and data/ next to a loose index.html) */
+    public static String peekGameEngine(List<File> evbFiles, File gameDir) {
         Map<String, File> fileOwners = new HashMap<>();
         Map<String, FileEntry> byLower = new HashMap<>();
         boolean hasRgss3a = false, hasRgss2a = false, hasRgssad = false;
@@ -212,6 +217,13 @@ public class EvbUnpacker {
             catch (Exception ignored) {}
         }
         if (byLower.isEmpty()) return null;
+        if (gameDir != null) {
+            for (String loose : new String[]{"index.html", "www/index.html"}) {
+                if (!byLower.containsKey(loose) && new File(gameDir, loose).isFile()) {
+                    byLower.put(loose, new FileEntry(loose, 0, 0, 0));
+                }
+            }
+        }
 
         if ((byLower.containsKey("www/js/rpg_core.js") && byLower.containsKey("www/index.html")) ||
             (byLower.containsKey("js/rpg_core.js") && byLower.containsKey("index.html"))) {
