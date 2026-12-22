@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.TypedValue;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
@@ -44,7 +46,10 @@ public final class ControlsOverlay {
         MENU_DELETE = 1004, MENU_IMPORT = 1005, MENU_EXPORT = 1006, MENU_OPACITY = 1007, MENU_EXIT = 1008,
         MENU_EDIT = 1010, MENU_KEYBOARD = 1011, MENU_TRANSLATOR = 1012, MENU_TOGGLE_CONTROLS = 1013,
         MENU_SUB_ENGINE = 1020, MENU_SUB_CONTROLS = 1021, MENU_SUB_PROFILE = 1022, MENU_SUB_KEYS = 1023,
-        MENU_BACK = 1024, MENU_CONTROLLER = 1025;
+        MENU_BACK = 1024, MENU_CONTROLLER = 1025, MENU_AUTO_HIDE = 1026;
+    /** the side buttons and controls fade away after this long without a touch */
+    private static final long AUTO_HIDE_MS = 5000;
+    private static final String AUTO_HIDE_KEY = "auto_hide";
 
     /** a menu entry that sends a key, e.g. "Game menu" = Esc */
     public static final class KeyAction {
@@ -108,6 +113,13 @@ public final class ControlsOverlay {
     /* the menu opens from here, left of the side buttons, so it covers none of them */
     private final View menuAnchor;
     private final ToolbarButton menuButton, saveButton, undoButton, cancelButton;
+    /* shows or hides the on-screen controls; next to the menu button, on the side away from the corner */
+    private final ToolbarButton controlsButton;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable autoHide = this::autoHideNow;
+    private boolean autoHidden;
+    private int fingersDown;
+    private int popupsOpen;
     private final ArrayList<String> undoStack = new ArrayList<>();
     private String editStartSnapshot;
     private boolean controlsVisible;
@@ -124,6 +136,7 @@ public final class ControlsOverlay {
         root = new FrameLayout(activity) {
             @Override
             public boolean dispatchTouchEvent(MotionEvent ev) {
+                onScreenTouch(ev);
                 if (translatorOverlay != null) translatorOverlay.onActivityTouch(ev);
                 return super.dispatchTouchEvent(ev);
             }
@@ -174,6 +187,7 @@ public final class ControlsOverlay {
 
         menuButton = addToolbarButton(ToolbarButton.Icon.MENU, this::showMenu);
         setupMenuButtonDrag();
+        controlsButton = addToolbarButton(ToolbarButton.Icon.GAMEPAD, v -> setControlsVisible(!controlsVisible));
         saveButton = addToolbarButton(ToolbarButton.Icon.CHECK, v -> stopEditing(true));
         undoButton = addToolbarButton(ToolbarButton.Icon.UNDO, v -> undo());
         cancelButton = addToolbarButton(ToolbarButton.Icon.CLOSE, v -> stopEditing(false));
@@ -185,6 +199,7 @@ public final class ControlsOverlay {
         controlsView.setForceFourWayDpad(this.options.fourWayDpad);
         // not saved here, so the runtime's default applies until the player picks one
         applyControlsVisible(prefs.getBoolean(key(VISIBLE_KEY), !this.options.startHidden));
+        scheduleAutoHide();
     }
 
     /** adds the overlay on top of the activity's content */
@@ -206,6 +221,7 @@ public final class ControlsOverlay {
     }
 
     public void release() {
+        handler.removeCallbacks(autoHide);
         if (translatorOverlay != null) {
             translatorOverlay.release();
             translatorOverlay = null;
@@ -238,6 +254,8 @@ public final class ControlsOverlay {
     private void updateToolbar() {
         boolean editing = controlsView.isEditMode();
         menuButton.setVisibility(editing ? View.GONE : View.VISIBLE);
+        controlsButton.setVisibility(editing ? View.GONE : View.VISIBLE);
+        controlsButton.setIcon(controlsVisible ? ToolbarButton.Icon.GAMEPAD : ToolbarButton.Icon.GAMEPAD_OFF);
         saveButton.setVisibility(editing ? View.VISIBLE : View.GONE);
         undoButton.setVisibility(editing ? View.VISIBLE : View.GONE);
         cancelButton.setVisibility(editing ? View.VISIBLE : View.GONE);
@@ -251,9 +269,55 @@ public final class ControlsOverlay {
 
     private void applyControlsVisible(boolean visible) {
         controlsVisible = visible;
-        controlsView.setShowTouchscreenControls(visible);
+        controlsView.setShowTouchscreenControls(visible && !autoHidden);
         controlsView.invalidate();
         updateToolbar();
+    }
+
+    // ---- auto-hide ----
+
+    private boolean isAutoHideEnabled() {
+        return prefs.getBoolean(AUTO_HIDE_KEY, true);
+    }
+
+    /** any touch on the screen brings the buttons back; gamepads don't come this way */
+    private void onScreenTouch(MotionEvent ev) {
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                fingersDown = 1;
+                handler.removeCallbacks(autoHide);
+                if (autoHidden) setAutoHidden(false);
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+                fingersDown++;
+                break;
+            case MotionEvent.ACTION_POINTER_UP:
+                fingersDown = Math.max(1, fingersDown - 1);
+                break;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                fingersDown = 0;
+                scheduleAutoHide();
+                break;
+        }
+    }
+
+    private void scheduleAutoHide() {
+        handler.removeCallbacks(autoHide);
+        if (isAutoHideEnabled() && !controlsView.isEditMode()) handler.postDelayed(autoHide, AUTO_HIDE_MS);
+    }
+
+    private void autoHideNow() {
+        // a held button, an open menu or the editor keep them; the next touch end tries again
+        if (fingersDown > 0 || popupsOpen > 0 || controlsView.isEditMode() || !isAutoHideEnabled()) return;
+        setAutoHidden(true);
+    }
+
+    private void setAutoHidden(boolean hidden) {
+        autoHidden = hidden;
+        toolbar.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+        controlsView.setShowTouchscreenControls(controlsVisible && !hidden);
+        controlsView.invalidate();
     }
 
     private void toggleKeyboard() {
@@ -278,6 +342,8 @@ public final class ControlsOverlay {
         editStartSnapshot = profile.elementsToJSON().toString();
         undoStack.clear();
         controlsView.setEditMode(true);
+        handler.removeCallbacks(autoHide);
+        if (autoHidden) setAutoHidden(false);
         controlsView.invalidate();
         updateToolbar();
         Toast.makeText(activity, "Long press to add a button, tap a button to change it, drag to move", Toast.LENGTH_LONG).show();
@@ -295,6 +361,7 @@ public final class ControlsOverlay {
         editStartSnapshot = null;
         controlsView.invalidate();
         updateToolbar();
+        scheduleAutoHide();
     }
 
     private void pushUndo() {
@@ -410,6 +477,10 @@ public final class ControlsOverlay {
         tp.gravity = grav;
         tp.setMargins(right ? 0 : dp(16), bottom ? 0 : dp(16), right ? dp(16) : 0, bottom ? dp(16) : 0);
         toolbar.setLayoutParams(tp);
+        // the show/hide button sits below the menu button in a top corner, above it in a bottom one
+        ViewGroup.LayoutParams cp = controlsButton.getLayoutParams();
+        toolbar.removeView(controlsButton);
+        toolbar.addView(controlsButton, bottom ? 0 : toolbar.indexOfChild(menuButton) + 1, cp);
 
         int anchorOff = dp(16) + dp(44) + dp(8);
         FrameLayout.LayoutParams ap = (FrameLayout.LayoutParams) menuAnchor.getLayoutParams();
@@ -429,7 +500,15 @@ public final class ControlsOverlay {
 
     private PopupMenu createAnchoredPopup() {
         boolean right = (menuCorner == CORNER_TOP_RIGHT || menuCorner == CORNER_BOTTOM_RIGHT);
-        return new PopupMenu(activity, menuAnchor, right ? Gravity.END : Gravity.START);
+        PopupMenu popup = new PopupMenu(activity, menuAnchor, right ? Gravity.END : Gravity.START);
+        // no fading while a menu is open
+        popupsOpen++;
+        handler.removeCallbacks(autoHide);
+        popup.setOnDismissListener(menu -> {
+            popupsOpen = Math.max(0, popupsOpen - 1);
+            scheduleAutoHide();
+        });
+        return popup;
     }
 
     private void showMenu(View anchor) {
@@ -489,6 +568,7 @@ public final class ControlsOverlay {
             menu.add(2, MENU_EDIT, 2, "Edit controls");
             menu.add(2, MENU_OPACITY, 3, "Controls opacity...");
             menu.add(2, MENU_CONTROLLER, 4, "Controller buttons...");
+            menu.add(2, MENU_AUTO_HIDE, 5, "Auto-hide after 5 s").setCheckable(true).setChecked(isAutoHideEnabled());
         }
         else if (subMenuId == MENU_SUB_PROFILE) {
             menu.add(1, MENU_PROFILE, 1, "Profile: " + (current != null ? current.getName() : "none") + "...");
@@ -565,6 +645,14 @@ public final class ControlsOverlay {
             }
             case MENU_OPACITY: chooseOpacity(); return true;
             case MENU_CONTROLLER: ControllerBindingsDialog.show(activity, controlsView.getProfile()); return true;
+            case MENU_AUTO_HIDE: {
+                boolean enabled = !isAutoHideEnabled();
+                prefs.edit().putBoolean(AUTO_HIDE_KEY, enabled).apply();
+                if (!enabled && autoHidden) setAutoHidden(false);
+                scheduleAutoHide();
+                Toast.makeText(activity, enabled ? "Buttons hide after 5 s without a touch" : "Buttons stay on screen", Toast.LENGTH_SHORT).show();
+                return true;
+            }
             case MENU_EXIT:
                 if (options.onExit != null) {
                     options.onExit.run();
