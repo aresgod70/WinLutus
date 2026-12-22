@@ -16,6 +16,8 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -198,6 +200,25 @@ public class Html5GameActivity extends AppCompatActivity {
                 return true;
             }
 
+            // alert/confirm/prompt: WebView's own dialogs can show dark text on a dark background
+            @Override
+            public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+                showJsDialog(message, false, null, result);
+                return true;
+            }
+
+            @Override
+            public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+                showJsDialog(message, true, null, result);
+                return true;
+            }
+
+            @Override
+            public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, JsPromptResult result) {
+                showJsDialog(message, true, defaultValue != null ? defaultValue : "", result);
+                return true;
+            }
+
             // WebView draws a grey play icon on a <video> until its first frame is ready
             @Override
             public Bitmap getDefaultVideoPoster() {
@@ -357,6 +378,54 @@ public class Html5GameActivity extends AppCompatActivity {
             logStream = null;
         }
         super.onDestroy();
+    }
+
+    /** a page's alert, confirm or prompt (promptText != null), in a dark dialog with light text */
+    private void showJsDialog(String message, boolean canCancel, String promptText, final JsResult result) {
+        if (isFinishing()) {
+            result.cancel();
+            return;
+        }
+        final boolean[] answered = {false};
+        android.app.AlertDialog.Builder builder = new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setMessage(message);
+        final android.widget.EditText input;
+        if (promptText != null) {
+            input = new android.widget.EditText(this);
+            input.setSingleLine(true);
+            input.setText(promptText);
+            input.setSelection(promptText.length());
+            input.setTextColor(0xffffffff);
+            input.setHintTextColor(0xff9e9e9e);
+            input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xffbdbdbd));
+            int pad = (int)(20 * getResources().getDisplayMetrics().density);
+            FrameLayout box = new FrameLayout(this);
+            box.setPadding(pad, pad / 2, pad, 0);
+            box.addView(input);
+            builder.setView(box);
+        }
+        else input = null;
+        builder.setPositiveButton(android.R.string.ok, (d, w) -> {
+            answered[0] = true;
+            if (input != null) ((JsPromptResult)result).confirm(input.getText().toString());
+            else result.confirm();
+        });
+        if (canCancel) {
+            builder.setNegativeButton(android.R.string.cancel, (d, w) -> {
+                answered[0] = true;
+                result.cancel();
+            });
+        }
+        builder.setOnDismissListener(d -> {
+            if (answered[0]) return;
+            // an alert closed without OK still lets the page go on
+            if (canCancel) result.cancel();
+            else result.confirm();
+        });
+        android.app.AlertDialog dialog = builder.create();
+        if (input != null && dialog.getWindow() != null)
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        dialog.show();
     }
 
     private void openLog() {
