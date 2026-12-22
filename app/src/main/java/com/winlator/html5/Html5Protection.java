@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -17,7 +18,10 @@ public final class Html5Protection {
         COMPILED_CODE,
         /** the engine scripts on disk are stand-ins that throw; a modified NW.js puts
          *  the real ones in place while loading them */
-        HIDDEN_ENGINE
+        HIDDEN_ENGINE,
+        /** scripts load a native Node addon (a Windows DLL named .node), which usually
+         *  decrypts the game data */
+        NATIVE_ADDON
     }
 
     private static final String[] ENGINE_SCRIPTS = {"rmmz_core.js", "rmmz_managers.js", "rpg_core.js", "rpg_managers.js"};
@@ -40,7 +44,8 @@ public final class Html5Protection {
         String webDir = slash >= 0 ? game.entry.substring(0, slash) : "";
         try {
             if (hasStandInEngine(game, join(webDir, "js"))) return Reason.HIDDEN_ENGINE;
-            if (hasCompiledCode(game, webDir)) return Reason.COMPILED_CODE;
+            if (scriptsContain(game, webDir, MARKER)) return Reason.COMPILED_CODE;
+            if (hasNativeAddon(game, webDir)) return Reason.NATIVE_ADDON;
         }
         catch (IOException | RuntimeException e) {
             return null;
@@ -67,31 +72,79 @@ public final class Html5Protection {
         return false;
     }
 
-    private static boolean hasCompiledCode(Html5Game game, String webDir) throws IOException {
+    /** a Windows DLL with a .node name next to the scripts, and a script naming it */
+    private static boolean hasNativeAddon(Html5Game game, String webDir) throws IOException {
+        String[] dirs = webDir.isEmpty() ? new String[]{"", "js", "js/plugins"}
+                                         : new String[]{"", webDir, join(webDir, "js"), join(webDir, "js/plugins")};
+        Html5Archive archive = game.archive != null ? game.getArchive() : null;
+        if (game.archive != null && archive == null) return false;
+        List<byte[]> names = new ArrayList<>();
+        for (String dir : dirs) {
+            if (archive != null) {
+                List<String> list = archive.list(dir);
+                if (list == null) continue;
+                for (String name : list) {
+                    if (!isAddon(name)) continue;
+                    Html5Archive.Entry entry = archive.getEntry(join(dir, name));
+                    if (entry != null && entry.size > 2 && entry.size < MAX_SCRIPT_SIZE * 16
+                        && isPe(archive.read(entry))) names.add(name.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            else {
+                File[] files = new File(game.gameDir, dir).listFiles();
+                if (files == null) continue;
+                for (File file : files) {
+                    if (file.isFile() && isAddon(file.getName()) && isPe(readStart(file)))
+                        names.add(file.getName().getBytes(StandardCharsets.UTF_8));
+                }
+            }
+        }
+        for (byte[] name : names) {
+            if (scriptsContain(game, webDir, name)) return true;
+        }
+        return false;
+    }
+
+    private static boolean isAddon(String name) {
+        return name.toLowerCase(Locale.ENGLISH).endsWith(".node");
+    }
+
+    private static boolean isPe(byte[] data) {
+        return data != null && data.length >= 2 && data[0] == 'M' && data[1] == 'Z';
+    }
+
+    private static byte[] readStart(File file) throws IOException {
+        byte[] data = new byte[2];
+        try (java.io.InputStream in = new java.io.FileInputStream(file)) {
+            return in.read(data) == 2 ? data : null;
+        }
+    }
+
+    private static boolean scriptsContain(Html5Game game, String webDir, byte[] marker) throws IOException {
         String[] dirs = {webDir, join(webDir, "js"), join(webDir, "js/plugins")};
         if (game.archive != null) {
             Html5Archive archive = game.getArchive();
             if (archive == null) return false;
-            if (archiveHasMarker(archive, game.entry)) return true;
+            if (archiveHasMarker(archive, game.entry, marker)) return true;
             int count = 0;
             for (String dir : dirs) {
                 List<String> names = archive.list(dir);
                 if (names == null) continue;
                 for (String name : names) {
                     if (!isScript(name) || ++count > MAX_SCRIPTS) continue;
-                    if (archiveHasMarker(archive, join(dir, name))) return true;
+                    if (archiveHasMarker(archive, join(dir, name), marker)) return true;
                 }
             }
         }
         else {
-            if (fileHasMarker(new File(game.gameDir, game.entry))) return true;
+            if (fileHasMarker(new File(game.gameDir, game.entry), marker)) return true;
             int count = 0;
             for (String dir : dirs) {
                 File[] files = new File(game.gameDir, dir).listFiles();
                 if (files == null) continue;
                 for (File file : files) {
                     if (!file.isFile() || !isScript(file.getName()) || ++count > MAX_SCRIPTS) continue;
-                    if (fileHasMarker(file)) return true;
+                    if (fileHasMarker(file, marker)) return true;
                 }
             }
         }
@@ -106,23 +159,23 @@ public final class Html5Protection {
         return name.toLowerCase(Locale.ENGLISH).endsWith(".js");
     }
 
-    private static boolean fileHasMarker(File file) throws IOException {
+    private static boolean fileHasMarker(File file, byte[] marker) throws IOException {
         if (!file.isFile() || file.length() > MAX_SCRIPT_SIZE) return false;
-        return contains(Files.readAllBytes(file.toPath()));
+        return contains(Files.readAllBytes(file.toPath()), marker);
     }
 
-    private static boolean archiveHasMarker(Html5Archive archive, String path) throws IOException {
+    private static boolean archiveHasMarker(Html5Archive archive, String path, byte[] marker) throws IOException {
         Html5Archive.Entry entry = archive.getEntry(path);
         if (entry == null || entry.size > MAX_SCRIPT_SIZE) return false;
-        return contains(archive.read(entry));
+        return contains(archive.read(entry), marker);
     }
 
-    private static boolean contains(byte[] data) {
+    private static boolean contains(byte[] data, byte[] marker) {
         if (data == null) return false;
         outer:
-        for (int i = 0, last = data.length - MARKER.length; i <= last; i++) {
-            for (int j = 0; j < MARKER.length; j++) {
-                if (data[i + j] != MARKER[j]) continue outer;
+        for (int i = 0, last = data.length - marker.length; i <= last; i++) {
+            for (int j = 0; j < marker.length; j++) {
+                if (data[i + j] != marker[j]) continue outer;
             }
             return true;
         }

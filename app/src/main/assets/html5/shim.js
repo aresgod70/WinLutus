@@ -2486,6 +2486,12 @@
             if (cache[name]) return cache[name].exports;
             var info = bridge.stat(name);
             if (info == null || JSON.parse(info).dir) continue;
+            if (/\.node$/i.test(name)) {
+                // native addons are Windows DLLs; the WebView can't load them
+                var nativeError = new Error("Cannot load native module '" + name + "' (Windows .node addon)");
+                nativeError.code = "ERR_DLOPEN_FAILED";
+                throw nativeError;
+            }
             var text = bridge.readText(name);
             if (text == null) continue;
             if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);

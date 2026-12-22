@@ -646,6 +646,8 @@
     <string name="html5_compiled_label">compiled NW.js code, needs Wine</string>
     <string name="html5_hidden_engine_message">This game\'s engine scripts are only inside its own modified NW.js; the files in the game folder are stand-ins. It needs Wine to start its .exe.</string>
     <string name="html5_hidden_engine_label">engine inside its NW.js, needs Wine</string>
+    <string name="html5_native_addon_message">This game loads a native Windows module (.node file), which the HTML5 runtime can\'t run (it usually decrypts the game data). It needs Wine to start its .exe.</string>
+    <string name="html5_native_addon_label">native Windows module, needs Wine</string>
     <string name="needs_wine_scan_hint">Games marked as needing Wine won\'t start here. Use \"%s\" to add them.</string>
     <string name="krkr_protected_scan_hint">Protected games don\'t start in KiriKiri2. Use \"%s\" to add them.</string>
     <string name="krkr_download_patch">Download Patch</string>

@@ -370,12 +370,20 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
 
         int wineMessage() {
             if (html5 == null) return R.string.krkr_protected_message;
-            return html5Reason == Html5Protection.Reason.HIDDEN_ENGINE ? R.string.html5_hidden_engine_message : R.string.html5_compiled_message;
+            return html5WineMessage(html5Reason);
         }
 
         int wineLabel() {
             if (html5 == null) return R.string.krkr_protected_label;
-            return html5Reason == Html5Protection.Reason.HIDDEN_ENGINE ? R.string.html5_hidden_engine_label : R.string.html5_compiled_label;
+            if (html5Reason == Html5Protection.Reason.HIDDEN_ENGINE) return R.string.html5_hidden_engine_label;
+            if (html5Reason == Html5Protection.Reason.NATIVE_ADDON) return R.string.html5_native_addon_label;
+            return R.string.html5_compiled_label;
+        }
+
+        static int html5WineMessage(Html5Protection.Reason reason) {
+            if (reason == Html5Protection.Reason.HIDDEN_ENGINE) return R.string.html5_hidden_engine_message;
+            if (reason == Html5Protection.Reason.NATIVE_ADDON) return R.string.html5_native_addon_message;
+            return R.string.html5_compiled_message;
         }
 
         ScanCandidate(Html5GameScanner.Candidate html5) {
@@ -1747,7 +1755,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                     Html5GameActivity.start(activity, game);
                 };
                 if (reason != null) {
-                    int message = reason == Html5Protection.Reason.HIDDEN_ENGINE ? R.string.html5_hidden_engine_message : R.string.html5_compiled_message;
+                    int message = ScanCandidate.html5WineMessage(reason);
                     showNeedsWineDialog(game.name, game.gameDir, message, R.string.krkr_protected_start_anyway, start);
                 }
                 else start.run();
