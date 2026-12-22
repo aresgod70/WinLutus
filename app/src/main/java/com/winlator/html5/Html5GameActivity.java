@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -189,6 +190,12 @@ public class Html5GameActivity extends AppCompatActivity {
                 log("console." + message.messageLevel().name().toLowerCase(Locale.ENGLISH) + ": " + message.message() +
                     " (" + message.sourceId() + ":" + message.lineNumber() + ")");
                 return true;
+            }
+
+            // WebView draws a grey play icon on a <video> until its first frame is ready
+            @Override
+            public Bitmap getDefaultVideoPoster() {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888);
             }
         });
 
