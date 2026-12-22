@@ -50,6 +50,8 @@ public class Html5Game {
     public boolean touchInput = true;
     /** RPG Maker MV renderer: "webgl" (default) or "canvas" */
     public String renderer = "webgl";
+    /** Html5Protection ran on the first start and the game didn't need Wine, or the user started it anyway */
+    public boolean protectionChecked = false;
 
     private Bitmap iconBitmap;
     private boolean iconLoaded;
@@ -193,6 +195,7 @@ public class Html5Game {
             data.put("stretch", stretch);
             data.put("touchInput", touchInput);
             data.put("renderer", renderer);
+            if (protectionChecked) data.put("protectionChecked", true);
             FileUtils.writeString(getFile(context), data.toString(2));
         }
         catch (JSONException e) {}
@@ -225,6 +228,7 @@ public class Html5Game {
             game.stretch = data.optBoolean("stretch", false);
             game.touchInput = data.optBoolean("touchInput", true);
             game.renderer = data.optString("renderer", "webgl");
+            game.protectionChecked = data.optBoolean("protectionChecked", false);
             return game;
         }
         catch (Exception e) {

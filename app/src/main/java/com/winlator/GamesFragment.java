@@ -57,6 +57,7 @@ import com.winlator.core.WineUtils;
 import com.winlator.html5.Html5Game;
 import com.winlator.html5.Html5GameActivity;
 import com.winlator.html5.Html5GameScanner;
+import com.winlator.html5.Html5Protection;
 import com.winlator.krkr2.KrkrGame;
 import com.winlator.krkr2.KrkrGameActivity;
 import com.winlator.krkr2.KrkrGameScanner;
@@ -1177,7 +1178,9 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             for (Html5GameScanner.Candidate c : Html5GameScanner.scan(root, existingHtml5)) {
                 String dirKey = canonicalPath(c.gameDir);
                 if (detectedDirs.add(dirKey)) {
-                    candidates.add(new ScanCandidate(c));
+                    ScanCandidate candidate = new ScanCandidate(c);
+                    candidate.needsWine = !c.alreadyAdded && Html5Protection.needsWine(Html5Game.create(c));
+                    candidates.add(candidate);
                 }
             }
             for (MkxpGameScanner.Candidate c : MkxpGameScanner.scan(root, existingMkxp)) {
@@ -1246,7 +1249,8 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
 
         if (newGames.size() == 1 && newGames.get(0).needsWine) {
             final ScanCandidate candidate = newGames.get(0);
-            showNeedsWineDialog(candidate.getName(), candidate.getGameDir(), R.string.krkr_protected_add_anyway, () -> {
+            showNeedsWineDialog(candidate.getName(), candidate.getGameDir(), candidate.html5 != null ? R.string.html5_compiled_message : R.string.krkr_protected_message,
+                R.string.krkr_protected_add_anyway, () -> {
                 candidate.save(context);
                 refreshContent();
             });
@@ -1259,7 +1263,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             ScanCandidate candidate = newGames.get(i);
             labels[i] = candidate.getName() + "  (" + candidate.getEngineTitle() + ")";
             if (candidate.needsWine) {
-                labels[i] += " - " + getString(R.string.krkr_protected_label);
+                labels[i] += " - " + getString(candidate.html5 != null ? R.string.html5_compiled_label : R.string.krkr_protected_label);
                 hasWineGames = true;
             }
         }
@@ -1272,7 +1276,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         listView.setAdapter(new ArrayAdapter<>(context, R.layout.simple_list_item_multiple_choice, labels));
         for (int i = 0; i < labels.length; i++) listView.setItemChecked(i, !newGames.get(i).needsWine);
         listView.setVisibility(View.VISIBLE);
-        if (hasWineGames) dialog.setMessage(getString(R.string.krkr_protected_scan_hint, getString(R.string.games_scan_wine)));
+        if (hasWineGames) dialog.setMessage(getString(R.string.needs_wine_scan_hint, getString(R.string.games_scan_wine)));
 
         Button btConfirm = dialog.findViewById(R.id.BTConfirm);
         btConfirm.setText(R.string.add);
@@ -1299,10 +1303,10 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     }
 
     /** Suggests Wine for a game the native engine can't read; onAnyway continues without it. */
-    private void showNeedsWineDialog(String name, final File gameDir, int anywayResId, final Runnable onAnyway) {
+    private void showNeedsWineDialog(String name, final File gameDir, int messageResId, int anywayResId, final Runnable onAnyway) {
         final ContentDialog dialog = new ContentDialog(getContext());
         dialog.setTitle(name);
-        dialog.setMessage(getString(R.string.krkr_protected_message));
+        dialog.setMessage(getString(messageResId));
         Button btConfirm = dialog.findViewById(R.id.BTConfirm);
         btConfirm.setText(R.string.krkr_protected_use_wine);
         dialog.setOnConfirmCallback(() -> scanWineGames(gameDir.getPath()));
@@ -1336,7 +1340,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                     game.save(activity);
                     KrkrGameActivity.start(activity, game);
                 };
-                if (encrypted) showNeedsWineDialog(game.name, game.gameDir, R.string.krkr_protected_start_anyway, start);
+                if (encrypted) showNeedsWineDialog(game.name, game.gameDir, R.string.krkr_protected_message, R.string.krkr_protected_start_anyway, start);
                 else start.run();
             });
         });
@@ -1706,8 +1710,34 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             ExternalRuntimeLauncher.launch(getContext(), game.externalGame);
         }
         else {
-            Html5GameActivity.start(getContext(), game.html5Game);
+            runHtml5Game(game.html5Game);
         }
+    }
+
+    /** Starts the game, the first time only after checking that the WebView can run it. */
+    private void runHtml5Game(final Html5Game game) {
+        final FragmentActivity activity = getActivity();
+        if (activity == null) return;
+        if (game.protectionChecked) {
+            Html5GameActivity.start(activity, game);
+            return;
+        }
+
+        preloaderDialog.show(R.string.loading);
+        Executors.newSingleThreadExecutor().execute(() -> {
+            final boolean needsWine = Html5Protection.needsWine(game);
+            activity.runOnUiThread(() -> {
+                preloaderDialog.close();
+                if (!isAdded()) return;
+                Runnable start = () -> {
+                    game.protectionChecked = true;
+                    game.save(activity);
+                    Html5GameActivity.start(activity, game);
+                };
+                if (needsWine) showNeedsWineDialog(game.name, game.gameDir, R.string.html5_compiled_message, R.string.krkr_protected_start_anyway, start);
+                else start.run();
+            });
+        });
     }
 
     @Override
