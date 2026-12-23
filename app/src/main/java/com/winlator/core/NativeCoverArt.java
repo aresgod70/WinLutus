@@ -57,7 +57,7 @@ public final class NativeCoverArt {
     private static final int SCRAPE_CONNECT_TIMEOUT_MS = 3000;
     private static final int SCRAPE_READ_TIMEOUT_MS = 5000;
     private static final Pattern TRAILING_GAME_ID =
-        Pattern.compile("(?:^|[^A-Za-z0-9])((?:IG|RG|RJ|RA|VO|ST|IT|VJ|d_|v|r|G|D)\\d+)$");
+        Pattern.compile("(?:^|[^A-Za-z0-9])((?:IG|RG|RJ|RA|VO|ST|IT|VJ|D_|d_|v|r|G|D)\\d+)$", Pattern.CASE_INSENSITIVE);
 
     public static final class Result {
         public final Bitmap bitmap;
@@ -417,15 +417,46 @@ public final class NativeCoverArt {
         String fullUrl = buildScraperUrl(baseUrl, gameId);
         if (fullUrl == null) return ScrapeStatus.SKIPPED;
 
+        ArrayList<String> candidateUrls = new ArrayList<>(2);
+        candidateUrls.add(fullUrl);
+        String altId = alternateCaseGameId(gameId);
+        if (altId != null) {
+            String altUrl = buildScraperUrl(baseUrl, altId);
+            if (altUrl != null && !altUrl.equals(fullUrl)) candidateUrls.add(altUrl);
+        }
+
         File cachedImg = scrapedCoverFile(cacheDir, id);
         File metaFile = scrapedMetaFile(cacheDir, id);
         String meta = metaFile.isFile() ? FileUtils.readString(metaFile) : null;
-        if (meta != null && meta.trim().equals("OK\n" + fullUrl) && cachedImg.isFile()) {
-            return ScrapeStatus.SKIPPED;
+        if (meta != null && cachedImg.isFile()) {
+            String trimmedMeta = meta.trim();
+            for (String candidate : candidateUrls) {
+                if (trimmedMeta.equals("OK\n" + candidate)) return ScrapeStatus.SKIPPED;
+            }
         }
 
         String apiKey = getConfiguredScraperApiKey(context);
         boolean hasAuth = !apiKey.isEmpty();
+
+        ScrapeStatus lastStatus = ScrapeStatus.NOT_FOUND;
+        for (String targetUrl : candidateUrls) {
+            lastStatus = downloadRemoteCover(targetUrl, apiKey, hasAuth, cachedImg, metaFile);
+            if (lastStatus == ScrapeStatus.DOWNLOADED || lastStatus == ScrapeStatus.ERROR) {
+                return lastStatus;
+            }
+        }
+        return lastStatus;
+    }
+
+    private static String alternateCaseGameId(String gameId) {
+        if (gameId == null || gameId.isEmpty()) return null;
+        String upper = gameId.toUpperCase(Locale.ENGLISH);
+        if (!upper.equals(gameId)) return upper;
+        String lower = gameId.toLowerCase(Locale.ENGLISH);
+        return !lower.equals(gameId) ? lower : null;
+    }
+
+    private static ScrapeStatus downloadRemoteCover(String fullUrl, String apiKey, boolean hasAuth, File cachedImg, File metaFile) {
         if (hasAuth) {
             // Never transmit API keys over plaintext HTTP.
             if (!fullUrl.toLowerCase(Locale.ENGLISH).startsWith("https://")) {
