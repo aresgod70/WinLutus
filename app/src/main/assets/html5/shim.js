@@ -2084,6 +2084,53 @@
         window.dispatchEvent(new Event("resize"));
     };
 
+    // TyranoScript's [preload] waits for each file to load before the next
+    // tag, even without wait="true". TyranoBuilder games put hundreds of
+    // them at the start of a scene: read from a PC disk that is quick, here
+    // every big picture goes through the WebView first and the game sits on
+    // a black screen for minutes. Without wait="true" the files now load in
+    // the background, a few at a time, and the scene goes on (the tags that
+    // show a picture wait for it themselves).
+    var preloadQueue = [], preloadActive = 0;
+
+    function runPreloads() {
+        while (preloadActive < 3 && preloadQueue.length) {
+            var item = preloadQueue.shift();
+            preloadActive++;
+            try {
+                item.kag.preload(item.src, function () {
+                    preloadActive--;
+                    setTimeout(runPreloads, 0);
+                });
+            } catch (e) {
+                preloadActive--;
+            }
+        }
+    }
+
+    function patchTyranoPreload() {
+        var kagPlugin = window.tyrano && window.tyrano.plugin && window.tyrano.plugin.kag;
+        var tag = kagPlugin && kagPlugin.tag && kagPlugin.tag.preload;
+        if (!tag || typeof tag.start !== "function") return false;
+        if (tag.__winlatorPatched) return true;
+        tag.__winlatorPatched = true;
+        var start = tag.start;
+        tag.start = function (pm) {
+            if (!pm || String(pm.wait) === "true" || !this.kag || typeof this.kag.preload !== "function") return start.apply(this, arguments);
+            var kag = this.kag;
+            var list = typeof pm.storage === "object" && pm.storage && pm.storage.length > 0 ? Array.prototype.slice.call(pm.storage) : [pm.storage];
+            list.forEach(function (src) { if (src) preloadQueue.push({kag: kag, src: src}); });
+            runPreloads();
+            this.kag.ftag.nextOrder();
+        };
+        return true;
+    }
+
+    var preloadTries = 0;
+    var preloadTimer = setInterval(function () {
+        if (patchTyranoPreload() || ++preloadTries > 300) clearInterval(preloadTimer);
+    }, 200);
+
     // the engine is loaded after this shim; patch it as soon as it exists
     var patchTries = 0;
     var patchTimer = setInterval(function () {
