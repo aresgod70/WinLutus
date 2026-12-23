@@ -527,7 +527,7 @@ public class Html5GameScanner {
         String root = zipGameRoot(whole);
         String name = zip.getName().replaceAll("(?i)\\.zip$", "");
         File dataDir = new File(zip.getParentFile(), name);
-        for (String sub : new String[]{"", "resources/app"}) {
+        for (String sub : new String[]{"", "package.nw", "app.nw", "resources/app"}) {
             String path = root.isEmpty() ? sub : sub.isEmpty() ? root : root + "/" + sub;
             Html5Archive archive = Html5Archive.open(zip, path);
             if (archive == null) continue;
