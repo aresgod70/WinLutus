@@ -142,8 +142,19 @@ public final class Html5Protection {
         }
         for (byte[] name : names) {
             if (scriptsContain(game, webDir, name)) return true;
+            // the name hidden as character codes: String.fromCharCode(106,115,47,...)
+            if (scriptsContain(game, webDir, charCodes(name, ",")) ||
+                scriptsContain(game, webDir, charCodes(name, ", "))) return true;
         }
         return false;
+    }
+
+    private static byte[] charCodes(byte[] name, String separator) {
+        StringBuilder codes = new StringBuilder();
+        for (byte b : name) {
+            codes.append(codes.length() == 0 ? "" : separator).append(b & 0xff);
+        }
+        return codes.toString().getBytes(StandardCharsets.US_ASCII);
     }
 
     private static boolean isAddon(String name) {
