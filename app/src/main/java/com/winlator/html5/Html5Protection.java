@@ -44,7 +44,9 @@ public final class Html5Protection {
         String webDir = slash >= 0 ? game.entry.substring(0, slash) : "";
         try {
             if (hasStandInEngine(game, join(webDir, "js"))) return Reason.HIDDEN_ENGINE;
-            if (scriptsContain(game, webDir, MARKER)) return Reason.COMPILED_CODE;
+            // a script that only tries evalNWBin (a fix plugin for players
+            // without NW.js) is fine when no compiled file comes with the game
+            if (scriptsContain(game, webDir, MARKER) && hasCompiledFile(game, webDir)) return Reason.COMPILED_CODE;
             if (hasNativeAddon(game, webDir)) return Reason.NATIVE_ADDON;
         }
         catch (IOException | RuntimeException e) {
@@ -70,6 +72,45 @@ public final class Html5Protection {
             if (data != null && new String(data, StandardCharsets.UTF_8).trim().startsWith("throw ")) return true;
         }
         return false;
+    }
+
+    /** nwjc output (a V8 code cache) next to the page or its scripts */
+    private static boolean hasCompiledFile(Html5Game game, String webDir) throws IOException {
+        String[] dirs = webDir.isEmpty() ? new String[]{"", "js", "js/plugins", "js/libs"}
+                                         : new String[]{webDir, join(webDir, "js"), join(webDir, "js/plugins"), join(webDir, "js/libs")};
+        Html5Archive archive = game.archive != null ? game.getArchive() : null;
+        if (game.archive != null && archive == null) return true;
+        for (String dir : dirs) {
+            if (archive != null) {
+                List<String> list = archive.list(dir);
+                if (list == null) continue;
+                for (String name : list) {
+                    Html5Archive.Entry entry = archive.getEntry(join(dir, name));
+                    if (entry == null || entry.size < 16) continue;
+                    byte[] head = new byte[4];
+                    try (java.io.InputStream in = archive.openStream(entry)) {
+                        if (in.read(head) == 4 && isCodeCache(head)) return true;
+                    }
+                }
+            }
+            else {
+                File[] files = new File(game.gameDir, dir).listFiles();
+                if (files == null) continue;
+                for (File file : files) {
+                    if (!file.isFile() || file.length() < 16) continue;
+                    byte[] head = new byte[4];
+                    try (java.io.InputStream in = new java.io.FileInputStream(file)) {
+                        if (in.read(head) == 4 && isCodeCache(head)) return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isCodeCache(byte[] head) {
+        // little-endian 0xC0DE0000 ^ a table size that changes with the V8 version
+        return (head[2] & 0xff) == 0xde && (head[3] & 0xff) == 0xc0;
     }
 
     /** a Windows DLL with a .node name next to the scripts, and a script naming it */
