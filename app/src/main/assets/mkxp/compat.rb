@@ -56,6 +56,20 @@ unless defined?(rgss_main)
   end
 end
 
+# Ruby 1.8 Thread.critical / Thread.critical=: stop other threads from being
+# scheduled. Game scripts run on one thread, so remembering the flag is enough.
+class Thread
+  class << self
+    def critical
+      @wl_critical || false
+    end unless method_defined?(:critical)
+
+    def critical=(value)
+      @wl_critical = value
+    end unless method_defined?(:critical=)
+  end
+end
+
 # Ruby 1.9's DL library (RGSS3 scripts that call user32/kernel32 through
 # DL::CFunc). Ruby 3 has no DL. Function and buffer addresses are fake numbers;
 # calls go to the Win32API shim below with buffers passed as Strings, and
