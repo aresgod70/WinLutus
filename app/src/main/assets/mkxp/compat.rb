@@ -70,6 +70,58 @@ class Thread
   end
 end
 
+# Ruby 1.8 strings were byte arrays: str[i] gave an Integer and str[i] = n set
+# one byte. Only the cases that raise in Ruby 3 change: str[i] = Integer sets a
+# byte, a one-byte string (what str[i] gives now) works as its byte in
+# arithmetic, and joining raw bytes with text joins the bytes.
+unless defined?(rgss_main)
+  module WlByteString
+    def []=(*a)
+      if a.size == 2 && a[0].is_a?(Integer) && a[1].is_a?(Integer)
+        i = a[0] < 0 ? a[0] + bytesize : a[0]
+        raise IndexError, "index #{a[0]} out of string" if i < 0 || i >= bytesize
+        force_encoding(Encoding::BINARY)
+        setbyte(i, a[1] & 0xff)
+        return a[1]
+      end
+      super
+    end
+
+    def +(other)
+      return getbyte(0) + other if other.is_a?(Integer) && bytesize == 1
+      super
+    rescue Encoding::CompatibilityError
+      b + other.b
+    end
+
+    def <<(other)
+      super
+    rescue Encoding::CompatibilityError
+      force_encoding(Encoding::BINARY)
+      super(other.b)
+    end
+
+    def coerce(other)
+      return [other, getbyte(0)] if other.is_a?(Integer) && bytesize == 1
+      raise TypeError, "String can't be coerced into #{other.class}"
+    end
+  end
+
+  class String
+    prepend WlByteString
+
+    [:^, :&, :|, :-].each do |op|
+      next if method_defined?(op)
+      define_method(op) do |other|
+        unless other.is_a?(Integer) && bytesize == 1
+          raise NoMethodError, "undefined method `#{op}' for #{inspect}:String"
+        end
+        getbyte(0).send(op, other)
+      end
+    end
+  end
+end
+
 # Ruby 1.9's DL library (RGSS3 scripts that call user32/kernel32 through
 # DL::CFunc). Ruby 3 has no DL. Function and buffer addresses are fake numbers;
 # calls go to the Win32API shim below with buffers passed as Strings, and
@@ -204,6 +256,7 @@ class Win32API
     return Win32API.tktk_bitmap(@func, a) if @dll =~ TKTK_DLLS
     return Win32API.trgssx(@func, a) if @dll =~ TRGSSX_DLLS
     return Win32API.wfcrypt(@func, a) if @dll =~ WFCRYPT_DLLS
+    return Win32API.wfgallery(@func, a) if @dll =~ WFGALLERY_DLLS
     case @func
     when "MultiByteToWideChar"
       cp, _flags, src, src_len, dst, dst_chars = a
@@ -637,6 +690,40 @@ class Win32API
       ok ? 1 : 0
     else
       log_unhandled("wfcrypt", func, a)
+      0
+    end
+  end
+
+  # WFGallery.dll: a CG/music gallery's own data and save encryption, the same
+  # Rijndael-CBC as wfcrypt (the script makes the IV), plus MD5/SHA digests:
+  # *digest writes lowercase hex + NUL, *hash the raw bytes; nonzero = success.
+  WFGALLERY_DLLS = /\Awfgallery(\.dll)?\z/
+  WFGALLERY_DIGESTS = { "md5" => "MD5", "sha1" => "SHA1", "sha512" => "SHA512" }
+
+  def self.wfgallery(func, a)
+    case func
+    when "encrypt", "decrypt"
+      data, nb, nk, iv, key, len = a
+      return 0 unless data.is_a?(String) && iv.is_a?(String) && key.is_a?(String)
+      return 0 unless Android.respond_to?(:wl_rijndael)
+      ok = Android.wl_rijndael(data, nb.to_i, nk.to_i, iv, key, len.to_i, func == "encrypt")
+      System.puts("wfgallery #{func} failed: data #{data.bytesize} len #{len} iv #{iv.bytesize} key #{key.bytesize} nb #{nb} nk #{nk}") rescue nil unless ok
+      ok ? 1 : 0
+    when /\A(md5|sha1|sha512)(digest|hash)\z/
+      src, out, len = a
+      return 0 unless src.is_a?(String) && out.is_a?(String)
+      begin
+        require "digest"
+        algo = Digest.const_get(WFGALLERY_DIGESTS[$1])
+      rescue Exception
+        log_unhandled("wfgallery", func, a)
+        return 0
+      end
+      bytes = src.b.byteslice(0, len.to_i) || "".b
+      result = $2 == "digest" ? algo.hexdigest(bytes) + "\0" : algo.digest(bytes)
+      write_bytes(out, result) > 0 ? 1 : 0
+    else
+      log_unhandled("wfgallery", func, a)
       0
     end
   end
