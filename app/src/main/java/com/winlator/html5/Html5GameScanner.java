@@ -183,6 +183,14 @@ public class Html5GameScanner {
         Candidate candidate = detect(dir, null, new FolderTree(dir), existing);
         if (candidate != null) return candidate;
 
+        // NW.js with its app unpacked: a package.nw (or app.nw) folder next to the exe
+        for (String name : new String[]{"package.nw", "app.nw"}) {
+            File unpacked = new File(dir, name);
+            if (!unpacked.isDirectory() || !new File(unpacked, "package.json").isFile()) continue;
+            candidate = detect(unpacked, null, new FolderTree(unpacked), existing, dir.getName());
+            if (candidate != null) return candidate;
+        }
+
         // Electron with its app unpacked: resources/app instead of resources/app.asar
         File app = new File(dir, "resources/app");
         if (new File(app, "package.json").isFile()) {
