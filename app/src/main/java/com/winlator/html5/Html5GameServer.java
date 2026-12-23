@@ -164,21 +164,60 @@ class Html5GameServer {
     private String findWebRoot(String main) {
         int slash = game.entry.lastIndexOf('/');
         if (slash <= 0) return "";
+        // the handler is often in a file the main script requires
+        // (services/app-protocol.cjs), so follow its local requires
+        java.util.ArrayDeque<String> pending = new java.util.ArrayDeque<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        pending.add(main);
+        while (!pending.isEmpty() && seen.size() < 40) {
+            String name = pending.poll();
+            if (!seen.add(name)) continue;
+            String script = readGameText(name);
+            if (script == null) continue;
+            if (script.contains("electron-serve") || PROTOCOL_HANDLER.matcher(script).find()) {
+                return game.entry.substring(0, slash + 1);
+            }
+            int dir = name.lastIndexOf('/');
+            Matcher m = LOCAL_REQUIRE.matcher(script);
+            while (m.find()) {
+                String target = normalizeGamePath((dir >= 0 ? name.substring(0, dir + 1) : "") + m.group(1));
+                if (target == null) continue;
+                if (target.matches("(?i).*\\.[cm]?js")) pending.add(target);
+                else { pending.add(target + ".js"); pending.add(target + ".cjs"); }
+            }
+        }
+        return "";
+    }
+
+    private static final Pattern LOCAL_REQUIRE = Pattern.compile("require\\(\\s*[\"'](\\.{1,2}/[^\"'\\s]+)[\"']\\s*\\)");
+
+    private static String normalizeGamePath(String path) {
+        java.util.ArrayList<String> parts = new java.util.ArrayList<>();
+        for (String part : path.split("/")) {
+            if (part.isEmpty() || part.equals(".")) continue;
+            if (part.equals("..")) {
+                if (parts.isEmpty()) return null;
+                parts.remove(parts.size() - 1);
+            }
+            else parts.add(part);
+        }
+        return parts.isEmpty() ? null : String.join("/", parts);
+    }
+
+    private String readGameText(String name) {
         try {
             byte[] data;
-            Html5Archive.Entry entry = archive != null ? archive.getEntry(main) : null;
+            Html5Archive.Entry entry = archive != null ? archive.getEntry(name) : null;
             if (entry != null) data = archive.read(entry);
             else {
-                File file = new File(game.gameDir, main);
-                if (!file.isFile()) return "";
+                File file = new File(game.gameDir, name);
+                if (!file.isFile() || file.length() > 4 * 1024 * 1024) return null;
                 data = readAll(new FileInputStream(file));
             }
-            String script = new String(data, StandardCharsets.UTF_8);
-            if (!script.contains("electron-serve") && !PROTOCOL_HANDLER.matcher(script).find()) return "";
-            return game.entry.substring(0, slash + 1);
+            return new String(data, StandardCharsets.UTF_8);
         }
         catch (IOException e) {
-            return "";
+            return null;
         }
     }
 

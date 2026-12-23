@@ -26,6 +26,7 @@ import java.util.Locale;
 class Html5FileBridge {
     private final Html5GameActivity activity;
     private final File rootDir;
+    private final File exeDir;
     private final Html5Archive archive;
     /**
      * zip files the game deleted or renamed away (lower case game paths): the
@@ -45,6 +46,10 @@ class Html5FileBridge {
     Html5FileBridge(Html5GameActivity activity, Html5Game game) {
         this.activity = activity;
         this.rootDir = canonical(game.gameDir);
+        File resources = rootDir.getParentFile();
+        this.exeDir = rootDir.getName().equalsIgnoreCase("app") && resources != null
+            && resources.getName().equalsIgnoreCase("resources") && resources.getParentFile() != null
+            ? resources.getParentFile() : null;
         this.archive = game.getArchive();
         this.hiddenList = new File(rootDir, ".winlutus-deleted");
         if (archive != null && hiddenList.isFile()) {
@@ -141,7 +146,15 @@ class Html5FileBridge {
     }
 
     private File resolve(String path) {
-        return resolve(rootDir, path);
+        File file = resolve(rootDir, path);
+        // an Electron game with its app unpacked runs from resources/app, but
+        // process.execPath's folder (files beside the exe, like data/) is two
+        // levels up; our shim puts the exe at "/", so look there for what's missing
+        if ((file == null || !file.exists()) && exeDir != null) {
+            File outer = resolve(exeDir, path);
+            if (outer != null && outer.exists()) return outer;
+        }
+        return file;
     }
 
     /** the zip entry for a game path, when the game is packed and the folder has no such file */

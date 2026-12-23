@@ -807,7 +807,24 @@
         createHash: function (algorithm) { return new HashStream(algorithm); },
         createHmac: function (algorithm, key) { return new HashStream(algorithm, key); },
         getHashes: function () { return Object.keys(hashFunctions); },
-        hash: function (algorithm, data, outputEncoding) { return new HashStream(algorithm).update(data).digest(outputEncoding === undefined ? "hex" : outputEncoding); }
+        hash: function (algorithm, data, outputEncoding) { return new HashStream(algorithm).update(data).digest(outputEncoding === undefined ? "hex" : outputEncoding); },
+        // RFC 5869 over our HMAC; an empty salt is the same as HashLen zero bytes
+        hkdfSync: function (digest, ikm, salt, info, keylen) {
+            var prk = new HashStream(digest, salt === undefined || salt === null ? "" : salt).update(ikm === undefined ? "" : ikm).digest();
+            var out = new Uint8Array(keylen), prev = new Uint8Array(0), pos = 0;
+            for (var i = 1; pos < keylen; i++) {
+                var t = new HashStream(digest, prk).update(prev).update(info === undefined || info === null ? "" : info).update(Uint8Array.of(i)).digest();
+                out.set(t.subarray(0, Math.min(t.length, keylen - pos)), pos);
+                pos += t.length;
+                prev = t;
+            }
+            return out.buffer;
+        },
+        hkdf: function (digest, ikm, salt, info, keylen, callback) {
+            var result, error = null;
+            try { result = nodeCrypto.hkdfSync(digest, ikm, salt, info, keylen); } catch (e) { error = e; }
+            setTimeout(function () { callback(error, result); }, 0);
+        }
     };
 
     /* ---------- path (posix style, accepts backslashes) ---------- */
@@ -1199,6 +1216,49 @@
             });
         };
     });
+
+    // fs.promises.open: a FileHandle over the sync fd calls
+    function FileHandle(fd) { this.fd = fd; }
+    function handleCall(fn) {
+        return new Promise(function (resolve, reject) {
+            setTimeout(function () { try { resolve(fn()); } catch (e) { reject(e); } }, 0);
+        });
+    }
+    FileHandle.prototype.read = function (buffer, offset, length, position) {
+        var fd = this.fd;
+        return handleCall(function () {
+            if (!buffer || !(ArrayBuffer.isView(buffer))) {
+                var opts = buffer || {};
+                buffer = opts.buffer || Buffer.alloc(16384);
+                offset = opts.offset; length = opts.length; position = opts.position;
+            }
+            else if (offset && typeof offset === "object") {
+                position = offset.position; length = offset.length; offset = offset.offset;
+            }
+            offset = offset || 0;
+            if (length === undefined || length === null) length = buffer.byteLength - offset;
+            return {bytesRead: fs.readSync(fd, buffer, offset, length, position), buffer: buffer};
+        });
+    };
+    FileHandle.prototype.readFile = function (options) {
+        var fd = this.fd;
+        return handleCall(function () { return fs.readFileSync(openFds[fd] ? openFds[fd].path : "", options); });
+    };
+    FileHandle.prototype.writeFile = function (data, options) {
+        var fd = this.fd;
+        return handleCall(function () { return fs.writeFileSync(openFds[fd] ? openFds[fd].path : "", data, options); });
+    };
+    FileHandle.prototype.stat = function () {
+        var fd = this.fd;
+        return handleCall(function () { return fs.fstatSync(fd); });
+    };
+    FileHandle.prototype.close = function () {
+        var fd = this.fd;
+        return handleCall(function () { if (openFds[fd]) fs.closeSync(fd); });
+    };
+    fs.promises.open = function (p, flags) {
+        return handleCall(function () { return new FileHandle(fs.openSync(p, flags)); });
+    };
 
     /* ---------- os, process, events ---------- */
 
@@ -2475,6 +2535,191 @@
         };
     }
 
+    /* ---------- the game's own URL schemes ---------- */
+
+    // An Electron game may register a scheme (protocol.handle("game-media", ...))
+    // and use absolute game-media://... URLs in its page. The WebView doesn't
+    // know the scheme: requests go to the game's handler, which may decrypt,
+    // and fall back to our server.
+    var schemeRouting = {known: {}, handlers: {}, page: {}};
+    var realFetch = window.fetch ? window.fetch.bind(window) : null;
+
+    function schemeOf(url) {
+        var m = /^([a-z][a-z0-9+.\-]*):\/\//i.exec(String(url));
+        return m ? m[1].toLowerCase() : null;
+    }
+
+    function isSchemeUrl(url) {
+        var scheme = typeof url === "string" || url instanceof URL ? schemeOf(url) : null;
+        return !!(scheme && schemeRouting.known[scheme]);
+    }
+
+    function schemeServerUrl(url) {
+        var u = new URL(String(url));
+        return location.origin + (u.pathname.charAt(0) === "/" ? "" : "/") + u.pathname + u.search + u.hash;
+    }
+
+    var schemeErrors = 0;
+    function schemeFetch(url, init) {
+        url = String(url);
+        var scheme = schemeOf(url), handler = schemeRouting.handlers[scheme];
+        if (!handler || schemeRouting.page[scheme]) return realFetch(schemeServerUrl(url), init);
+        var request;
+        try { request = new Request(url, init); }
+        catch (e) { request = {url: url, method: (init && init.method) || "GET", headers: new Headers(init && init.headers)}; }
+        return Promise.resolve().then(function () { return handler(request); }).then(function (response) {
+            if (response && response.status !== 404) return response;
+            return realFetch(schemeServerUrl(url), init);
+        }, function (e) {
+            if (schemeErrors++ < 5) console.error(scheme + ":// handler: " + (e && e.stack || e));
+            return realFetch(schemeServerUrl(url), init);
+        });
+    }
+
+    if (realFetch) {
+        window.fetch = function (input, init) {
+            var url = input instanceof Request ? input.url : input;
+            if (!isSchemeUrl(url)) return realFetch(input, init);
+            if (input instanceof Request && !init) init = {method: input.method, headers: input.headers};
+            return schemeFetch(url, init);
+        };
+    }
+
+    // XHR: fetch through the handler, then let the XHR read a blob: URL of the result
+    (function () {
+        var proto = window.XMLHttpRequest && XMLHttpRequest.prototype;
+        if (!proto) return;
+        var realOpen = proto.open, realSend = proto.send, realHeader = proto.setRequestHeader;
+        proto.open = function (method, url, async) {
+            this.__winlatorScheme = null;
+            if (!isSchemeUrl(url)) return realOpen.apply(this, arguments);
+            var args = Array.prototype.slice.call(arguments);
+            var scheme = schemeOf(url);
+            if (async === false || !schemeRouting.handlers[scheme] || schemeRouting.page[scheme]) {
+                args[1] = schemeServerUrl(url);
+                return realOpen.apply(this, args);
+            }
+            this.__winlatorScheme = {args: args, url: String(url), headers: []};
+            args = args.slice();
+            args[1] = location.origin + "/__winlator/pending";
+            return realOpen.apply(this, args);
+        };
+        proto.setRequestHeader = function (name, value) {
+            if (this.__winlatorScheme) this.__winlatorScheme.headers.push([name, value]);
+            return realHeader.apply(this, arguments);
+        };
+        proto.send = function (body) {
+            var pending = this.__winlatorScheme;
+            if (!pending) return realSend.apply(this, arguments);
+            this.__winlatorScheme = null;
+            var xhr = this, init = {method: pending.args[0], headers: pending.headers};
+            schemeFetch(pending.url, init).then(function (response) { return response.blob(); }).then(function (blob) {
+                var blobUrl = URL.createObjectURL(blob);
+                var args = pending.args.slice();
+                args[0] = "GET";
+                args[1] = blobUrl;
+                realOpen.apply(xhr, args);
+                xhr.addEventListener("loadend", function () { URL.revokeObjectURL(blobUrl); });
+                realSend.call(xhr);
+            }, function () {
+                var args = pending.args.slice();
+                args[1] = schemeServerUrl(pending.url);
+                realOpen.apply(xhr, args);
+                pending.headers.forEach(function (h) { realHeader.apply(xhr, h); });
+                realSend.call(xhr, body);
+            });
+        };
+    })();
+
+    // workers (an image loader that fetches in a worker) can't reach the
+    // handler: URLs in messages to them become blob: URLs of its answer
+    (function () {
+        var proto = window.Worker && Worker.prototype;
+        if (!proto || !proto.postMessage) return;
+        var realPost = proto.postMessage;
+        function collect(value, depth, found) {
+            if (typeof value === "string") { if (isSchemeUrl(value)) found.push(value); }
+            else if (value && typeof value === "object" && depth < 4 && !ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer)) {
+                Object.keys(value).forEach(function (key) { collect(value[key], depth + 1, found); });
+            }
+            return found;
+        }
+        function replace(value, depth, map) {
+            if (typeof value === "string") return map[value] || value;
+            if (Array.isArray(value) && depth < 4) return value.map(function (item) { return replace(item, depth + 1, map); });
+            if (value && typeof value === "object" && depth < 4 && Object.getPrototypeOf(value) === Object.prototype) {
+                var copy = {};
+                Object.keys(value).forEach(function (key) { copy[key] = replace(value[key], depth + 1, map); });
+                return copy;
+            }
+            return value;
+        }
+        proto.postMessage = function (message) {
+            var urls = collect(message, 0, []);
+            if (!urls.length) return realPost.apply(this, arguments);
+            var worker = this, rest = Array.prototype.slice.call(arguments, 1), map = {};
+            Promise.all(urls.map(function (url) {
+                var scheme = schemeOf(url);
+                if (!schemeRouting.handlers[scheme] || schemeRouting.page[scheme]) { map[url] = schemeServerUrl(url); return null; }
+                return schemeFetch(url).then(function (response) {
+                    if (!response.ok) throw new Error("HTTP " + response.status);
+                    return response.blob();
+                }).then(function (blob) {
+                    var blobUrl = map[url] = URL.createObjectURL(blob);
+                    setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 60000);
+                }, function () { map[url] = schemeServerUrl(url); });
+            })).then(function () {
+                realPost.apply(worker, [replace(message, 0, map)].concat(rest));
+            });
+        };
+    })();
+
+    // <img>, <audio>, <video> and <source> src: a blob: URL of the handler's answer
+    function routeElementSrc(element, url, realSet) {
+        var token = element.__winlatorSrcToken = (element.__winlatorSrcToken || 0) + 1;
+        var scheme = schemeOf(url);
+        if (!schemeRouting.handlers[scheme] || schemeRouting.page[scheme]) { realSet.call(element, schemeServerUrl(url)); return; }
+        schemeFetch(url).then(function (response) {
+            if (!response.ok) throw new Error("HTTP " + response.status);
+            return response.blob();
+        }).then(function (blob) {
+            if (element.__winlatorSrcToken !== token) return;
+            if (element.__winlatorBlob) URL.revokeObjectURL(element.__winlatorBlob);
+            var blobUrl = element.__winlatorBlob = URL.createObjectURL(blob);
+            if (element instanceof HTMLImageElement) {
+                element.addEventListener("load", function () {
+                    if (element.__winlatorBlob === blobUrl) { URL.revokeObjectURL(blobUrl); element.__winlatorBlob = null; }
+                }, {once: true});
+            }
+            realSet.call(element, blobUrl);
+        }).catch(function () {
+            if (element.__winlatorSrcToken === token) realSet.call(element, schemeServerUrl(url));
+        });
+    }
+
+    [window.HTMLImageElement, window.HTMLMediaElement, window.HTMLSourceElement].forEach(function (type) {
+        var desc = type && Object.getOwnPropertyDescriptor(type.prototype, "src");
+        if (!desc || !desc.set) return;
+        Object.defineProperty(type.prototype, "src", {
+            configurable: true, enumerable: desc.enumerable, get: desc.get,
+            set: function (value) {
+                if (isSchemeUrl(value)) routeElementSrc(this, String(value), desc.set);
+                else { this.__winlatorSrcToken = (this.__winlatorSrcToken || 0) + 1; desc.set.call(this, value); }
+            }
+        });
+    });
+    (function () {
+        var realSetAttribute = Element.prototype.setAttribute;
+        Element.prototype.setAttribute = function (name, value) {
+            if (String(name).toLowerCase() === "src" && isSchemeUrl(value) &&
+                (this instanceof HTMLImageElement || this instanceof HTMLMediaElement || this instanceof HTMLSourceElement)) {
+                this.src = value;
+                return;
+            }
+            return realSetAttribute.apply(this, arguments);
+        };
+    })();
+
     /* ---------- Electron ---------- */
 
     // An Electron game is a page plus a main script that opens it in a
@@ -2513,6 +2758,87 @@
             }
             if (dir === "/" || dir === path.dirname(dir)) return null;
         }
+    }
+
+    // "exports" of a package.json: the file for "." or "./sub", preferring ESM
+    function pickExport(value) {
+        if (typeof value === "string") return value;
+        if (Array.isArray(value)) { for (var i = 0; i < value.length; i++) { var v = pickExport(value[i]); if (v) return v; } return null; }
+        if (value && typeof value === "object") {
+            var keys = ["browser", "import", "default", "require", "node"];
+            for (var k = 0; k < keys.length; k++) if (keys[k] in value) { var r = pickExport(value[keys[k]]); if (r) return r; }
+        }
+        return null;
+    }
+
+    function resolvePackageFile(dir, request) {
+        var parts = request.split("/");
+        var count = request.charAt(0) === "@" ? 2 : 1;
+        var pkg = parts.slice(0, count).join("/"), sub = parts.slice(count).join("/");
+        var base = findPackageDir(dir, pkg);
+        if (!base) return null;
+        var json = {};
+        try { json = JSON.parse(bridge.readText(base + "/package.json") || "{}"); } catch (e) {}
+        var target = null;
+        if (json.exports !== undefined) {
+            var exp = json.exports;
+            if (typeof exp === "string" || Array.isArray(exp) || (exp && !Object.keys(exp).some(function (k) { return k.charAt(0) === "."; }))) {
+                if (!sub) target = pickExport(exp);
+            }
+            else if (exp) target = pickExport(exp[sub ? "./" + sub : "."]);
+        }
+        if (!target) target = sub || json.module || json.main || "index.js";
+        var file = path.resolve(base, target);
+        var tries = [file, file + ".js", file + ".mjs", file + ".cjs", file + "/index.js"];
+        for (var i = 0; i < tries.length; i++) if (isPath(tries[i], false)) return tries[i];
+        return null;
+    }
+
+    function isEsmFile(file) {
+        if (/\.mjs$/i.test(file)) return true;
+        if (/\.cjs$/i.test(file)) return false;
+        for (var dir = path.dirname(file); ; dir = path.dirname(dir)) {
+            var text = isPath(dir + "/package.json", false) ? bridge.readText(dir + "/package.json") : null;
+            if (text) { try { return JSON.parse(text).type === "module"; } catch (e) { return false; } }
+            if (dir === "/" || dir === path.dirname(dir)) return false;
+        }
+    }
+
+    function asNamespace(exports) {
+        if (exports && exports.__esModule) return exports;
+        var ns = {default: exports};
+        if (exports && (typeof exports === "object" || typeof exports === "function")) {
+            Object.keys(exports).forEach(function (key) { if (key !== "default") ns[key] = exports[key]; });
+        }
+        return ns;
+    }
+
+    // import() inside a main-process script: the page's own import() would
+    // resolve bare names against the page; find the file like Node does
+    function moduleImporter(dirname, cache, builtin) {
+        return function (request) {
+            request = String(request);
+            return new Promise(function (resolve, reject) {
+                try {
+                    if (/^(https?|blob|data):/i.test(request)) { resolve(import(request)); return; }
+                    var file = null;
+                    if (/^\.{0,2}\//.test(request)) file = path.resolve(dirname, request);
+                    else if (/^file:/i.test(request)) file = path.resolve(request.replace(/^file:\/+([A-Za-z]:)?/i, "/"));
+                    else {
+                        var bare = request.replace(/^node:/, "");
+                        if (bare === "electron" || bare.indexOf("electron/") === 0 || Object.prototype.hasOwnProperty.call(modules, bare)) {
+                            resolve(asNamespace(builtin(request)));
+                            return;
+                        }
+                        file = resolvePackageFile(dirname, request);
+                        if (!file) { resolve(asNamespace(builtin(request))); return; }
+                    }
+                    if (isEsmFile(file)) resolve(import(location.origin + encodeURI(file)));
+                    else resolve(asNamespace(loadModule(file, cache, builtin)));
+                }
+                catch (e) { reject(e); }
+            });
+        };
     }
 
     function loadModule(file, cache, builtin) {
@@ -2563,10 +2889,11 @@
             };
             localRequire.resolve = function (request) { return path.resolve(dirname, request); };
             localRequire.main = process.mainModule;
-            var run = new Function("exports", "require", "module", "__filename", "__dirname", "process", "Buffer", "global",
-                                   text.replace(/^#!.*/, "") + "\n//# sourceURL=" + location.origin + name);
+            var source = text.replace(/^#!.*/, "").replace(/(^|[^.\w$])import\s*\(/g, "$1__winlatorImport(");
+            var run = new Function("exports", "require", "module", "__filename", "__dirname", "process", "Buffer", "global", "__winlatorImport",
+                                   source + "\n//# sourceURL=" + location.origin + name);
             try {
-                run.call(module.exports, module.exports, localRequire, module, name, dirname, process, Buffer, window);
+                run.call(module.exports, module.exports, localRequire, module, name, dirname, process, Buffer, window, moduleImporter(dirname, cache, builtin));
             }
             catch (e) {
                 delete cache[name];
@@ -2619,17 +2946,54 @@
         webContents.id = 1;
         // schemes the game serves itself (protocol.handle, registerFileProtocol...):
         // their pages and files come from our server, like the rest of the game
-        var customSchemes = {};
-        var addScheme = function (scheme) { if (scheme) customSchemes[String(scheme).toLowerCase()] = true; return true; };
+        var customSchemes = schemeRouting.known;
+        // privileged schemes are only declared; handled ones have a handler
+        var handledSchemes = {};
+        var declareScheme = function (scheme) { if (scheme) customSchemes[String(scheme).toLowerCase()] = true; };
+        var addScheme = function (scheme) {
+            if (scheme) customSchemes[String(scheme).toLowerCase()] = handledSchemes[String(scheme).toLowerCase()] = true;
+            return true;
+        };
+        // the game's handler answers requests for its scheme (it may decrypt);
+        // the page's own requests to such a scheme go through it (see schemeFetch)
+        var addHandler = function (scheme, handler) {
+            addScheme(scheme);
+            if (scheme && typeof handler === "function") schemeRouting.handlers[String(scheme).toLowerCase()] = handler;
+            return true;
+        };
+        // older callback API: callback(Buffer | {data, mimeType, statusCode, headers})
+        var addCallbackHandler = function (scheme, handler) {
+            if (typeof handler !== "function") return addScheme(scheme);
+            return addHandler(scheme, function (request) {
+                return new Promise(function (resolve) {
+                    var headers = {};
+                    request.headers.forEach(function (value, key) { headers[key] = value; });
+                    handler({url: request.url, method: request.method, headers: headers, referrer: ""}, function (result) {
+                        if (result && typeof result === "object" && !ArrayBuffer.isView(result)) {
+                            var init = {status: result.statusCode || 200, headers: result.headers || {}};
+                            if (result.mimeType) init.headers["Content-Type"] = result.mimeType;
+                            resolve(new Response(result.data === undefined ? null : result.data, init));
+                        }
+                        else if (result === undefined || result === null || typeof result === "number") resolve(new Response(null, {status: 404}));
+                        else resolve(new Response(result));
+                    });
+                });
+            });
+        };
         var protocol = looseObject({
-            registerSchemesAsPrivileged: function (list) { (list || []).forEach(function (item) { addScheme(item && item.scheme); }); },
-            handle: addScheme, registerFileProtocol: addScheme, registerBufferProtocol: addScheme,
-            registerStringProtocol: addScheme, registerHttpProtocol: addScheme, registerStreamProtocol: addScheme,
-            interceptFileProtocol: addScheme, interceptBufferProtocol: addScheme, interceptStringProtocol: addScheme,
+            registerSchemesAsPrivileged: function (list) { (list || []).forEach(function (item) { declareScheme(item && item.scheme); }); },
+            handle: addHandler, registerFileProtocol: addScheme, registerBufferProtocol: addCallbackHandler,
+            registerStringProtocol: addCallbackHandler, registerHttpProtocol: addScheme, registerStreamProtocol: addScheme,
+            interceptFileProtocol: addScheme, interceptBufferProtocol: addCallbackHandler, interceptStringProtocol: addCallbackHandler,
             interceptHttpProtocol: addScheme, interceptStreamProtocol: addScheme,
-            isProtocolHandled: function (scheme) { return !!customSchemes[String(scheme).toLowerCase()]; },
-            isProtocolRegistered: function (scheme) { return !!customSchemes[String(scheme).toLowerCase()]; },
-            unhandle: function () {}, unregisterProtocol: function () { return true; }
+            isProtocolHandled: function (scheme) { return !!handledSchemes[String(scheme).toLowerCase()]; },
+            isProtocolRegistered: function (scheme) { return !!handledSchemes[String(scheme).toLowerCase()]; },
+            unhandle: function (scheme) {
+                scheme = String(scheme).toLowerCase();
+                delete handledSchemes[scheme];
+                delete schemeRouting.handlers[scheme];
+            },
+            unregisterProtocol: function (scheme) { protocol.unhandle(scheme); return true; }
         });
         var defaultSession = looseObject({
             protocol: protocol,
@@ -2668,6 +3032,8 @@
             var target = new URL(String(file).replace(/\\/g, "/").replace(/^file:\/\/\/?[A-Za-z]:/i, "").replace(/^file:\/+/i, "/"), location.origin + "/");
             // the game's own scheme (electron-serve's app://-/...) is served by our server
             if (customSchemes[target.protocol.replace(/:$/, "").toLowerCase()]) {
+                // the page itself comes from our server, not from the game's handler
+                schemeRouting.page[target.protocol.replace(/:$/, "").toLowerCase()] = true;
                 target = new URL((target.pathname || "/") + target.search + target.hash, location.origin + "/");
             }
             if (target.origin === location.origin && target.pathname !== location.pathname) location.replace(target.href);
