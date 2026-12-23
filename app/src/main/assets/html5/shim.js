@@ -2186,9 +2186,52 @@
         return true;
     }
 
-    var preloadTries = 0;
+    // A long [iscript] or [html] block is one text tag per line, and each
+    // calls nextOrder from inside the one before: a block of a thousand lines
+    // overflows the WebView's stack (NW.js/Electron on a PC have more). Past
+    // a depth, queue the call; the outermost nextOrder runs it once the
+    // stack has unwound.
+    function trampolineNextOrder(ftag) {
+        if (!ftag || typeof ftag.nextOrder !== "function" || ftag.nextOrder.__winlatorTrampoline) return;
+        var real = ftag.nextOrder, depth = 0, queued = [];
+        var nextOrder = function () {
+            if (depth >= 64) { queued.push([this, arguments]); return; }
+            depth++;
+            var result;
+            try { result = real.apply(this, arguments); }
+            finally { depth--; }
+            while (depth === 0 && queued.length) {
+                var call = queued.shift();
+                depth++;
+                try { real.apply(call[0], call[1]); }
+                finally { depth--; }
+            }
+            return result;
+        };
+        nextOrder.__winlatorTrampoline = true;
+        ftag.nextOrder = nextOrder;
+    }
+
+    function patchTyranoNextOrder() {
+        var kagPlugin = window.tyrano && window.tyrano.plugin && window.tyrano.plugin.kag;
+        if (!kagPlugin || !kagPlugin.ftag) return false;
+        trampolineNextOrder(kagPlugin.ftag);
+        // the running engine's own copy, if it has one
+        var running = window.TYRANO && window.TYRANO.kag && window.TYRANO.kag.ftag;
+        if (running && Object.prototype.hasOwnProperty.call(running, "nextOrder")) trampolineNextOrder(running);
+        return true;
+    }
+
+    // right after kag.tag.js has run, before the first scenario
+    document.addEventListener("load", function (event) {
+        if (event.target && event.target.tagName === "SCRIPT") patchTyranoNextOrder();
+    }, true);
+
+    var preloadTries = 0, preloadDone = false, nextOrderDone = false;
     var preloadTimer = setInterval(function () {
-        if (patchTyranoPreload() || ++preloadTries > 300) clearInterval(preloadTimer);
+        preloadDone = preloadDone || patchTyranoPreload();
+        nextOrderDone = nextOrderDone || patchTyranoNextOrder();
+        if ((preloadDone && nextOrderDone) || ++preloadTries > 300) clearInterval(preloadTimer);
     }, 200);
 
     // the engine is loaded after this shim; patch it as soon as it exists
