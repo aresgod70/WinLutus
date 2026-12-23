@@ -16,6 +16,11 @@ import java.nio.charset.CodingErrorAction;
  * Greek letters and symbols with a "best fit" letter (Ω → O, ⁿ → n, ₧ → P), and
  * '|' with '_', so a name is compared byte by byte with those choices allowed.
  *
+ * Some copies went one step further and turned such a damaged name back
+ * into Shift-JIS: a damaged second byte stays as its stand-in (の 82 CC →
+ * み 82 DD, since ╠'s stand-in ¦ is DD in the code page), and a character
+ * whose stand-in left no valid Shift-JIS pair became ・ (な → ・).
+ *
  * Another tool left the Unix file mode on the end of some names:
  * "Plugin.js0000755" or "picture.png_0000755".
  */
@@ -97,7 +102,86 @@ final class Html5MojibakeNames {
             if (hasModeSuffix(wanted, name)) return name;
             if (!ascii && matches(wanted, name)) return name;
         }
-        return null;
+        if (ascii || SHIFT_JIS == null) return null;
+        // names turned back into Shift-JIS: the one needing the fewest ・
+        byte[] wantedBytes = encode(wanted);
+        if (wantedBytes == null) return null;
+        String best = null;
+        int bestCost = Integer.MAX_VALUE;
+        boolean tie = false;
+        for (String name : names) {
+            if (isAscii(name)) continue;
+            byte[] actual = encode(name);
+            if (actual == null || actual.length < wantedBytes.length || actual.length > wantedBytes.length * 3 / 2 + 2) continue;
+            int cost = reencodedCost(wantedBytes, actual);
+            if (cost < 0) continue;
+            if (cost < bestCost) {
+                best = name;
+                bestCost = cost;
+                tie = false;
+            }
+            else if (cost == bestCost) tie = true;
+        }
+        return tie ? null : best;
+    }
+
+    /** bytes a code page character's stand-ins became when the name was turned back into bytes */
+    private static final int[][] STAND_IN_BYTES = new int[128][];
+    static {
+        for (int b = 0x80; b <= 0xff; b++) {
+            char original = CP437.charAt(b - 0x80);
+            if (original <= 0xff) continue;
+            StringBuilder chars = new StringBuilder(LOOK_ALIKES);
+            int i = BEST_FIT_FROM.indexOf(original);
+            if (i >= 0) chars.append(BEST_FIT_TO.charAt(i));
+            java.util.ArrayList<Integer> bytes = new java.util.ArrayList<>();
+            for (int k = 0; k < chars.length(); k++) {
+                char c = chars.charAt(k);
+                int at = CP437.indexOf(c);
+                if (c < 0x80) bytes.add((int) c);
+                else if (at >= 0) bytes.add(0x80 + at);
+                else if (c == '\u00a6') bytes.add(0xdd);                     // ¦ → ▌
+                else if (c == '\u00af') { bytes.add(0x2d); bytes.add(0x5f); bytes.add(0xc4); bytes.add(0xee); }
+            }
+            int[] list = new int[bytes.size()];
+            for (int k = 0; k < list.length; k++) list[k] = bytes.get(k);
+            STAND_IN_BYTES[b - 0x80] = list;
+        }
+    }
+
+    private static boolean damaged(int b) {
+        return b >= 0x80 && STAND_IN_BYTES[b - 0x80] != null;
+    }
+
+    private static boolean isStandInByte(int wanted, int actual) {
+        if (wanted < 0x80) return false;
+        int[] list = STAND_IN_BYTES[wanted - 0x80];
+        if (list == null) return false;
+        for (int b : list) if (b == actual) return true;
+        return false;
+    }
+
+    /** how many ・ the damaged, re-encoded name actual needs to be wanted; -1 if it can't be */
+    private static int reencodedCost(byte[] wanted, byte[] actual) {
+        int n = wanted.length, m = actual.length, none = Integer.MAX_VALUE / 2;
+        int[][] cost = new int[n + 1][m + 1];
+        for (int i = n; i >= 0; i--) {
+            for (int j = m; j >= 0; j--) {
+                if (i == n && j == m) { cost[i][j] = 0; continue; }
+                int best = none;
+                if (i < n && j < m) {
+                    int w = wanted[i] & 0xff, a = actual[j] & 0xff;
+                    if (w == a || isStandInByte(w, a)) best = Math.min(best, cost[i + 1][j + 1]);
+                }
+                if (j + 1 < m && (actual[j] & 0xff) == 0x81 && (actual[j + 1] & 0xff) == 0x45 && i < n) {
+                    int w = wanted[i] & 0xff;
+                    if (i + 1 < n && (damaged(w) || damaged(wanted[i + 1] & 0xff))) best = Math.min(best, 1 + cost[i + 2][j + 2]);
+                    if (damaged(w)) best = Math.min(best, 1 + cost[i + 1][j + 2]);
+                }
+                cost[i][j] = Math.min(best, none);
+            }
+        }
+        return cost[0][0] >= none ? -1 : cost[0][0];
     }
 
     private static boolean isAscii(String text) {
