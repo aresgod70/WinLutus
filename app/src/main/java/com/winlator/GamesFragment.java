@@ -2537,6 +2537,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             private final TextView subtitle;
             private final TextView missingBadge;
             private final TextView bottomBadge;
+            private final TextView indexBadge;
             private final View item;
 
             private ViewHolder(View view) {
@@ -2550,6 +2551,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                 subtitle = view.findViewById(R.id.TVSubtitle);
                 missingBadge = view.findViewById(R.id.TVMissing);
                 bottomBadge = view.findViewById(R.id.TVBottomBadge);
+                indexBadge = view.findViewById(R.id.TVIndex);
                 runButton = view.findViewById(R.id.BTRun);
                 menuButton = view.findViewById(R.id.BTMenu);
                 item = view.findViewById(R.id.item_select);
@@ -2698,6 +2700,9 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             if (holder.bottomBadge != null) {
                 holder.bottomBadge.setText(badge);
                 holder.bottomBadge.setVisibility(badge.isEmpty() ? View.GONE : View.VISIBLE);
+            }
+            if (holder.indexBadge != null) {
+                holder.indexBadge.setText(String.valueOf(position + 1));
             }
             if (holder.missingBadge != null) {
                 holder.missingBadge.setVisibility(game.exists() ? View.GONE : View.VISIBLE);
