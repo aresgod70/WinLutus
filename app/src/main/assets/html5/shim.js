@@ -153,6 +153,30 @@
         if (im._cache === undefined) im._cache = {};
         console.log("Winlator: ImageManager._imageCache was replaced by a plugin for older RPG Maker cores; kept both");
     });
+    // The same old-core plugins wrap Bitmap._onLoad and read
+    // this._image.width after the core's _onLoad ran. Community cores
+    // (1.3+) already let go of the image there when it only had to be
+    // requested (_clearImgInstance -> _image = null), so every reserved
+    // picture threw. Let go of it right after the plugin's code instead.
+    window.addEventListener("load", function () {
+        var B = window.Bitmap;
+        if (!B || !B.prototype || typeof B.prototype._clearImgInstance !== "function") return;
+        var onLoad = B.prototype._onLoad;
+        if (typeof onLoad !== "function" || !/this\._image\.(width|height)/.test(String(onLoad))) return;
+        B.prototype._onLoad = function () {
+            var proto = B.prototype, clear = proto._clearImgInstance, pending = [];
+            proto._clearImgInstance = function () { pending.push(this); };
+            try {
+                return onLoad.apply(this, arguments);
+            } finally {
+                proto._clearImgInstance = clear;
+                pending.forEach(function (bitmap) {
+                    if (bitmap._image) clear.call(bitmap);
+                });
+            }
+        };
+        console.log("Winlator: a plugin reads Bitmap._image after the core let go of it; image kept until the plugin is done");
+    });
     // RPG Maker: a plugin file renamed with a prefix (villaA_Foo.js) is
     // registered under the new name, while the plugin still asks for the
     // settings of its own name (Foo). Fall back to "<prefix>_Foo" then.
