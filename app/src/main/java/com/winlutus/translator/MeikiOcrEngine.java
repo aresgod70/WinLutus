@@ -64,6 +64,10 @@ public final class MeikiOcrEngine implements Closeable {
     private static final int REC_V_H = 480;
     private static final float REC_CONF = 0.25f;
     private static final float OVERLAP = 0.3f;
+    // The detector's line boxes sit tight on the glyphs; the recognizer drops or misreads the first/last
+    // character (a leading 「, a dakuten on a short name) unless the crop has some margin.
+    private static final float CROP_PAD_X = 0.15f;
+    private static final float CROP_PAD_Y = 0.075f;
 
     private final MnnInterpreter det;
     private final MnnInterpreter recH;
@@ -166,7 +170,16 @@ public final class MeikiOcrEngine implements Closeable {
             int h = r.height();
             if (w < 2 || h < 2) continue;
             boolean vertical = h > w * 1.3f;
-            Bitmap crop = Bitmap.createBitmap(bitmap, r.left, r.top, w, h);
+            int across = vertical ? w : h;
+            int padAlong = Math.round(across * CROP_PAD_X);
+            int padAcross = Math.round(across * CROP_PAD_Y);
+            int padX = vertical ? padAcross : padAlong;
+            int padY = vertical ? padAlong : padAcross;
+            int cl = Math.max(0, r.left - padX);
+            int ct = Math.max(0, r.top - padY);
+            int cr = Math.min(bitmap.getWidth(), r.right + padX);
+            int cb = Math.min(bitmap.getHeight(), r.bottom + padY);
+            Bitmap crop = Bitmap.createBitmap(bitmap, cl, ct, cr - cl, cb - ct);
             String text;
             try {
                 text = recognizeCrop(crop, vertical);
@@ -174,8 +187,9 @@ public final class MeikiOcrEngine implements Closeable {
             finally {
                 if (crop != bitmap) crop.recycle();
             }
-            if (!text.trim().isEmpty()) {
-                lines.add(new TextBlock(r, text.trim(), vertical));
+            text = stripCursorMarks(text);
+            if (!text.isEmpty()) {
+                lines.add(new TextBlock(r, text, vertical));
             }
         }
         return groupNearbyLines(lines);
@@ -192,7 +206,7 @@ public final class MeikiOcrEngine implements Closeable {
         int newW = Math.min(DET_W, Math.max(1, Math.round(bitmap.getWidth() * scale)));
         int newH = Math.min(DET_H, Math.max(1, Math.round(bitmap.getHeight() * scale)));
 
-        Bitmap scaled = Bitmap.createScaledBitmap(bitmap, newW, newH, true);
+        Bitmap scaled = scaleSmooth(bitmap, newW, newH);
         int[] px = new int[newW * newH];
         scaled.getPixels(px, 0, newW, 0, 0, newW, newH);
         if (scaled != bitmap) scaled.recycle();
@@ -258,7 +272,7 @@ public final class MeikiOcrEngine implements Closeable {
             }
         }
 
-        Bitmap scaled = Bitmap.createScaledBitmap(crop, newW, newH, true);
+        Bitmap scaled = scaleSmooth(crop, newW, newH);
         int[] px = new int[newW * newH];
         scaled.getPixels(px, 0, newW, 0, 0, newW, newH);
         if (scaled != crop) scaled.recycle();
@@ -328,6 +342,34 @@ public final class MeikiOcrEngine implements Closeable {
         StringBuilder sb = new StringBuilder(kept.size());
         for (CharCand c : kept) sb.append(c.s);
         return sb.toString();
+    }
+
+    /**
+     * Bitmap.createScaledBitmap filters bilinearly from the 4 nearest pixels only, so a large shrink skips
+     * pixels and thin strokes (dakuten, small kana) break up. Halve in steps first (each 2x step averages
+     * 2x2 blocks), then do the final bilinear step from less than 2x away.
+     */
+    static Bitmap scaleSmooth(Bitmap src, int w, int h) {
+        Bitmap cur = src;
+        while (cur.getWidth() >= w * 2 && cur.getHeight() >= h * 2) {
+            Bitmap half = Bitmap.createScaledBitmap(cur, Math.max(1, cur.getWidth() / 2),
+                Math.max(1, cur.getHeight() / 2), true);
+            if (cur != src) cur.recycle();
+            cur = half;
+        }
+        if (cur.getWidth() == w && cur.getHeight() == h) return cur;
+        Bitmap out = Bitmap.createScaledBitmap(cur, w, h, true);
+        if (cur != src && cur != out) cur.recycle();
+        return out;
+    }
+
+    /** Drops message-advance cursors / arrows and border pipes read at the ends of a line. */
+    static String stripCursorMarks(String text) {
+        String marks = "\u25bc\u25bd\u25b2\u25b3\u25b8\u25be\u25c2\u25c0\u25b6\u25ba\u25c4\u2193\u2191\u2190\u2192\u21b5\u21a9|";
+        int a = 0, b = text.length();
+        while (a < b && (Character.isWhitespace(text.charAt(a)) || marks.indexOf(text.charAt(a)) >= 0)) a++;
+        while (b > a && (Character.isWhitespace(text.charAt(b - 1)) || marks.indexOf(text.charAt(b - 1)) >= 0)) b--;
+        return text.substring(a, b);
     }
 
     private static final class CharCand {

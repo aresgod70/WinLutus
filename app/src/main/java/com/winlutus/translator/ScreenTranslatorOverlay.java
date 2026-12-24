@@ -63,6 +63,7 @@ public final class ScreenTranslatorOverlay {
     private static final long LIVE_SETTLE_POLL_MS = 200L;
     private static final int SETTLE_QUIET_TICKS = 2;
     private static final long MAX_SETTLE_WAIT_MS = 2200L;
+    private static final int OCR_MAX_CAPTURE_W = 2560;
     private static final int DIFF_W = 96;
     private static final int DIFF_H = 54;
     private static final float BLOCK_DIFF_THRESHOLD = 4.0f;
@@ -911,8 +912,9 @@ public final class ScreenTranslatorOverlay {
             return;
         }
 
-        // Capture at max 1280px width for crisp OCR + fast PixelCopy
-        final float capScale = viewW > 1280 ? (1280f / viewW) : 1f;
+        // Capture at full resolution up to 2560px wide: at half size, dakuten/handakuten blur away
+        // (ズ -> ス, プ -> ブ). The OCR models take fixed-size inputs, so this costs no OCR time.
+        final float capScale = viewW > OCR_MAX_CAPTURE_W ? ((float) OCR_MAX_CAPTURE_W / viewW) : 1f;
         final int bmpW = Math.max(1, Math.round(viewW * capScale));
         final int bmpH = Math.max(1, Math.round(viewH * capScale));
         final Bitmap frame = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888);
@@ -1070,7 +1072,7 @@ public final class ScreenTranslatorOverlay {
         if (!checkFrameDiff && canvasView.hasBoxes()) {
             canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
         }
-        final float capScale = winW > 1280 ? (1280f / winW) : 1f;
+        final float capScale = winW > OCR_MAX_CAPTURE_W ? ((float) OCR_MAX_CAPTURE_W / winW) : 1f;
         final int outW = Math.max(1, Math.round(winW * capScale));
         final int outH = Math.max(1, Math.round(winH * capScale));
         // Hide only canvasView (not the toolbar pill) during the single clean capture.
