@@ -18,7 +18,7 @@ import java.util.zip.ZipInputStream;
 /**
  * Catalog, on-demand downloader/extractor, and chat-template builder for the MNN on-device
  * translation LLMs: PlayTranslate's Apache-2.0 packs (HY-MT2 1.8B, Qwen 3.5 2B, Gemma 4 E2B),
- * CAT-Translate 1.4B (MIT, copied in by hand) and LFM2-350M-ENJP-MT (taobao-mnn pack).
+ * and LFM2-350M-ENJP-MT (taobao-mnn pack).
  * Models are stored in /storage/emulated/0/Winlutus/translator/llm/<id>/ so WinLutus and
  * all companion runtime APKs share the same downloaded weights.
  */
@@ -51,8 +51,6 @@ public final class MnnLlmModels {
         public final long zipSize;
         public final String zipSha256;
         public final FileSpec[] files;
-        /** No download source: the folder is copied to the llm directory by hand. */
-        public final boolean manualOnly;
 
         ModelSpec(String backendId, String dirName, String displayName, String sizeLabel,
                   String zipUrl, long zipSize, String zipSha256) {
@@ -65,7 +63,6 @@ public final class MnnLlmModels {
             this.zipSize = zipSize;
             this.zipSha256 = zipSha256;
             this.files = null;
-            this.manualOnly = false;
         }
 
         ModelSpec(String backendId, String dirName, String displayName, String sizeLabel,
@@ -79,7 +76,6 @@ public final class MnnLlmModels {
             this.zipSize = 0;
             this.zipSha256 = null;
             this.files = files;
-            this.manualOnly = files.length == 0;
         }
 
         public String sentinelValue() {
@@ -134,16 +130,6 @@ public final class MnnLlmModels {
         "72d8b68a9c5d9fc39f5e6e5ce06e60e9ff459d36cc7750208211be0534059d81"
     );
 
-    // MIT. Converted from cyberagent/CAT-Translate-1.4b (8-bit weights and embeddings, SentencePiece
-    // tokenizer without the dummy prefix). No hosted copy: the folder is copied to the phone by hand.
-    public static final ModelSpec CAT_TRANSLATE_1_4B = new ModelSpec(
-        TranslatorConfig.BACKEND_CAT14,
-        "cat-translate-1.4b-mnn",
-        "CAT-Translate 1.4B (Offline LLM)",
-        "~1.5 GB",
-        new FileSpec[0]
-    );
-
     private static final String LFM2_BASE = "https://huggingface.co/taobao-mnn/LFM2-350M-ENJP-MT-MNN/resolve/main/";
 
     public static final ModelSpec LFM2_350M_ENJP = new ModelSpec(
@@ -167,14 +153,13 @@ public final class MnnLlmModels {
 
     /** Small translation-only models: recent lines as context and free-text rules make them worse. */
     public static boolean isPlainTranslator(ModelSpec spec) {
-        return spec == HY_MT2_1_8B || spec == CAT_TRANSLATE_1_4B || spec == LFM2_350M_ENJP;
+        return spec == HY_MT2_1_8B || spec == LFM2_350M_ENJP;
     }
 
     public static ModelSpec forBackend(String backendId) {
         if (TranslatorConfig.BACKEND_HYMT2.equals(backendId)) return HY_MT2_1_8B;
         if (TranslatorConfig.BACKEND_QWEN35.equals(backendId)) return QWEN_3_5_2B;
         if (TranslatorConfig.BACKEND_GEMMA4.equals(backendId)) return GEMMA_4_E2B;
-        if (TranslatorConfig.BACKEND_CAT14.equals(backendId)) return CAT_TRANSLATE_1_4B;
         if (TranslatorConfig.BACKEND_LFM2.equals(backendId)) return LFM2_350M_ENJP;
         return null;
     }
@@ -225,10 +210,6 @@ public final class MnnLlmModels {
     public static void downloadModel(ModelSpec spec, AtomicBoolean cancelled, DownloadProgress progress) throws Exception {
         if (spec == null) throw new IllegalArgumentException("Unknown LLM model");
         if (isInstalled(spec)) return;
-        if (spec.manualOnly) {
-            throw new IOException("No download for " + spec.displayName + ": copy the " + spec.dirName
-                + " folder to " + TranslatorConfig.getLlmBaseDir().getAbsolutePath());
-        }
 
         File base = TranslatorConfig.getLlmBaseDir();
         if (!base.isDirectory() && !base.mkdirs()) {
@@ -408,10 +389,6 @@ public final class MnnLlmModels {
             sb.append(":\n\n");
             return sb.toString();
         }
-        if (spec == CAT_TRANSLATE_1_4B) {
-            // Translates everything it is given, rules included, so no extra text here.
-            return "<|user|>Translate the following " + srcName + " text into " + tgtName + ".\n\n";
-        }
         if (spec == LFM2_350M_ENJP) {
             // Trained on exactly these two system prompts.
             return "<|startoftext|><|im_start|>system\nTranslate to " + ("ja".equals(tgtCode) ? "Japanese" : "English")
@@ -452,9 +429,6 @@ public final class MnnLlmModels {
         boolean hasNames = names != null && !names.isEmpty();
         if (spec == HY_MT2_1_8B) {
             return text + "<｜hy_Assistant｜>" + pre;
-        }
-        if (spec == CAT_TRANSLATE_1_4B) {
-            return text + "</s><|assistant|>" + pre;
         }
         if (spec == LFM2_350M_ENJP) {
             return "<|im_start|>user\n" + text + "<|im_end|>\n<|im_start|>assistant\n" + pre;

@@ -26,7 +26,6 @@ public final class TranslatorConfig {
     public static final String BACKEND_HYMT2 = "hymt2";
     public static final String BACKEND_QWEN35 = "qwen35";
     public static final String BACKEND_GEMMA4 = "gemma4";
-    public static final String BACKEND_CAT14 = "cat14";
     public static final String BACKEND_LFM2 = "lfm2";
     public static final String BACKEND_GOOGLE = "google";
     public static final String BACKEND_DEEPL = "deepl";
@@ -64,7 +63,6 @@ public final class TranslatorConfig {
         return BACKEND_HYMT2.equals(backend)
             || BACKEND_QWEN35.equals(backend)
             || BACKEND_GEMMA4.equals(backend)
-            || BACKEND_CAT14.equals(backend)
             || BACKEND_LFM2.equals(backend);
     }
 

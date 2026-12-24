@@ -303,9 +303,6 @@ public final class TextTranslator implements Closeable {
         return Tasks.await(mlKitTranslator.translate(text), 15, TimeUnit.SECONDS);
     }
 
-    private static final java.util.regex.Pattern SPEAKER_LINE =
-        java.util.regex.Pattern.compile("^\\s*([^\\s：:「『]{1,16})\\s*[：:]?\\s*[「『]");
-
     private synchronized String translateLocalLlm(String text, java.util.Map<String, String> hits) throws Exception {
         MnnLlmModels.ModelSpec spec = MnnLlmModels.forBackend(config.backend);
         if (spec == null) throw new IllegalStateException("Unknown offline LLM backend");
@@ -346,12 +343,6 @@ public final class TextTranslator implements Closeable {
         if (spec == MnnLlmModels.LFM2_350M_ENJP) {
             // Too small to follow a name list: put the names into the source line itself.
             for (java.util.Map.Entry<String, String> e : hits.entrySet()) source = source.replace(e.getKey(), e.getValue());
-        }
-        else if (spec == MnnLlmModels.CAT_TRANSLATE_1_4B) {
-            // CAT translates any list it is given, and English names inside the Japanese line make it
-            // answer in Japanese. Starting the answer with the speaker's English name keeps it in English.
-            java.util.regex.Matcher m = SPEAKER_LINE.matcher(text);
-            if (m.find() && hits.containsKey(m.group(1))) prefill = hits.get(m.group(1)) + ": \"";
         }
         String userPrompt = MnnLlmModels.buildUserPrompt(spec, config.sourceLang, config.targetLang, source, history,
             plain ? null : hits, prefill);
