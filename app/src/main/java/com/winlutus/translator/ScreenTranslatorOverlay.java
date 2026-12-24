@@ -420,7 +420,7 @@ public final class ScreenTranslatorOverlay {
         String key = !gameKey.isEmpty() ? gameKey : "default";
         final EditText input = new EditText(activity);
         input.setText(gamePrompt);
-        input.setHint("e.g. Main character is female (she/her). Sakura is female.");
+        input.setHint("e.g. Main character is female (she/her).\nNames, one per line: ルイナ = Luina");
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         input.setMinLines(3);
         input.setMaxLines(6);
@@ -437,7 +437,8 @@ public final class ScreenTranslatorOverlay {
         String normKey = TranslatorConfig.normalizeGameKey(key);
         AlertDialog dlg = new AlertDialog.Builder(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Game Prompt: " + gameDisplayName)
-            .setMessage("Saved under ID: " + normKey + "\nExtra LLM instructions for this game (character genders, names, tone).")
+            .setMessage("Saved under ID: " + normKey + "\nExtra LLM instructions for this game (character genders, tone)."
+                + "\nLines like \"ルイナ = Luina\" are names: every model keeps that spelling.")
             .setView(box)
             .setPositiveButton("Save", (d, w) -> {
                 String text = input.getText() != null ? input.getText().toString().trim() : "";

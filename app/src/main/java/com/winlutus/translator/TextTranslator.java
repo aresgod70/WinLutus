@@ -48,9 +48,34 @@ public final class TextTranslator implements Closeable {
     private final List<ReplacementRule> replacementRules = new ArrayList<>();
     private final ArrayDeque<String[]> recentDialogue = new ArrayDeque<>(MAX_CONTEXT_LINES + 1);
     private volatile String gamePrompt = "";
+    /** Name list from the replacements box ("ルイナ = Luina" lines). */
+    private java.util.LinkedHashMap<String, String> globalNames = new java.util.LinkedHashMap<>();
+    /** Name list from the game prompt; the rest of the game prompt stays free-text rules. */
+    private volatile java.util.LinkedHashMap<String, String> gameNames = new java.util.LinkedHashMap<>();
+    private volatile String gameRules = "";
 
     public void setGamePrompt(String prompt) {
         this.gamePrompt = prompt != null ? prompt.trim() : "";
+        this.gameNames = TranslatorConfig.parseNameList(this.gamePrompt);
+        this.gameRules = TranslatorConfig.stripNameList(this.gamePrompt);
+    }
+
+    private synchronized java.util.LinkedHashMap<String, String> allNames() {
+        java.util.LinkedHashMap<String, String> all = new java.util.LinkedHashMap<>(globalNames);
+        all.putAll(gameNames);
+        return all;
+    }
+
+    /** Name-list entries found in [text], longest source names first. */
+    private static java.util.LinkedHashMap<String, String> namesIn(String text, java.util.Map<String, String> names) {
+        java.util.LinkedHashMap<String, String> hits = new java.util.LinkedHashMap<>();
+        if (names.isEmpty() || text == null) return hits;
+        java.util.ArrayList<String> keys = new java.util.ArrayList<>(names.keySet());
+        java.util.Collections.sort(keys, (a, b) -> b.length() - a.length());
+        for (String k : keys) {
+            if (text.contains(k)) hits.put(k, names.get(k));
+        }
+        return hits;
     }
 
     public synchronized void clearContext() {
@@ -119,9 +144,11 @@ public final class TextTranslator implements Closeable {
         String cached = cache.get(cacheKey);
         if (cached != null) return cached;
 
+        java.util.LinkedHashMap<String, String> names = allNames();
+        java.util.LinkedHashMap<String, String> hits = namesIn(trimmed, names);
         String translated;
         if (TranslatorConfig.isLocalLlmBackend(config.backend)) {
-            translated = translateLocalLlm(trimmed);
+            translated = translateLocalLlm(trimmed, hits);
         }
         else if (TranslatorConfig.BACKEND_GOOGLE.equals(config.backend)) {
             translated = translateGoogle(trimmed);
@@ -137,6 +164,10 @@ public final class TextTranslator implements Closeable {
         }
 
         if (translated != null && !translated.isEmpty()) {
+            translated = NameFixer.fix(translated, hits);
+            if (TranslatorConfig.isLocalLlmBackend(config.backend)) {
+                translated = fillLeftoverSource(translated);
+            }
             translated = normalizeTranslatedText(translated);
             translated = applyReplacements(translated);
             recordDialogueContext(trimmed, translated);
@@ -180,6 +211,7 @@ public final class TextTranslator implements Closeable {
         if (stamp == replacementsStamp) return;
         replacementsStamp = stamp;
         replacementRules.clear();
+        globalNames = TranslatorConfig.parseNameList(TranslatorConfig.loadReplacementsText());
         if (!file.isFile()) return;
         try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
             String line;
@@ -242,7 +274,10 @@ public final class TextTranslator implements Closeable {
         return Tasks.await(mlKitTranslator.translate(text), 15, TimeUnit.SECONDS);
     }
 
-    private synchronized String translateLocalLlm(String text) throws Exception {
+    private static final java.util.regex.Pattern SPEAKER_LINE =
+        java.util.regex.Pattern.compile("^\\s*([^\\s：:「『]{1,16})\\s*[：:]?\\s*[「『]");
+
+    private synchronized String translateLocalLlm(String text, java.util.Map<String, String> hits) throws Exception {
         MnnLlmModels.ModelSpec spec = MnnLlmModels.forBackend(config.backend);
         if (spec == null) throw new IllegalStateException("Unknown offline LLM backend");
         if (!MnnLlm.isNativeAvailable()) {
@@ -264,7 +299,8 @@ public final class TextTranslator implements Closeable {
             loadedLlmBackend = config.backend;
             loadedLlmPromptKey = null;
         }
-        String extra = TranslatorConfig.combinePrompts(config.customPrompt, gamePrompt);
+        boolean plain = MnnLlmModels.isPlainTranslator(spec);
+        String extra = TranslatorConfig.combinePrompts(config.customPrompt, gameRules);
         String promptKey = config.backend + "|" + config.sourceLang + "|" + config.targetLang + "|" + extra;
         if (!promptKey.equals(loadedLlmPromptKey)) {
             String sys = MnnLlmModels.buildSystemPrompt(spec, config.sourceLang, config.targetLang, extra);
@@ -274,11 +310,84 @@ public final class TextTranslator implements Closeable {
             }
             loadedLlmPromptKey = promptKey;
         }
-        List<String[]> history = snapshotContextFor(text);
-        String userPrompt = MnnLlmModels.buildUserPrompt(spec, config.sourceLang, config.targetLang, text, history);
-        String raw = MnnLlm.generate(userPrompt, 256);
-        return MnnLlmModels.cleanOutput(raw);
+        // Recent lines as context made the small translation models drop names and answer in Japanese.
+        List<String[]> history = plain ? null : snapshotContextFor(text);
+        String source = text;
+        String prefill = "";
+        if (spec == MnnLlmModels.LFM2_350M_ENJP) {
+            // Too small to follow a name list: put the names into the source line itself.
+            for (java.util.Map.Entry<String, String> e : hits.entrySet()) source = source.replace(e.getKey(), e.getValue());
+        }
+        else if (spec == MnnLlmModels.CAT_TRANSLATE_1_4B) {
+            // CAT translates any list it is given, and English names inside the Japanese line make it
+            // answer in Japanese. Starting the answer with the speaker's English name keeps it in English.
+            java.util.regex.Matcher m = SPEAKER_LINE.matcher(text);
+            if (m.find() && hits.containsKey(m.group(1))) prefill = hits.get(m.group(1)) + ": \"";
+        }
+        String userPrompt = MnnLlmModels.buildUserPrompt(spec, config.sourceLang, config.targetLang, source, history,
+            plain ? null : hits, prefill);
+        int maxTokens = Math.min(256, 48 + 4 * text.length());
+        String raw = MnnLlm.generate(userPrompt, maxTokens);
+        String out = MnnLlmModels.cleanOutput(raw);
+        if (!prefill.isEmpty() && out != null && !out.isEmpty()) out = prefill + out;
+        return trimRunaway(out);
     }
+
+    /**
+     * Cuts a looping answer ("no, no, no, ...") after the second copy of the repeated part. Greedy
+     * decoding sometimes falls into a loop on screams and long dashes.
+     */
+    static String trimRunaway(String s) {
+        if (s == null || s.length() < 40) return s;
+        for (int period = 2; period <= 40; period++) {
+            int reps = 1;
+            int end = s.length();
+            while (end - (reps + 1) * period >= 0
+                    && s.regionMatches(end - (reps + 1) * period, s, end - period, period)) {
+                reps++;
+            }
+            if (reps * period >= 24 && reps >= 4) {
+                return s.substring(0, end - (reps - 2) * period).trim();
+            }
+        }
+        return s;
+    }
+
+    /**
+     * Translates the source-language pieces a local model left in its answer (kana/kanji runs) with
+     * ML Kit, when that model is already on the device. Japanese source to a non-CJK target only.
+     */
+    private String fillLeftoverSource(String s) {
+        if (s == null || !TranslatorConfig.hasCjk(s)) return s;
+        String src = config.sourceLang != null ? config.sourceLang.toLowerCase(Locale.ENGLISH) : "";
+        String tgt = config.targetLang != null ? config.targetLang.toLowerCase(Locale.ENGLISH) : "";
+        if (!"ja".equals(src) || "ja".equals(tgt) || "zh".equals(tgt) || "ko".equals(tgt)) return s;
+        Matcher m = LEFTOVER_RUN.matcher(s);
+        StringBuilder out = new StringBuilder();
+        int last = 0;
+        try {
+            while (m.find()) {
+                String run = m.group();
+                if (!TranslatorConfig.hasCjk(run)) continue;
+                String tr = translateMlKit(run);
+                if (tr == null || tr.isEmpty() || TranslatorConfig.hasCjk(tr)) continue;
+                out.append(s, last, m.start());
+                if (out.length() > 0 && Character.isLetterOrDigit(out.charAt(out.length() - 1))) out.append(' ');
+                out.append(tr);
+                last = m.end();
+                if (last < s.length() && Character.isLetterOrDigit(s.charAt(last))) out.append(' ');
+            }
+        }
+        catch (Exception e) {
+            return s;
+        }
+        out.append(s.substring(last));
+        return out.toString();
+    }
+
+    /** A run of Japanese text, with the Japanese punctuation and quotes inside it. */
+    private static final Pattern LEFTOVER_RUN = Pattern.compile(
+        "[\\u3000-\\u30FF\\u3400-\\u9FFF\\uF900-\\uFAFF\\uFF01-\\uFF9D]+(?:[\\s\\u2026\\u2015\\u30FC]*[\\u3000-\\u30FF\\u3400-\\u9FFF\\uF900-\\uFAFF\\uFF01-\\uFF9D]+)*");
 
     private String translateGoogle(String text) throws Exception {
         String urlStr = "https://translate.googleapis.com/translate_a/single?client=gtx"
@@ -351,7 +460,15 @@ public final class TextTranslator implements Closeable {
             + "the meaning and nuances of the original " + srcName + " text while adhering to "
             + tgtName + " grammar, vocabulary, and cultural sensitivities.\n\n"
             + "Produce only the " + tgtName + " translation, without any additional explanations or commentary.";
-        String extraPrompt = TranslatorConfig.combinePrompts(config.customPrompt, gamePrompt);
+        String extraPrompt = TranslatorConfig.combinePrompts(config.customPrompt, gameRules);
+        java.util.LinkedHashMap<String, String> names = namesIn(text, allNames());
+        if (!names.isEmpty()) {
+            StringBuilder nl = new StringBuilder("Use these name translations:");
+            for (java.util.Map.Entry<String, String> e : names.entrySet()) {
+                nl.append(' ').append(e.getKey()).append(" = ").append(e.getValue()).append(';');
+            }
+            extraPrompt = TranslatorConfig.combinePrompts(extraPrompt, nl.toString());
+        }
         if (!extraPrompt.isEmpty()) {
             sysContent += "\n\nAdditional rules: " + extraPrompt;
         }

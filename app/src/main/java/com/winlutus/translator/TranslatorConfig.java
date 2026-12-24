@@ -26,6 +26,8 @@ public final class TranslatorConfig {
     public static final String BACKEND_HYMT2 = "hymt2";
     public static final String BACKEND_QWEN35 = "qwen35";
     public static final String BACKEND_GEMMA4 = "gemma4";
+    public static final String BACKEND_CAT14 = "cat14";
+    public static final String BACKEND_LFM2 = "lfm2";
     public static final String BACKEND_GOOGLE = "google";
     public static final String BACKEND_DEEPL = "deepl";
     public static final String BACKEND_OPENAI = "openai";
@@ -61,7 +63,59 @@ public final class TranslatorConfig {
     public static boolean isLocalLlmBackend(String backend) {
         return BACKEND_HYMT2.equals(backend)
             || BACKEND_QWEN35.equals(backend)
-            || BACKEND_GEMMA4.equals(backend);
+            || BACKEND_GEMMA4.equals(backend)
+            || BACKEND_CAT14.equals(backend)
+            || BACKEND_LFM2.equals(backend);
+    }
+
+    private static final Pattern NAME_ENTRY = Pattern.compile("^\\s*(.+?)\\s*(?:->|=)\\s*(.+?)\\s*$");
+
+    /** True for kana, kanji, hangul and full-width forms: text the target language cannot contain. */
+    public static boolean hasCjk(String s) {
+        if (s == null) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if ((c >= 0x3040 && c <= 0x30FF) || (c >= 0x3400 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF)
+                    || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF66 && c <= 0xFF9D)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Name list ("ルイナ = Luina" or "ルイナ -> Luina", one per line) from the per-game prompt and the
+     * replacements box. Only entries whose source side is CJK count: those are names to keep the same
+     * in every line, the rest stay prompt text / output replacements.
+     */
+    public static java.util.LinkedHashMap<String, String> parseNameList(String... texts) {
+        java.util.LinkedHashMap<String, String> map = new java.util.LinkedHashMap<>();
+        for (String text : texts) {
+            if (text == null || text.isEmpty()) continue;
+            for (String line : text.replace("\r\n", "\n").split("\n")) {
+                String t = line.trim();
+                if (t.isEmpty() || t.startsWith("#") || t.startsWith("//")) continue;
+                Matcher m = NAME_ENTRY.matcher(t);
+                if (!m.matches()) continue;
+                String from = m.group(1), to = m.group(2);
+                if (!hasCjk(from) || to.isEmpty() || hasCjk(to)) continue;
+                map.put(from, to);
+            }
+        }
+        return map;
+    }
+
+    /** The prompt text without its name-list lines (those go to the name list instead). */
+    public static String stripNameList(String text) {
+        if (text == null || text.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (String line : text.replace("\r\n", "\n").split("\n")) {
+            Matcher m = NAME_ENTRY.matcher(line.trim());
+            if (m.matches() && hasCjk(m.group(1)) && !hasCjk(m.group(2))) continue;
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(line);
+        }
+        return sb.toString().trim();
     }
 
     public static File getConfigFile() {

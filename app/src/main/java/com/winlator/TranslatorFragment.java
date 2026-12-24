@@ -40,6 +40,8 @@ public class TranslatorFragment extends Fragment {
     private static final String[] TRANSLATOR_OCR_NAMES = {"Meiki OCR (Japanese)", "ML Kit (Multi-language)"};
     private static final String[] TRANSLATOR_BACKEND_VALUES = {
             TranslatorConfig.BACKEND_MLKIT,
+            TranslatorConfig.BACKEND_CAT14,
+            TranslatorConfig.BACKEND_LFM2,
             TranslatorConfig.BACKEND_HYMT2,
             TranslatorConfig.BACKEND_QWEN35,
             TranslatorConfig.BACKEND_GEMMA4,
@@ -49,6 +51,8 @@ public class TranslatorFragment extends Fragment {
     };
     private static final String[] TRANSLATOR_BACKEND_NAMES = {
             "Offline (ML Kit — Fast)",
+            "Offline LLM: CAT-Translate 1.4B JA/EN (~1.5 GB)",
+            "Offline LLM: LFM2 350M JA/EN — Fast (~220 MB)",
             "Offline LLM: HY-MT2 1.8B (~966 MB)",
             "Offline LLM: Qwen 3.5 2B (~1.3 GB)",
             "Offline LLM: Gemma 4 E2B (~2.8 GB)",
@@ -201,7 +205,9 @@ public class TranslatorFragment extends Fragment {
                 btLlmModel.setVisibility(View.VISIBLE);
                 btLlmModel.setText(MnnLlmModels.isInstalled(spec)
                         ? "Delete " + spec.displayName + " (Installed)"
-                        : "Download " + spec.displayName + " (" + spec.sizeLabel + ")");
+                        : spec.manualOnly
+                            ? "How to install " + spec.displayName
+                            : "Download " + spec.displayName + " (" + spec.sizeLabel + ")");
             }
             else {
                 btLlmModel.setVisibility(View.GONE);
@@ -228,6 +234,10 @@ public class TranslatorFragment extends Fragment {
                     updateApiVisibility.run();
                     AppUtils.showToast(context, spec.displayName + " deleted");
                 });
+            }
+            else if (spec.manualOnly) {
+                ContentDialog.alert(context, spec.displayName + " has no download.\n\nCopy its folder \""
+                        + spec.dirName + "\" into:\n" + TranslatorConfig.getLlmBaseDir().getAbsolutePath(), null);
             }
             else {
                 downloadLlmModel(spec, updateApiVisibility);

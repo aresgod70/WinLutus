@@ -16,8 +16,9 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * Catalog, on-demand downloader/extractor, and chat-template builder for PlayTranslate's
- * Apache-2.0 MNN on-device translation LLMs (HY-MT2 1.8B, Qwen 3.5 2B, Gemma 4 E2B).
+ * Catalog, on-demand downloader/extractor, and chat-template builder for the MNN on-device
+ * translation LLMs: PlayTranslate's Apache-2.0 packs (HY-MT2 1.8B, Qwen 3.5 2B, Gemma 4 E2B),
+ * CAT-Translate 1.4B (MIT, copied in by hand) and LFM2-350M-ENJP-MT (taobao-mnn pack).
  * Models are stored in /storage/emulated/0/Winlutus/translator/llm/<id>/ so WinLutus and
  * all companion runtime APKs share the same downloaded weights.
  */
@@ -50,6 +51,8 @@ public final class MnnLlmModels {
         public final long zipSize;
         public final String zipSha256;
         public final FileSpec[] files;
+        /** No download source: the folder is copied to the llm directory by hand. */
+        public final boolean manualOnly;
 
         ModelSpec(String backendId, String dirName, String displayName, String sizeLabel,
                   String zipUrl, long zipSize, String zipSha256) {
@@ -62,6 +65,7 @@ public final class MnnLlmModels {
             this.zipSize = zipSize;
             this.zipSha256 = zipSha256;
             this.files = null;
+            this.manualOnly = false;
         }
 
         ModelSpec(String backendId, String dirName, String displayName, String sizeLabel,
@@ -75,6 +79,7 @@ public final class MnnLlmModels {
             this.zipSize = 0;
             this.zipSha256 = null;
             this.files = files;
+            this.manualOnly = files.length == 0;
         }
 
         public String sentinelValue() {
@@ -129,10 +134,48 @@ public final class MnnLlmModels {
         "72d8b68a9c5d9fc39f5e6e5ce06e60e9ff459d36cc7750208211be0534059d81"
     );
 
+    // MIT. Converted from cyberagent/CAT-Translate-1.4b (8-bit weights and embeddings, SentencePiece
+    // tokenizer without the dummy prefix). No hosted copy: the folder is copied to the phone by hand.
+    public static final ModelSpec CAT_TRANSLATE_1_4B = new ModelSpec(
+        TranslatorConfig.BACKEND_CAT14,
+        "cat-translate-1.4b-mnn",
+        "CAT-Translate 1.4B (Offline LLM)",
+        "~1.5 GB",
+        new FileSpec[0]
+    );
+
+    private static final String LFM2_BASE = "https://huggingface.co/taobao-mnn/LFM2-350M-ENJP-MT-MNN/resolve/main/";
+
+    public static final ModelSpec LFM2_350M_ENJP = new ModelSpec(
+        TranslatorConfig.BACKEND_LFM2,
+        "lfm2-350m-enjp-mnn",
+        "LFM2 350M JA/EN (Offline LLM)",
+        "~220 MB",
+        new FileSpec[] {
+            new FileSpec("config.json", LFM2_BASE + "config.json",
+                210L, "c4bd25dbbc950feffccc3b154d634fdfbce96fbed453dd738bda4abfc763b73a"),
+            new FileSpec("llm.mnn", LFM2_BASE + "llm.mnn",
+                329296L, "ac6d9c94b143956efa8eca78a06bfb451ffb956b2d25ad1f98edbf3a294b5ca0"),
+            new FileSpec("llm.mnn.weight", LFM2_BASE + "llm.mnn.weight",
+                221790210L, "9dbb11225f3c2bbcd6e1735877ce8c5f698bd0f234058c0d7415ce535ce0af0e"),
+            new FileSpec("llm_config.json", LFM2_BASE + "llm_config.json",
+                1704L, "5fee4fb7976a8904bc23289085ceda6e2a707561874256980ad5891208fefd59"),
+            new FileSpec("tokenizer.txt", LFM2_BASE + "tokenizer.txt",
+                671077L, "ca3b3f97aa3f3dd3429665f1409f2e7c7691c4a0c382e5ee055fe9fc32f1cc7f")
+        }
+    );
+
+    /** Small translation-only models: recent lines as context and free-text rules make them worse. */
+    public static boolean isPlainTranslator(ModelSpec spec) {
+        return spec == HY_MT2_1_8B || spec == CAT_TRANSLATE_1_4B || spec == LFM2_350M_ENJP;
+    }
+
     public static ModelSpec forBackend(String backendId) {
         if (TranslatorConfig.BACKEND_HYMT2.equals(backendId)) return HY_MT2_1_8B;
         if (TranslatorConfig.BACKEND_QWEN35.equals(backendId)) return QWEN_3_5_2B;
         if (TranslatorConfig.BACKEND_GEMMA4.equals(backendId)) return GEMMA_4_E2B;
+        if (TranslatorConfig.BACKEND_CAT14.equals(backendId)) return CAT_TRANSLATE_1_4B;
+        if (TranslatorConfig.BACKEND_LFM2.equals(backendId)) return LFM2_350M_ENJP;
         return null;
     }
 
@@ -182,6 +225,10 @@ public final class MnnLlmModels {
     public static void downloadModel(ModelSpec spec, AtomicBoolean cancelled, DownloadProgress progress) throws Exception {
         if (spec == null) throw new IllegalArgumentException("Unknown LLM model");
         if (isInstalled(spec)) return;
+        if (spec.manualOnly) {
+            throw new IOException("No download for " + spec.displayName + ": copy the " + spec.dirName
+                + " folder to " + TranslatorConfig.getLlmBaseDir().getAbsolutePath());
+        }
 
         File base = TranslatorConfig.getLlmBaseDir();
         if (!base.isDirectory() && !base.mkdirs()) {
@@ -349,6 +396,8 @@ public final class MnnLlmModels {
         String tgtName = langName(tgtCode);
         String extra = customPrompt != null ? customPrompt.trim() : "";
         if (spec == HY_MT2_1_8B) {
+            // Names come back through NameFixer: as good as HY-MT2's terminology prompt in tests,
+            // without re-reading the instruction for every line.
             StringBuilder sb = new StringBuilder();
             sb.append("<｜hy_begin▁of▁sentence｜><｜hy_User｜>")
               .append("Translate the following text into ").append(tgtName)
@@ -358,6 +407,15 @@ public final class MnnLlmModels {
             }
             sb.append(":\n\n");
             return sb.toString();
+        }
+        if (spec == CAT_TRANSLATE_1_4B) {
+            // Translates everything it is given, rules included, so no extra text here.
+            return "<|user|>Translate the following " + srcName + " text into " + tgtName + ".\n\n";
+        }
+        if (spec == LFM2_350M_ENJP) {
+            // Trained on exactly these two system prompts.
+            return "<|startoftext|><|im_start|>system\nTranslate to " + ("ja".equals(tgtCode) ? "Japanese" : "English")
+                + ".<|im_end|>\n";
         }
         StringBuilder sys = new StringBuilder();
         sys.append("You are a professional ").append(srcName).append(" (").append(srcCode)
@@ -376,32 +434,30 @@ public final class MnnLlmModels {
     }
 
     public static String buildUserPrompt(ModelSpec spec, String sourceLang, String targetLang, String text) {
-        return buildUserPrompt(spec, sourceLang, targetLang, text, null);
+        return buildUserPrompt(spec, sourceLang, targetLang, text, null, null, "");
     }
 
     /**
-     * Builds the user prompt with optional recent [source, translation] dialogue turns so offline
-     * LLMs maintain speaker gender (he/she), names, and tone across consecutive lines.
+     * Builds the user prompt. [history] holds recent [source, translation] turns (instruction-following
+     * models only) so they keep speaker gender, names and tone; [names] holds the name-list entries found
+     * in this line (instruction-following models only); [prefill] starts the answer (e.g. the speaker's English name) and is not returned by
+     * the model, so the caller puts it back in front.
      */
     public static String buildUserPrompt(
-            ModelSpec spec, String sourceLang, String targetLang, String text, java.util.List<String[]> history) {
+            ModelSpec spec, String sourceLang, String targetLang, String text, java.util.List<String[]> history,
+            java.util.Map<String, String> names, String prefill) {
         String srcName = langName(sourceLang);
         String tgtName = langName(targetLang);
+        String pre = prefill != null ? prefill : "";
+        boolean hasNames = names != null && !names.isEmpty();
         if (spec == HY_MT2_1_8B) {
-            if (history == null || history.isEmpty()) {
-                return text + "<｜hy_Assistant｜>";
-            }
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < history.size(); i++) {
-                String[] pair = history.get(i);
-                if (i > 0) {
-                    sb.append("<｜hy_User｜>Translate the following text into ").append(tgtName).append(":\n\n");
-                }
-                sb.append(pair[0]).append("<｜hy_Assistant｜>").append(pair[1]).append("<｜hy_place▁holder▁no▁2｜>");
-            }
-            sb.append("<｜hy_User｜>Translate the following text into ").append(tgtName).append(":\n\n")
-              .append(text).append("<｜hy_Assistant｜>");
-            return sb.toString();
+            return text + "<｜hy_Assistant｜>" + pre;
+        }
+        if (spec == CAT_TRANSLATE_1_4B) {
+            return text + "</s><|assistant|>" + pre;
+        }
+        if (spec == LFM2_350M_ENJP) {
+            return "<|im_start|>user\n" + text + "<|im_end|>\n<|im_start|>assistant\n" + pre;
         }
 
         StringBuilder sb = new StringBuilder();
@@ -418,13 +474,25 @@ public final class MnnLlmModels {
                 }
             }
         }
-        String userBody = "Please translate the following " + srcName + " text into " + tgtName + ":\n\n" + text;
+        StringBuilder userBody = new StringBuilder();
+        if (hasNames) {
+            userBody.append("Use these name translations: ");
+            boolean first = true;
+            for (java.util.Map.Entry<String, String> e : names.entrySet()) {
+                if (!first) userBody.append(", ");
+                userBody.append(e.getKey()).append(" = ").append(e.getValue());
+                first = false;
+            }
+            userBody.append("\n\n");
+        }
+        userBody.append("Please translate the following ").append(srcName).append(" text into ").append(tgtName)
+                .append(":\n\n").append(text);
         if (spec == GEMMA_4_E2B) {
-            sb.append("<|turn>user\n").append(userBody).append("<turn|>\n<|turn>model\n");
+            sb.append("<|turn>user\n").append(userBody).append("<turn|>\n<|turn>model\n").append(pre);
         }
         else {
             // Qwen 3.5 2B (non-thinking marker skips reasoning monologue)
-            sb.append("<|im_start|>user\n").append(userBody).append("<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n");
+            sb.append("<|im_start|>user\n").append(userBody).append("<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n").append(pre);
         }
         return sb.toString();
     }
@@ -437,6 +505,8 @@ public final class MnnLlmModels {
             s = s.substring(thinkEnd + "</think>".length());
         }
         s = s.replace("<|im_end|>", "")
+             .replace("</s>", "")
+             .replace("\u2581", " ")
              .replace("<turn|>", "")
              .replace("<｜hy_place▁holder▁no▁2｜>", "")
              .trim();

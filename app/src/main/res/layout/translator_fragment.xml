@@ -288,7 +288,7 @@
                     android:maxLines="6"
                     android:gravity="top|start"
                     android:inputType="textMultiLine|textNoSuggestions"
-                    android:hint="One per line: old = new&#10;master = sensei&#10;big brother = onii-chan" />
+                    android:hint="One per line: old = new&#10;master = sensei&#10;Names (kept the same in every line):&#10;ルイナ = Luina" />
             </LinearLayout>
         </LinearLayout>
 
