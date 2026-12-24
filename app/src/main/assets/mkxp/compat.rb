@@ -120,7 +120,6 @@ unless defined?(rgss_main)
       end
     end
   end
-  System.puts("Ruby 1.8 byte strings on") rescue nil
 end
 
 # Ruby 1.9's DL library (RGSS3 scripts that call user32/kernel32 through
@@ -1027,7 +1026,7 @@ end
 at_exit do
   e = $!
   if e && !(e.is_a?(SystemExit) && e.message.strip.empty?)
-    System.puts("Game ended by #{e.class}: #{e.message} at #{(e.backtrace || []).first(5).join(' <- ')} (String: #{String.ancestors.first(2).join(', ')})") rescue nil
+    System.puts("Game ended by #{e.class}: #{e.message} at #{(e.backtrace || []).first(5).join(' <- ')}") rescue nil
   end
 end
 
