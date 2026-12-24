@@ -1272,28 +1272,45 @@ public final class ScreenTranslatorOverlay {
                     ui.post(() -> canvasView.setBoxes(Collections.emptyList(), 1f, 1f));
                 }
 
-                List<TranslatedBox> out = new ArrayList<>(blockCount);
+                // Speaker name headers go first and teach the translator their English name, so a line
+                // above that mentions the name (another speaker's box) already gets it right.
+                boolean[] header = new boolean[blockCount];
                 for (int i = 0; i < blockCount; i++) {
-                    if (reused[i] != null) {
-                        out.add(reused[i]);
-                        continue;
+                    for (int j = 0; j < blockCount; j++) {
+                        if (j != i && isSpeakerHeader(blocks.get(i), blocks.get(j))) {
+                            header[i] = true;
+                            break;
+                        }
                     }
-                    MeikiOcrEngine.TextBlock b = blocks.get(i);
-                    String tr;
-                    try {
-                        tr = translator.translate(b.text);
-                    }
-                    catch (Exception e) {
-                        Log.w(TAG, "Translate failed: " + e.getMessage());
-                        tr = b.text;
-                    }
-                    if (!tr.equals(b.text)) {
-                        recordTranslation(b.text, tr);
-                    }
-                    int sampledBg = sampleBoxBgColor(fullFrame, rects[i]);
-                    int textCol = isLightColor(sampledBg) ? 0xFF14161A : Color.WHITE;
-                    out.add(new TranslatedBox(rects[i], b.text, tr, sampledBg, textCol));
                 }
+                TranslatedBox[] done = new TranslatedBox[blockCount];
+                for (int pass = 0; pass < 2; pass++) {
+                    for (int i = 0; i < blockCount; i++) {
+                        if (header[i] != (pass == 0)) continue;
+                        MeikiOcrEngine.TextBlock b = blocks.get(i);
+                        if (reused[i] != null) {
+                            done[i] = reused[i];
+                            if (header[i]) translator.learnSpeakerName(b.text, reused[i].text);
+                            continue;
+                        }
+                        String tr;
+                        try {
+                            tr = translator.translate(b.text);
+                        }
+                        catch (Exception e) {
+                            Log.w(TAG, "Translate failed: " + e.getMessage());
+                            tr = b.text;
+                        }
+                        if (!tr.equals(b.text)) {
+                            recordTranslation(b.text, tr);
+                            if (header[i]) translator.learnSpeakerName(b.text, tr);
+                        }
+                        int sampledBg = sampleBoxBgColor(fullFrame, rects[i]);
+                        int textCol = isLightColor(sampledBg) ? 0xFF14161A : Color.WHITE;
+                        done[i] = new TranslatedBox(rects[i], b.text, tr, sampledBg, textCol);
+                    }
+                }
+                List<TranslatedBox> out = new ArrayList<>(java.util.Arrays.asList(done));
 
                 lastRenderedBoxes = out;
                 ui.post(() -> canvasView.setBoxes(out, scaleX, scaleY, viewOffX, viewOffY));
@@ -1310,6 +1327,19 @@ public final class ScreenTranslatorOverlay {
                 busy.set(false);
             }
         });
+    }
+
+    /** A short name line sitting right above a line that opens with a quote bracket. */
+    private static boolean isSpeakerHeader(MeikiOcrEngine.TextBlock name, MeikiOcrEngine.TextBlock line) {
+        if (name.vertical || line.vertical) return false;
+        String n = name.text.trim();
+        String l = line.text.trim();
+        if (n.isEmpty() || n.length() > 10 || l.isEmpty()) return false;
+        char first = l.charAt(0);
+        if (first != '\u300c' && first != '\u300e' && first != '\uff08') return false;
+        int h = Math.max(1, name.bounds.height());
+        int gap = line.bounds.top - name.bounds.bottom;
+        return gap > -h / 2 && gap < h * 2 && Math.abs(line.bounds.left - name.bounds.left) < h * 3;
     }
 
     private List<MeikiOcrEngine.TextBlock> filterBlocksForLanguage(

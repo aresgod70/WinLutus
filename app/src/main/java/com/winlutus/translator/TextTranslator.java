@@ -60,8 +60,37 @@ public final class TextTranslator implements Closeable {
         this.gameRules = TranslatorConfig.stripNameList(this.gamePrompt);
     }
 
+    /** Speaker names learned from name headers this session (lowest priority; the user's lists override). */
+    private final java.util.LinkedHashMap<String, String> learnedNames =
+        new java.util.LinkedHashMap<String, String>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(java.util.Map.Entry<String, String> eldest) {
+                return size() > 200;
+            }
+        };
+    private static final Pattern LEARNABLE_NAME =
+        Pattern.compile("[A-Z][A-Za-z'\\-]*(?: [A-Z][A-Za-z'\\-]*){0,2}");
+
+    /**
+     * Remembers how a speaker header ("ナコ" above a 「...」 line) was translated, so the same name inside
+     * dialogue gets repaired by NameFixer when the model spells it differently there ("Noko").
+     */
+    public synchronized void learnSpeakerName(String source, String translated) {
+        if (source == null || translated == null) return;
+        String src = source.trim().replaceAll("^[\\u3010\\[\\uff3b(\\uff08<\\uff1c]+|[\\u3011\\]\\uff3d)\\uff09>\\uff1e]+$", "").trim();
+        if (src.isEmpty() || src.length() > 10 || !TranslatorConfig.hasCjk(src)) return;
+        for (int i = 0; i < src.length(); i++) {
+            if ("\u3001\u3002\uff01\uff1f!?\u300c\u300d\u300e\u300f\u2026".indexOf(src.charAt(i)) >= 0) return;
+        }
+        String en = translated.trim().replaceAll("^[\"'\\[(\\u3010]+|[\"'\\])\\u3011.:]+$", "").trim();
+        if (!LEARNABLE_NAME.matcher(en).matches()) return;
+        if (globalNames.containsKey(src) || gameNames.containsKey(src)) return;
+        learnedNames.put(src, en);
+    }
+
     private synchronized java.util.LinkedHashMap<String, String> allNames() {
-        java.util.LinkedHashMap<String, String> all = new java.util.LinkedHashMap<>(globalNames);
+        java.util.LinkedHashMap<String, String> all = new java.util.LinkedHashMap<>(learnedNames);
+        all.putAll(globalNames);
         all.putAll(gameNames);
         return all;
     }
