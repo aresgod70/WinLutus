@@ -180,19 +180,105 @@ public final class MeikiOcrEngine implements Closeable {
             int cr = Math.min(bitmap.getWidth(), r.right + padX);
             int cb = Math.min(bitmap.getHeight(), r.bottom + padY);
             Bitmap crop = Bitmap.createBitmap(bitmap, cl, ct, cr - cl, cb - ct);
-            String text;
+            RecResult rec;
             try {
-                text = recognizeCrop(crop, vertical);
+                rec = recognizeCrop(crop, vertical);
             }
             finally {
                 if (crop != bitmap) crop.recycle();
             }
-            text = stripCursorMarks(text);
-            if (!text.isEmpty()) {
-                lines.add(new TextBlock(r, text, vertical));
+            List<List<CharCand>> segments = splitAtGaps(rec.chars);
+            for (List<CharCand> seg : segments) {
+                StringBuilder sb = new StringBuilder(seg.size());
+                for (CharCand c : seg) sb.append(c.s);
+                String text = stripCursorMarks(sb.toString());
+                if (text.isEmpty()) continue;
+                Rect sr = r;
+                if (segments.size() > 1) {
+                    int a = Math.round(seg.get(0).lo * rec.toCrop);
+                    int b = Math.round(seg.get(seg.size() - 1).hi * rec.toCrop);
+                    if (vertical) {
+                        sr = new Rect(r.left, clamp(ct + a, r.top, r.bottom - 1), r.right, clamp(ct + b, r.top + 1, r.bottom));
+                    }
+                    else {
+                        sr = new Rect(clamp(cl + a, r.left, r.right - 1), r.top, clamp(cl + b, r.left + 1, r.right), r.bottom);
+                    }
+                    if (sr.width() < 2 || sr.height() < 2) sr = r;
+                }
+                lines.add(new TextBlock(sr, text, vertical));
             }
         }
-        return groupNearbyLines(lines);
+        return groupNearbyLines(dropCovered(lines));
+    }
+
+    /**
+     * Menus laid out in one row (title screen "はじめから　つづきから　オプション…") come back from the
+     * detector as a single line. Split where the gap between two characters is wider than ~0.6 of a
+     * character, except after sentence punctuation or inside brackets, where dialogue uses full-width spaces.
+     */
+    private static List<List<CharCand>> splitAtGaps(List<CharCand> chars) {
+        List<List<CharCand>> out = new ArrayList<>();
+        if (chars.isEmpty()) return out;
+        if (chars.size() < 4) {
+            out.add(chars);
+            return out;
+        }
+        float[] widths = new float[chars.size()];
+        for (int i = 0; i < widths.length; i++) widths[i] = chars.get(i).hi - chars.get(i).lo;
+        Arrays.sort(widths);
+        float minGap = widths[widths.length / 2] * 0.6f;
+        List<CharCand> cur = new ArrayList<>();
+        int depth = 0;
+        for (int i = 0; i < chars.size(); i++) {
+            CharCand c = chars.get(i);
+            if (!cur.isEmpty()) {
+                CharCand prev = cur.get(cur.size() - 1);
+                boolean afterPunct = prev.s.length() == 1 && NO_SPLIT_AFTER.indexOf(prev.s.charAt(0)) >= 0;
+                if (c.lo - prev.hi > minGap && depth <= 0 && !afterPunct) {
+                    out.add(cur);
+                    cur = new ArrayList<>();
+                }
+            }
+            if (c.s.length() == 1) {
+                if (OPEN_BRACKETS.indexOf(c.s.charAt(0)) >= 0) depth++;
+                else if (CLOSE_BRACKETS.indexOf(c.s.charAt(0)) >= 0) depth--;
+            }
+            cur.add(c);
+        }
+        out.add(cur);
+        return out;
+    }
+
+    private static final String NO_SPLIT_AFTER = "\uff01\uff1f!?\u3002\u3001\u2026\u300d\u300f\uff09)";
+    private static final String OPEN_BRACKETS = "\u300c\u300e\uff08(\u3010";
+    private static final String CLOSE_BRACKETS = "\u300d\u300f\uff09)\u3011";
+
+    /** Drops a block lying mostly inside a bigger one (the detector also boxes single items of a row). */
+    static List<TextBlock> dropCovered(List<TextBlock> lines) {
+        if (lines.size() < 2) return lines;
+        boolean[] drop = new boolean[lines.size()];
+        for (int i = 0; i < lines.size(); i++) {
+            for (int j = 0; j < lines.size(); j++) {
+                if (i == j || drop[i] || drop[j]) continue;
+                Rect a = lines.get(i).bounds, b = lines.get(j).bounds;
+                long areaA = (long) a.width() * a.height(), areaB = (long) b.width() * b.height();
+                if (areaA > areaB || (areaA == areaB && i < j)) continue;
+                int iw = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+                int ih = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+                if (iw > 0 && ih > 0 && (long) iw * ih > areaA * 0.6f) drop[i] = true;
+            }
+        }
+        List<TextBlock> out = new ArrayList<>(lines.size());
+        for (int i = 0; i < lines.size(); i++) if (!drop[i]) out.add(lines.get(i));
+        return out;
+    }
+
+    private static final class RecResult {
+        static final RecResult EMPTY = new RecResult(Collections.emptyList(), 1f);
+        final List<CharCand> chars;
+        /** Canvas units along the reading axis -> crop pixels. */
+        final float toCrop;
+        RecResult(List<CharCand> chars, float toCrop) { this.chars = chars; this.toCrop = toCrop; }
     }
 
     private static final class DetBox {
@@ -248,7 +334,7 @@ public final class MeikiOcrEngine implements Closeable {
         return dedupByIou(kept);
     }
 
-    private String recognizeCrop(Bitmap crop, boolean vertical) {
+    private RecResult recognizeCrop(Bitmap crop, boolean vertical) {
         int cropW = crop.getWidth();
         int cropH = crop.getHeight();
         int iw = vertical ? REC_V_W : REC_H_W;
@@ -299,7 +385,7 @@ public final class MeikiOcrEngine implements Closeable {
         int[] codes = codesOf(outs);
         float[] boxes = boxesOf(outs);
         float[] scores = scoresOf(outs);
-        if (codes == null || boxes == null || scores == null) return "";
+        if (codes == null || boxes == null || scores == null) return RecResult.EMPTY;
 
         int axLo = vertical ? 1 : 0;
         List<CharCand> cands = new ArrayList<>();
@@ -332,16 +418,14 @@ public final class MeikiOcrEngine implements Closeable {
         }
         Collections.sort(kept, Comparator.comparingDouble(a -> a.lo));
 
-        if (kept.isEmpty()) return "";
+        if (kept.isEmpty()) return RecResult.EMPTY;
         if (kept.size() <= 4) {
             float sumScore = 0f;
             for (CharCand c : kept) sumScore += c.score;
-            if (sumScore / kept.size() < 0.45f) return "";
+            if (sumScore / kept.size() < 0.45f) return RecResult.EMPTY;
         }
 
-        StringBuilder sb = new StringBuilder(kept.size());
-        for (CharCand c : kept) sb.append(c.s);
-        return sb.toString();
+        return new RecResult(kept, vertical ? (float) cropH / newH : (float) cropW / newW);
     }
 
     /**
