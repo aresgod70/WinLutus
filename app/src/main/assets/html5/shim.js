@@ -136,6 +136,23 @@
         patched.__winlator = true;
         im.getVideoFilePath = patched;
     });
+    // RPG Maker MV: a preload plugin made for cores before 1.3 sets
+    // ImageManager._imageCache = {} (its own url -> image map). Cores from
+    // 1.3 on keep an ImageCache there and call get/add on it, so the game
+    // stopped at boot. Use a real ImageCache that also holds the plugin's
+    // url entries (ImageCache keeps its own in _items), and give the
+    // plugin the old _cache it walks when purging.
+    window.addEventListener("load", function () {
+        var im = window.ImageManager, IC = window.ImageCache;
+        if (!im || typeof IC !== "function") return;
+        var cache = im._imageCache;
+        if (!cache || typeof cache !== "object" || typeof cache.get === "function") return;
+        var merged = new IC();
+        Object.keys(cache).forEach(function (key) { merged[key] = cache[key]; });
+        im._imageCache = merged;
+        if (im._cache === undefined) im._cache = {};
+        console.log("Winlator: ImageManager._imageCache was replaced by a plugin for older RPG Maker cores; kept both");
+    });
     // RPG Maker: a plugin file renamed with a prefix (villaA_Foo.js) is
     // registered under the new name, while the plugin still asks for the
     // settings of its own name (Foo). Fall back to "<prefix>_Foo" then.
