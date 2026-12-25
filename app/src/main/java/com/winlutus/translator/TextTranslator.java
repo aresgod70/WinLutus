@@ -218,6 +218,9 @@ public final class TextTranslator implements Closeable {
             translated = applyReplacements(translated);
             recordDialogueContext(trimmed, translated);
             cache.put(cacheKey, translated);
+            if (TranslatorConfig.isLocalLlmBackend(config.backend)) {
+                LineLogger.offer(config, config.backend, trimmed, translated, hits);
+            }
             return translated;
         }
         return trimmed;
