@@ -228,7 +228,15 @@ public final class MeikiOcrEngine implements Closeable {
         Arrays.sort(widths);
         float minGap = widths[widths.length / 2] * 0.6f;
         List<CharCand> cur = new ArrayList<>();
-        int depth = 0;
+        // A line closing a quote opened on an earlier line ("…ふ、ふふふふっ」") is inside the quote until
+        // its closing bracket; a gap there is a missed 、, not a menu column.
+        int opens = 0, closes = 0;
+        for (CharCand c : chars) {
+            if (c.s.length() != 1) continue;
+            if (OPEN_BRACKETS.indexOf(c.s.charAt(0)) >= 0) opens++;
+            else if (CLOSE_BRACKETS.indexOf(c.s.charAt(0)) >= 0) closes++;
+        }
+        int depth = Math.max(0, closes - opens);
         for (int i = 0; i < chars.size(); i++) {
             CharCand c = chars.get(i);
             if (!cur.isEmpty()) {
