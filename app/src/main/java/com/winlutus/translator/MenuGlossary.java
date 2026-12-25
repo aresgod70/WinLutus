@@ -16,7 +16,7 @@ final class MenuGlossary {
         "はじめから", "New Game", "最初から", "New Game", "ニューゲーム", "New Game",
         "つづきから", "Continue", "続きから", "Continue", "コンティニュー", "Continue",
         "前回のつづきから", "Continue from Last Time", "前回の続きから", "Continue from Last Time",
-        "ゲーム終了", "Quit Game", "終了", "Quit", "ゲームをやめる", "Quit Game", "やめる", "Quit",
+        "ゲーム終了", "Quit Game", "終了", "Quit", "ゲームをやめる", "Quit Game", "やめる", "Cancel",
         "タイトル", "Title", "タイトルへ", "To Title", "タイトルに戻る", "Return to Title", "タイトルへ戻る", "Return to Title",
         "おまけ", "Extras", "オマケ", "Extras", "エクストラ", "Extras", "ギャラリー", "Gallery",
         "回想", "Recollection", "回想モード", "Recollection Mode", "回想部屋", "Recollection Room", "シーン回想", "Scene Recollection",
@@ -90,6 +90,7 @@ final class MenuGlossary {
         "引継", "Carry Over", "引継ぎ", "Carry Over", "引き継ぎ", "Carry Over", "初期", "Reset",
         "セリフ", "Dialogue", "セリフver", "Dialogue Ver.", "マイルド", "Mild", "陰毛", "Pubic Hair",
         "ループ音", "Loop Sound", "Hループ音", "H Loop Sound",
+        "精神力", "Spirit", "精神", "Spirit", "シャットダウン", "Shut Down",
         // Status screens and outfits
         "身体", "Body", "主人公", "Protagonist", "名前", "Name", "日数", "Days", "経過日数", "Days Passed",
         "体力", "Stamina", "好感度", "Affection", "感度", "Sensitivity", "淫乱度", "Lewdness", "露出度", "Exposure",
@@ -101,7 +102,7 @@ final class MenuGlossary {
 
     private static final Map<String, String> MAP = new HashMap<>();
     static {
-        for (int i = 0; i + 1 < ENTRIES.length; i += 2) MAP.put(ENTRIES[i], ENTRIES[i + 1]);
+        for (int i = 0; i + 1 < ENTRIES.length; i += 2) MAP.put(sameKana(ENTRIES[i]), ENTRIES[i + 1]);
     }
 
     private static final String EDGE_MARKS = "\u25b6\u25ba\u30fb\u25cf\u25cb\u25c6\u25c7\u25a0\u25a1\u2605\u2606\u300a\u300b\u3010\u3011\uff3b\uff3d[]\u3008\u3009<>\uff1c\uff1e";
@@ -152,6 +153,11 @@ final class MenuGlossary {
                 || s.charAt(b - 1) == '\uff1a' || s.charAt(b - 1) == ':' || s.charAt(b - 1) == '\u3002')) b--;
         s = s.substring(a, b);
         // OCR reads ？ as ? and drops spaces; keep lookups stable.
-        return s.replace('?', '\uff1f').replace('!', '\uff01').replace('\uff0f', '/').replace(" ", "");
+        return sameKana(s).replace('?', '\uff1f').replace('!', '\uff01').replace('\uff0f', '/').replace(" ", "");
+    }
+
+    /** Katakana ヘ/ベ/ペ look the same as hiragana へ/べ/ぺ; OCR mixes them up. */
+    private static String sameKana(String s) {
+        return s.replace('\u30d8', '\u3078').replace('\u30d9', '\u3079').replace('\u30da', '\u307a');
     }
 }
