@@ -323,6 +323,39 @@ public final class TextTranslator implements Closeable {
         return Tasks.await(mlKitTranslator.translate(text), 15, TimeUnit.SECONDS);
     }
 
+    /**
+     * The mmap cache holds a converted copy of the weights and is reused by file name only, so
+     * model files replaced in place (a retrained model) would run with the old weights and print
+     * only padding. Empty the cache when the model files' sizes or dates change.
+     */
+    private static void dropStaleMmapCache(File cache, File modelDir) {
+        StringBuilder sb = new StringBuilder();
+        for (String name : new String[] {"llm.mnn", "llm.mnn.weight", "llm_config.json"}) {
+            File f = new File(modelDir, name);
+            sb.append(name).append(':').append(f.length()).append(':').append(f.lastModified()).append('\n');
+        }
+        String stamp = sb.toString();
+        File stampFile = new File(cache, ".model-stamp");
+        String old = null;
+        try (FileInputStream in = new FileInputStream(stampFile)) {
+            byte[] b = new byte[(int) Math.min(stampFile.length(), 4096)];
+            int n = in.read(b);
+            if (n > 0) old = new String(b, 0, n, java.nio.charset.StandardCharsets.UTF_8);
+        }
+        catch (Exception ignored) {}
+        if (stamp.equals(old)) return;
+        File[] files = cache.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (f.isFile()) f.delete();
+            }
+        }
+        try (java.io.FileOutputStream out = new java.io.FileOutputStream(stampFile)) {
+            out.write(stamp.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        catch (Exception ignored) {}
+    }
+
     private synchronized String translateLocalLlm(String text, java.util.Map<String, String> hits) throws Exception {
         MnnLlmModels.ModelSpec spec = MnnLlmModels.forBackend(config.backend);
         if (spec == null) throw new IllegalStateException("Unknown offline LLM backend");
@@ -336,7 +369,10 @@ public final class TextTranslator implements Closeable {
             String mmapDir = "";
             if (cacheDir != null) {
                 File dir = new File(cacheDir, "mnn-llm-mmap/" + spec.dirName);
-                if (dir.isDirectory() || dir.mkdirs()) mmapDir = dir.getAbsolutePath();
+                if (dir.isDirectory() || dir.mkdirs()) {
+                    dropStaleMmapCache(dir, MnnLlmModels.getModelDir(spec));
+                    mmapDir = dir.getAbsolutePath();
+                }
             }
             int rc = MnnLlm.load(MnnLlmModels.getConfigFile(spec).getAbsolutePath(), mmapDir);
             if (rc != 0) {
