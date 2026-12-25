@@ -77,7 +77,7 @@ public final class TextTranslator implements Closeable {
      */
     public synchronized void learnSpeakerName(String source, String translated) {
         if (source == null || translated == null) return;
-        String src = source.trim().replaceAll("^[\\u3010\\[\\uff3b(\\uff08<\\uff1c]+|[\\u3011\\]\\uff3d)\\uff09>\\uff1e]+$", "").trim();
+        String src = cleanNameTag(source.trim()).replaceAll("^[\\u3010\\[\\uff3b(\\uff08<\\uff1c]+|[\\u3011\\]\\uff3d)\\uff09>\\uff1e]+$", "").trim();
         if (src.isEmpty() || src.length() > 10 || !TranslatorConfig.hasCjk(src)) return;
         for (int i = 0; i < src.length(); i++) {
             if ("\u3001\u3002\uff01\uff1f!?\u300c\u300d\u300e\u300f\u2026".indexOf(src.charAt(i)) >= 0) return;
@@ -86,6 +86,17 @@ public final class TextTranslator implements Closeable {
         if (!LEARNABLE_NAME.matcher(en).matches()) return;
         if (globalNames.containsKey(src) || gameNames.containsKey(src)) return;
         learnedNames.put(src, en);
+    }
+
+    // A name tag in angle brackets as OCR sometimes reads it: "<国王>" -> "く国王》" (the opening bracket as the
+    // kana く, the closing one as 》 or 〉). The model then reads く as part of the name ("Kuni no Miko").
+    private static final Pattern NAME_TAG =
+        Pattern.compile("^[\u304f<\uff1c\u3008\u300a]\\s*([^\\s<>\uff1c\uff1e\u3008\u3009\u300a\u300b\u3001\u3002]{1,10}?)\\s*[>\uff1e\u3009\u300b]$");
+
+    /** "く国王》", "《国王》", "〈国王〉" -> "＜国王＞". */
+    static String cleanNameTag(String s) {
+        java.util.regex.Matcher m = NAME_TAG.matcher(s);
+        return m.matches() ? "\uff1c" + m.group(1) + "\uff1e" : s;
     }
 
     /** The user's own English for a block that is exactly one of their name-list entries. */
@@ -174,7 +185,7 @@ public final class TextTranslator implements Closeable {
 
     public String translate(String text) throws Exception {
         if (text == null) return "";
-        String trimmed = text.trim();
+        String trimmed = cleanNameTag(text.trim());
         if (trimmed.isEmpty()) return "";
 
         reloadReplacementsIfNeeded();
