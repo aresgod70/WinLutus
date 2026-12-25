@@ -237,12 +237,17 @@ public final class MeikiOcrEngine implements Closeable {
             else if (CLOSE_BRACKETS.indexOf(c.s.charAt(0)) >= 0) closes++;
         }
         int depth = Math.max(0, closes - opens);
+        // A dialogue row ending a sentence ("…なのよ♪また今度お話聞かせてね！") can have a wide gap where a
+        // symbol the recognizer dropped (♪, ♥) sat. Menu items in a row are short and don't end in 。！？.
+        String lastS = chars.get(chars.size() - 1).s;
+        boolean endsSentence = lastS.length() == 1 && "\u3002\uff01\uff1f!?".indexOf(lastS.charAt(0)) >= 0;
         for (int i = 0; i < chars.size(); i++) {
             CharCand c = chars.get(i);
             if (!cur.isEmpty()) {
                 CharCand prev = cur.get(cur.size() - 1);
                 boolean afterPunct = prev.s.length() == 1 && NO_SPLIT_AFTER.indexOf(prev.s.charAt(0)) >= 0;
-                if (c.lo - prev.hi > minGap && depth <= 0 && !afterPunct) {
+                boolean insideSentence = endsSentence && cur.size() >= 8 && chars.size() - i >= 3;
+                if (c.lo - prev.hi > minGap && depth <= 0 && !afterPunct && !insideSentence) {
                     out.add(cur);
                     cur = new ArrayList<>();
                 }
@@ -257,7 +262,7 @@ public final class MeikiOcrEngine implements Closeable {
         return out;
     }
 
-    private static final String NO_SPLIT_AFTER = "\uff01\uff1f!?\u3002\u3001\u2026\u300d\u300f\uff09)";
+    private static final String NO_SPLIT_AFTER = "\uff01\uff1f!?\u3002\u3001\u2026\u300d\u300f\uff09)\u266a\u2665\u2661\u2606\u2605";
     private static final String OPEN_BRACKETS = "\u300c\u300e\uff08(\u3010";
     private static final String CLOSE_BRACKETS = "\u300d\u300f\uff09)\u3011";
 
