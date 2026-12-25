@@ -90,6 +90,13 @@ final class MenuGlossary {
         "引継", "Carry Over", "引継ぎ", "Carry Over", "引き継ぎ", "Carry Over", "初期", "Reset",
         "セリフ", "Dialogue", "セリフver", "Dialogue Ver.", "マイルド", "Mild", "陰毛", "Pubic Hair",
         "ループ音", "Loop Sound", "Hループ音", "H Loop Sound",
+        // Status screens and outfits
+        "身体", "Body", "主人公", "Protagonist", "名前", "Name", "日数", "Days", "経過日数", "Days Passed",
+        "体力", "Stamina", "好感度", "Affection", "感度", "Sensitivity", "淫乱度", "Lewdness", "露出度", "Exposure",
+        "性欲", "Lust", "承認欲求", "Need for Approval", "フォロワー", "Followers",
+        "プレイ時間", "Play Time", "現在地", "Location", "場所", "Location", "時間", "Time",
+        "裸", "Naked", "全裸", "Naked", "私服", "Casual Clothes", "制服", "Uniform", "学生服", "School Uniform",
+        "水着", "Swimsuit", "下着", "Underwear", "服装", "Outfit", "着替え", "Change Clothes", "衣装", "Costume",
     };
 
     private static final Map<String, String> MAP = new HashMap<>();
@@ -106,7 +113,23 @@ final class MenuGlossary {
             return null;
         }
         String s = normalize(text);
-        if (s.isEmpty() || s.length() > 16) return null;
+        if (s.isEmpty() || s.length() > 24) return null;
+        String word = word(s);
+        if (word != null) return word;
+        // "<menu word>：<number>" (status lines such as 所持金：10000)
+        java.util.regex.Matcher m = LABEL_VALUE.matcher(s);
+        if (m.matches()) {
+            String label = word(m.group(1));
+            if (label != null) return label + ": " + m.group(2);
+        }
+        return null;
+    }
+
+    private static final java.util.regex.Pattern LABEL_VALUE = java.util.regex.Pattern.compile(
+            "(.+?)[\uff1a:]([0-9\uff10-\uff19][0-9\uff10-\uff19,\uff0c./\uff0f%\uff05+:\uff1a\\-]*)");
+
+    private static String word(String s) {
+        if (s.length() > 16) return null;
         String hit = MAP.get(s);
         if (hit != null) return hit;
         // "<menu word>(の)設定" / "<menu word>音量" / "<menu word>モード"
