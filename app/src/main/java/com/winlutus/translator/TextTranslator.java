@@ -88,6 +88,16 @@ public final class TextTranslator implements Closeable {
         learnedNames.put(src, en);
     }
 
+    /** The user's own English for a block that is exactly one of their name-list entries. */
+    private synchronized String userListEntry(String text) {
+        String key = MenuGlossary.normalize(text);
+        String v = gameNames.get(key);
+        if (v == null) v = globalNames.get(key);
+        if (v == null) v = gameNames.get(text);
+        if (v == null) v = globalNames.get(text);
+        return v;
+    }
+
     private synchronized java.util.LinkedHashMap<String, String> allNames() {
         java.util.LinkedHashMap<String, String> all = new java.util.LinkedHashMap<>(learnedNames);
         all.putAll(globalNames);
@@ -168,6 +178,13 @@ public final class TextTranslator implements Closeable {
         if (trimmed.isEmpty()) return "";
 
         reloadReplacementsIfNeeded();
+
+        // A whole block that is a name-list entry or a common menu word gets fixed text: models turn lone
+        // menu words into sentences ("アダルト設定" -> "I'm an adult.").
+        String fixed = userListEntry(trimmed);
+        if (fixed == null) fixed = MenuGlossary.lookup(trimmed, config.sourceLang, config.targetLang);
+        if (fixed != null) return applyReplacements(fixed);
+
         String promptTag = TranslatorConfig.combinePrompts(config.customPrompt, gamePrompt);
         String cacheKey = config.backend + "|" + config.sourceLang + "|" + config.targetLang + "|" + promptTag.hashCode() + "|" + replacementsStamp + "|" + trimmed;
         String cached = cache.get(cacheKey);
