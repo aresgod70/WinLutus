@@ -394,12 +394,11 @@ public final class TextTranslator implements Closeable {
         }
         // Recent lines as context made the small translation models drop names and answer in Japanese.
         List<String[]> history = plain ? null : snapshotContextFor(text);
+        // LFM2 gets the line as-is: writing English names into the source also hit parts of other
+        // words (a one-kanji name inside a title), and the retrained model knows names; the name
+        // lists are still applied to its English by NameFixer.
         String source = text;
         String prefill = "";
-        if (spec == MnnLlmModels.LFM2_350M_ENJP) {
-            // Too small to follow a name list: put the names into the source line itself.
-            for (java.util.Map.Entry<String, String> e : hits.entrySet()) source = source.replace(e.getKey(), e.getValue());
-        }
         String userPrompt = MnnLlmModels.buildUserPrompt(spec, config.sourceLang, config.targetLang, source, history,
             plain ? null : hits, prefill);
         int maxTokens = Math.min(256, 48 + 4 * text.length());
