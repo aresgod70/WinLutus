@@ -54,6 +54,19 @@ unless defined?(rgss_main)
       empty? ? [] : lines
     end unless method_defined?(:to_a)
   end
+
+  # Ruby 1.8 Object#id (= object_id; false 0, true 2, nil 4). Scripts compare
+  # "flag.id == animation.id" where flag may be false or nil.
+  class Object
+    def id
+      case self
+      when false then 0
+      when true then 2
+      when nil then 4
+      else object_id
+      end
+    end unless method_defined?(:id)
+  end
 end
 
 # Ruby 1.8 Thread.critical / Thread.critical=: stop other threads from being
