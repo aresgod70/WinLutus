@@ -77,6 +77,19 @@ final class MenuGlossary {
         // Visual novel controls
         "ログ", "Log", "バックログ", "Backlog", "履歴", "History", "早送り", "Fast Forward",
         "画面", "Screen", "再生", "Play", "停止", "Stop",
+        // More settings and system words
+        "全般", "General", "全般設定", "General Settings", "詳細", "Details", "詳細設定", "Advanced Settings",
+        "その他", "Other", "文章表示", "Text Display", "フォント", "Font",
+        "文字スピード", "Text Speed", "テキストスピード", "Text Speed", "メッセージスピード", "Message Speed",
+        "メッセージウィンドウ", "Message Window", "不透明度", "Opacity", "透明度", "Transparency",
+        "メッセージウィンドウ不透明度", "Message Window Opacity", "ウインドウ", "Window", "ウインドウモード", "Windowed Mode",
+        "未読文章も早送りする", "Fast-Forward Unread Text",
+        "セーブ/ロード", "Save/Load", "ロード/セーブ", "Load/Save", "セーブスロット", "Save Slot", "スロット", "Slot",
+        "タイトル画面", "Title Screen", "タイトル画面に戻る", "Return to Title", "タイトル画面へ戻る", "Return to Title",
+        "ゲームを終了する", "Quit Game", "ゲームを終了", "Quit Game",
+        "引継", "Carry Over", "引継ぎ", "Carry Over", "引き継ぎ", "Carry Over", "初期", "Reset",
+        "セリフ", "Dialogue", "セリフver", "Dialogue Ver.", "マイルド", "Mild", "陰毛", "Pubic Hair",
+        "ループ音", "Loop Sound", "Hループ音", "H Loop Sound",
     };
 
     private static final Map<String, String> MAP = new HashMap<>();
@@ -96,8 +109,8 @@ final class MenuGlossary {
         if (s.isEmpty() || s.length() > 16) return null;
         String hit = MAP.get(s);
         if (hit != null) return hit;
-        // "<menu word>設定" / "<menu word>音量" / "<menu word>モード"
-        String[][] suffixes = {{"設定", " Settings"}, {"音量", " Volume"}, {"モード", " Mode"}};
+        // "<menu word>(の)設定" / "<menu word>音量" / "<menu word>モード"
+        String[][] suffixes = {{"の設定", " Settings"}, {"設定", " Settings"}, {"音量", " Volume"}, {"モード", " Mode"}};
         for (String[] suf : suffixes) {
             if (s.length() > suf[0].length() && s.endsWith(suf[0])) {
                 String head = MAP.get(s.substring(0, s.length() - suf[0].length()));
@@ -113,9 +126,9 @@ final class MenuGlossary {
         int a = 0, b = s.length();
         while (a < b && (EDGE_MARKS.indexOf(s.charAt(a)) >= 0 || Character.isWhitespace(s.charAt(a)))) a++;
         while (b > a && (EDGE_MARKS.indexOf(s.charAt(b - 1)) >= 0 || Character.isWhitespace(s.charAt(b - 1))
-                || s.charAt(b - 1) == '\uff1a' || s.charAt(b - 1) == ':')) b--;
+                || s.charAt(b - 1) == '\uff1a' || s.charAt(b - 1) == ':' || s.charAt(b - 1) == '\u3002')) b--;
         s = s.substring(a, b);
         // OCR reads ？ as ? and drops spaces; keep lookups stable.
-        return s.replace('?', '\uff1f').replace('!', '\uff01').replace(" ", "");
+        return s.replace('?', '\uff1f').replace('!', '\uff01').replace('\uff0f', '/').replace(" ", "");
     }
 }
