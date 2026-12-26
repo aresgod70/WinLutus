@@ -268,6 +268,18 @@
     }
 
     class Buffer extends Uint8Array {
+        // old Node code still writes new Buffer(text, "base64") and new
+        // Buffer([1, 2]); a plain Uint8Array would make an empty buffer of the text
+        constructor(value, encodingOrOffset, length) {
+            if (typeof value === "string") {
+                var bytes = Buffer.from(value, encodingOrOffset);
+                super(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+            }
+            else if (value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer)) {
+                super(value, encodingOrOffset || 0, length === undefined ? value.byteLength - (encodingOrOffset || 0) : length);
+            }
+            else super(value === undefined ? 0 : value);
+        }
         static from(value, encoding) {
             if (typeof value === "string") {
                 if (encoding === "base64") return Buffer._wrap(base64ToBytes(value));
