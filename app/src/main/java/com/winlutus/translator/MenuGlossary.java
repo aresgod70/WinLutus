@@ -62,7 +62,7 @@ final class MenuGlossary {
         "スキル", "Skills", "魔法", "Magic", "まほう", "Magic", "特技", "Skills", "逃げる", "Escape", "にげる", "Escape",
         "オートバトル", "Auto Battle", "作戦", "Tactics",
         // Main menu / status
-        "メニュー", "Menu", "ステータス", "Status", "アイテム", "Items", "どうぐ", "Items", "道具", "Items",
+        "メニュー", "Menu", "メニューム", "Menu", "ステータス", "Status", "アイテム", "Items", "どうぐ", "Items", "道具", "Items",
         "装備", "Equip", "そうび", "Equip", "並び替え", "Formation", "並べ替え", "Formation", "隊列", "Formation",
         "大事なもの", "Key Items", "だいじなもの", "Key Items", "武器", "Weapons", "防具", "Armor",
         "盾", "Shield", "頭", "Head", "体", "Body", "装飾品", "Accessory", "アクセサリー", "Accessory",
@@ -156,8 +156,17 @@ final class MenuGlossary {
         return sameKana(s).replace('?', '\uff1f').replace('!', '\uff01').replace('\uff0f', '/').replace(" ", "");
     }
 
-    /** Katakana ヘ/ベ/ペ look the same as hiragana へ/べ/ぺ; OCR mixes them up. */
+    /**
+     * Katakana ヘ/ベ/ペ look the same as hiragana へ/べ/ぺ; OCR mixes them up. Small ァィゥェォ are folded to
+     * full size too: games spell クィック/クイック and ウィンドウ/ウインドウ both ways, and OCR misreads the size.
+     */
     private static String sameKana(String s) {
-        return s.replace('\u30d8', '\u3078').replace('\u30d9', '\u3079').replace('\u30da', '\u307a');
+        s = s.replace('\u30d8', '\u3078').replace('\u30d9', '\u3079').replace('\u30da', '\u307a');
+        StringBuilder b = new StringBuilder(s);
+        for (int i = 0; i < b.length(); i++) {
+            char c = b.charAt(i);
+            if (c == '\u30a1' || c == '\u30a3' || c == '\u30a5' || c == '\u30a7' || c == '\u30a9') b.setCharAt(i, (char) (c + 1));
+        }
+        return b.toString();
     }
 }
