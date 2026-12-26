@@ -1033,6 +1033,28 @@
         return text;
     }
 
+    // A file the page asked for a moment ago can still be on its way through the game server. On Windows
+    // NW.js the open file survives an unlink, so games delete a cache file right after starting to load it
+    // ("clear cache" at scene start). Such a delete hides the file at once and removes it a little later.
+    var UNLINK_GRACE_MS = 5000;
+    var recentLoads = Object.create(null);
+    var pendingUnlinks = Object.create(null);
+
+    function noteGameLoad(url) {
+        try {
+            var u = new URL(String(url), location.href);
+            if (u.host !== location.host) return;
+            recentLoads[path.resolve(decodeURIComponent(u.pathname))] = Date.now();
+        }
+        catch (e) {}
+    }
+
+    function cancelPendingUnlink(file) {
+        if (!pendingUnlinks[file]) return;
+        clearTimeout(pendingUnlinks[file]);
+        delete pendingUnlinks[file];
+    }
+
     var nextFd = 10;
     var openFds = Object.create(null);
 
@@ -1041,6 +1063,16 @@
 
         existsSync: function (p) {
             var file = toPath(p);
+            if (pendingUnlinks[file]) return false;
+            // "is the cached image there? then load it" (the load may be queued until after a cache clear)
+            if (fs._exists(file)) {
+                recentLoads[file] = Date.now();
+                return true;
+            }
+            return false;
+        },
+
+        _exists: function (file) {
             if (file === "/") return getStatRaw("/") != null;
             var now = Date.now();
             var sc = statCache[file];
@@ -1054,7 +1086,7 @@
         },
 
         statSync: function (p, options) {
-            var info = getStatRaw(toPath(p));
+            var info = pendingUnlinks[toPath(p)] ? null : getStatRaw(toPath(p));
             if (info == null) {
                 if (options && options.throwIfNoEntry === false) return undefined;
                 throw fsError("ENOENT", "stat", p);
@@ -1069,6 +1101,7 @@
         readFileSync: function (p, options) {
             var encoding = encodingOf(options);
             var file = toPath(p);
+            if (pendingUnlinks[file]) throw fsError("ENOENT", "open", p);
             if (encoding === "utf8" || encoding === "utf-8") {
                 var text = readTextCached(file);
                 if (text == null) throw fsError("ENOENT", "open", p);
@@ -1093,6 +1126,11 @@
             var file = toPath(p), ok;
             var encoding = encodingOf(options);
             if (options && options.flag && options.flag.charAt(0) === "a") append = true;
+            if (pendingUnlinks[file]) {
+                // the old file is gone for the game: a write starts a new one
+                cancelPendingUnlink(file);
+                append = false;
+            }
             if (typeof data === "string") {
                 ok = encoding === "base64" ? bridge.writeBase64(file, data, append) : bridge.writeText(file, data, append);
             }
@@ -1118,7 +1156,7 @@
             var dir = toPath(p);
             var de = getDirEntry(dir);
             if (de.names == null) throw fsError("ENOENT", "scandir", p);
-            var names = de.names.slice();
+            var names = de.names.filter(function (name) { return !pendingUnlinks[path.join(dir, name)]; });
             if (options && options.withFileTypes) {
                 return names.map(function (name) {
                     var stats = fs.statSync(path.join(dir, name));
@@ -1129,7 +1167,19 @@
         },
 
         unlinkSync: function (p) {
-            var ok = bridge.unlink(toPath(p));
+            var file = toPath(p);
+            if (pendingUnlinks[file]) throw fsError("ENOENT", "unlink", p);
+            var loaded = recentLoads[file];
+            if (loaded && Date.now() - loaded < UNLINK_GRACE_MS && getStatRaw(file) != null) {
+                pendingUnlinks[file] = setTimeout(function () {
+                    delete pendingUnlinks[file];
+                    bridge.unlink(file);
+                    invalidateFsCache();
+                }, UNLINK_GRACE_MS);
+                invalidateFsCache();
+                return;
+            }
+            var ok = bridge.unlink(file);
             invalidateFsCache();
             if (!ok) throw fsError("ENOENT", "unlink", p);
         },
@@ -1154,6 +1204,7 @@
         },
 
         renameSync: function (from, to) {
+            cancelPendingUnlink(toPath(to));
             var ok = bridge.rename(toPath(from), toPath(to));
             invalidateFsCache();
             if (!ok) throw fsError("ENOENT", "rename", from);
@@ -2676,7 +2727,10 @@
         var realOpen = proto.open, realSend = proto.send, realHeader = proto.setRequestHeader;
         proto.open = function (method, url, async) {
             this.__winlatorScheme = null;
-            if (!isSchemeUrl(url)) return realOpen.apply(this, arguments);
+            if (!isSchemeUrl(url)) {
+                noteGameLoad(url);
+                return realOpen.apply(this, arguments);
+            }
             var args = Array.prototype.slice.call(arguments);
             var scheme = schemeOf(url);
             if (async === false || !schemeRouting.handlers[scheme] || schemeRouting.page[scheme]) {
@@ -2788,7 +2842,11 @@
             configurable: true, enumerable: desc.enumerable, get: desc.get,
             set: function (value) {
                 if (isSchemeUrl(value)) routeElementSrc(this, String(value), desc.set);
-                else { this.__winlatorSrcToken = (this.__winlatorSrcToken || 0) + 1; desc.set.call(this, value); }
+                else {
+                    this.__winlatorSrcToken = (this.__winlatorSrcToken || 0) + 1;
+                    noteGameLoad(value);
+                    desc.set.call(this, value);
+                }
             }
         });
     });
