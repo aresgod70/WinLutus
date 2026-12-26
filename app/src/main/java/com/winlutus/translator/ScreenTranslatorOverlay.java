@@ -162,6 +162,41 @@ public final class ScreenTranslatorOverlay {
         }
     };
 
+    /** Live-mode decisions, written next to the app log when "save logs to file" is on */
+    private static volatile java.io.PrintStream traceOut;
+    private volatile long busySinceMs;
+    private volatile long lastBusyTraceMs;
+    private static volatile boolean traceChecked;
+
+    private void trace(String line) {
+        if (!traceChecked) {
+            traceChecked = true;
+            try {
+                android.content.SharedPreferences prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(activity);
+                if (prefs.getBoolean("save_logs_to_file", false)) {
+                    java.io.File log = new java.io.File(prefs.getString("log_file", com.winlator.widget.LogView.getLogFile().getPath()));
+                    java.io.File out = new java.io.File(log.getParentFile(), "translator_log.txt");
+                    traceOut = new java.io.PrintStream(new java.io.FileOutputStream(out), true, "UTF-8");
+                }
+            }
+            catch (Throwable t) {
+                traceOut = null;
+            }
+        }
+        java.io.PrintStream out = traceOut;
+        if (out == null) return;
+        String time = new java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.ENGLISH).format(new java.util.Date());
+        synchronized (ScreenTranslatorOverlay.class) {
+            out.println(time + "  " + line);
+        }
+    }
+
+    private static String clip(String s) {
+        if (s == null) return "null";
+        s = s.replace('\n', ' ');
+        return s.length() > 40 ? s.substring(0, 40) + "…" : s;
+    }
+
     private ScreenTranslatorOverlay(Activity activity, View captureTarget, String gameKey) {
         this.activity = activity;
         this.captureTarget = captureTarget;
@@ -903,7 +938,15 @@ public final class ScreenTranslatorOverlay {
 
     private void runPass(boolean checkFrameDiff) {
         if (released || captureTarget == null) return;
-        if (!busy.compareAndSet(false, true)) return;
+        if (!busy.compareAndSet(false, true)) {
+            long now = System.currentTimeMillis();
+            if (!checkFrameDiff || now - lastBusyTraceMs > 3000) {
+                lastBusyTraceMs = now;
+                trace("pass skipped: still busy since " + (now - busySinceMs) + " ms (manual=" + !checkFrameDiff + ")");
+            }
+            return;
+        }
+        busySinceMs = System.currentTimeMillis();
 
         final int viewW = captureTarget.getWidth();
         final int viewH = captureTarget.getHeight();
@@ -1002,6 +1045,10 @@ public final class ScreenTranslatorOverlay {
                 long[] changedOut = new long[1];
                 float diff = maxBlockMeanAbsDiffMasked(lastPeekLuma, cur, noisyPeekMask, thresh, changedOut);
                 long now = System.currentTimeMillis();
+                if (diff >= 0.5f || peekPendingSettle) {
+                    trace(String.format(java.util.Locale.ENGLISH, "peek diff=%.2f thresh=%.1f boxes=%b settle=%b quiet=%d noisy=%x changed=%x",
+                        diff, thresh, canvasView.hasBoxes(), peekPendingSettle, peekQuietCount, noisyPeekMask, changedOut[0]));
+                }
                 if (diff >= thresh) {
                     pendingPeekChangeMask |= changedOut[0];
                     // Cap settle wait so continuously pulsing menu cursors / animations still translate!
@@ -1158,6 +1205,10 @@ public final class ScreenTranslatorOverlay {
                         float diffThresh = pendingSettle ? BLOCK_SETTLE_THRESHOLD : BLOCK_DIFF_THRESHOLD;
                         long[] changedOut = new long[1];
                         float maxBlockDiff = maxBlockMeanAbsDiffMasked(lastLuma, curLuma, noisySurfaceMask, diffThresh, changedOut);
+                        if (maxBlockDiff >= 0.5f || pendingSettle) {
+                            trace(String.format(java.util.Locale.ENGLISH, "frame diff=%.2f thresh=%.1f settle=%b quiet=%d noisy=%x changed=%x",
+                                maxBlockDiff, diffThresh, pendingSettle, settleQuietCount, noisySurfaceMask, changedOut[0]));
+                        }
                         if (maxBlockDiff < diffThresh) {
                             if (!pendingSettle) return; // unchanged screen, skip OCR
                             settleQuietCount++;
@@ -1199,6 +1250,11 @@ public final class ScreenTranslatorOverlay {
                 final float scaleY = (float) viewH / fullFrame.getHeight();
                 List<MeikiOcrEngine.TextBlock> blocks = runOcr(targetBmp, cfg);
                 blocks = filterBlocksForLanguage(blocks, cfg.sourceLang, offsetX, offsetY, scaleX, scaleY, viewOffX, viewOffY);
+                {
+                    StringBuilder sb = new StringBuilder("ocr checkDiff=" + checkFrameDiff + " blocks=" + blocks.size());
+                    for (MeikiOcrEngine.TextBlock tb : blocks) sb.append(" | ").append(clip(tb.text));
+                    trace(sb.toString());
+                }
                 if (blocks.isEmpty()) {
                     emptyLiveStreak = 0;
                     noisyPeekMask = 0L;
@@ -1253,6 +1309,7 @@ public final class ScreenTranslatorOverlay {
                 // If every box matched an already-rendered box in Live mode, keep overlay completely static
                 // and mask ONLY the specific 8x6 block(s) that triggered this no-op check (e.g. bouncing
                 // continue arrow, pulsing menu cursor, or idle background animation).
+                if (liveMode) trace("reused " + reusedCount + "/" + blockCount + " shown=" + lastRenderedBoxes.size() + " hasBoxes=" + canvasView.hasBoxes());
                 if (liveMode && reusedCount == blockCount && blockCount == lastRenderedBoxes.size() && canvasView.hasBoxes()) {
                     // Never mask the blocks under the text itself: text that fades in finishes drawing
                     // after it was read, and with its blocks masked the next page written in the same
@@ -1298,13 +1355,17 @@ public final class ScreenTranslatorOverlay {
                             continue;
                         }
                         String tr;
+                        long trStart = System.currentTimeMillis();
+                        trace("translating: " + clip(b.text));
                         try {
                             tr = translator.translate(b.text);
                         }
                         catch (Exception e) {
                             Log.w(TAG, "Translate failed: " + e.getMessage());
+                            trace("translate failed: " + clip(b.text) + ": " + e);
                             tr = b.text;
                         }
+                        trace("translated in " + (System.currentTimeMillis() - trStart) + " ms: " + clip(b.text) + " -> " + clip(tr));
                         if (!tr.equals(b.text)) {
                             recordTranslation(b.text, tr);
                             if (header[i]) translator.learnSpeakerName(b.text, tr);
@@ -1321,6 +1382,7 @@ public final class ScreenTranslatorOverlay {
             }
             catch (Throwable t) {
                 Log.e(TAG, "OCR/translate pass failed", t);
+                trace("pass failed: " + t);
                 if (!checkFrameDiff) {
                     ui.post(() -> Toast.makeText(activity, "Translate error: " + t.getMessage(), Toast.LENGTH_SHORT).show());
                 }
