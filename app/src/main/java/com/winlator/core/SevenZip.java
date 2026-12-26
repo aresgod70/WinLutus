@@ -21,7 +21,7 @@ public final class SevenZip {
 
     private static final String[] ARCHIVE_EXTENSIONS = {
         "7z", "zip", "rar", "tar", "gz", "tgz", "bz2", "tbz", "tbz2", "xz", "txz", "zst", "tzst",
-        "lzma", "lzh", "lha", "cab", "iso", "wim", "arj", "cpio", "z", "001"
+        "lzma", "lzh", "lha", "cab", "iso", "mdf", "wim", "arj", "cpio", "z", "001"
     };
 
     public interface ProgressListener {
@@ -146,6 +146,47 @@ public final class SevenZip {
     /** Extracts everything into outDir, overwriting existing files. */
     public static Result extract(Context context, File archive, File outDir, String password,
                                  boolean skipDuplicateRoot, Task task, ProgressListener listener) {
+        if (archive.getName().toLowerCase(Locale.ENGLISH).endsWith(".mdf")) {
+            try {
+                if (!RawDiscImage.isPlain(archive)) return extractRawImage(context, archive, outDir, task, listener);
+            }
+            catch (IOException e) {
+                return failure(e.toString(), task);
+            }
+        }
+        return extractArchive(context, archive, outDir, password, skipDuplicateRoot, task, listener);
+    }
+
+    /** CD image with raw sectors: its data track goes through a temporary ISO in the cache folder. */
+    private static Result extractRawImage(Context context, File image, File outDir, Task task, ProgressListener listener) {
+        File iso = null;
+        try {
+            if (context.getCacheDir().getUsableSpace() < image.length()) return failure("No space left for a temporary copy", task);
+            iso = File.createTempFile("disc-image-", ".iso", context.getCacheDir());
+            boolean converted = RawDiscImage.convert(image, iso, (percent) -> {
+                if (listener != null) listener.onProgress(percent * 3 / 10);
+                return task == null || !task.isCanceled();
+            });
+            if (!converted) return failure("No data track in this image (audio CD?)", task);
+            return extractArchive(context, iso, outDir, null, false, task,
+                listener != null ? (percent) -> listener.onProgress(30 + percent * 7 / 10) : null);
+        }
+        catch (IOException e) {
+            return failure(e.toString(), task);
+        }
+        finally {
+            if (iso != null) iso.delete();
+        }
+    }
+
+    private static Result failure(String message, Task task) {
+        ArrayList<String> messages = new ArrayList<>();
+        messages.add(message);
+        return new Result(-1, task != null && task.isCanceled(), messages);
+    }
+
+    private static Result extractArchive(Context context, File archive, File outDir, String password,
+                                         boolean skipDuplicateRoot, Task task, ProgressListener listener) {
         ArrayList<String> args = new ArrayList<>();
         args.add("x");
         args.add(archive.getAbsolutePath());
