@@ -7,9 +7,12 @@ import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -17,15 +20,38 @@ import java.util.concurrent.TimeUnit;
  * can be fixed and used for training later. Only when the OpenAI-compatible URL points at a LAN or
  * local address (never a cloud API), in the background, and paused for a minute when the server
  * does not answer.
+ *
+ * Live mode reads typewriter text whenever the game pauses (after 、 or 。), so the same line arrives cut
+ * off first ("「いやいや、") and whole later. Each line is held for a few seconds and dropped when a longer
+ * line starting with it comes in, so only the finished line reaches the server.
  */
 final class LineLogger {
     private static final long RETRY_MS = 60_000;
-    private static final ThreadPoolExecutor EXECUTOR = new ThreadPoolExecutor(
-        1, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(64), r -> {
-            Thread t = new Thread(r, "translator-line-log");
-            t.setDaemon(true);
-            return t;
-        }, new ThreadPoolExecutor.DiscardPolicy());
+    private static final long HOLD_MS = 8_000;
+    private static final int MAX_PENDING = 32;
+    private static final int RECENT = 32;
+    private static final ScheduledThreadPoolExecutor EXECUTOR = new ScheduledThreadPoolExecutor(1, r -> {
+        Thread t = new Thread(r, "translator-line-log");
+        t.setDaemon(true);
+        return t;
+    });
+    static {
+        EXECUTOR.setRemoveOnCancelPolicy(true);
+    }
+
+    private static final class Pending {
+        final String src;
+        final String apiUrl;
+        final JSONObject body;
+        Pending(String src, String apiUrl, JSONObject body) {
+            this.src = src;
+            this.apiUrl = apiUrl;
+            this.body = body;
+        }
+    }
+
+    private static final List<Pending> PENDING = new ArrayList<>();
+    private static final ArrayDeque<String> SENT = new ArrayDeque<>();
     private static volatile long downUntil;
     private static volatile String checkedUrl;
     private static volatile String linesUrl;
@@ -47,7 +73,26 @@ final class LineLogger {
         catch (Exception e) {
             return;
         }
-        EXECUTOR.execute(() -> send(apiUrl, body));
+        final Pending p = new Pending(src, apiUrl, body);
+        synchronized (PENDING) {
+            // A cut-off copy of a line already held or sent: nothing new.
+            for (Pending q : PENDING) if (q.src.startsWith(src)) return;
+            for (String q : SENT) if (q.startsWith(src)) return;
+            // Earlier cut-off copies of this line: drop them.
+            for (Iterator<Pending> it = PENDING.iterator(); it.hasNext(); ) {
+                if (src.startsWith(it.next().src)) it.remove();
+            }
+            if (PENDING.size() >= MAX_PENDING) return;
+            PENDING.add(p);
+        }
+        EXECUTOR.schedule(() -> {
+            synchronized (PENDING) {
+                if (!PENDING.remove(p)) return;
+                SENT.addLast(p.src);
+                while (SENT.size() > RECENT) SENT.removeFirst();
+            }
+            if (System.currentTimeMillis() >= downUntil) send(p.apiUrl, p.body);
+        }, HOLD_MS, TimeUnit.MILLISECONDS);
     }
 
     private static void send(String apiUrl, JSONObject body) {
