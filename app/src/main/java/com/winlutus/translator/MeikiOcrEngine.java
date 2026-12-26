@@ -246,7 +246,9 @@ public final class MeikiOcrEngine implements Closeable {
             if (!cur.isEmpty()) {
                 CharCand prev = cur.get(cur.size() - 1);
                 boolean afterPunct = prev.s.length() == 1 && NO_SPLIT_AFTER.indexOf(prev.s.charAt(0)) >= 0;
-                boolean insideSentence = endsSentence && cur.size() >= 8 && chars.size() - i >= 3;
+                // A full-width space after a cut-off sound ("こんなのっ　気持ちいい！") is a pause in speech.
+                boolean afterPause = prev.s.length() == 1 && PAUSE_END.indexOf(prev.s.charAt(0)) >= 0;
+                boolean insideSentence = endsSentence && chars.size() - i >= 3 && (cur.size() >= 8 || afterPause);
                 if (c.lo - prev.hi > minGap && depth <= 0 && !afterPunct && !insideSentence) {
                     out.add(cur);
                     cur = new ArrayList<>();
@@ -263,6 +265,7 @@ public final class MeikiOcrEngine implements Closeable {
     }
 
     private static final String NO_SPLIT_AFTER = "\uff01\uff1f!?\u3002\u3001\u2026\u300d\u300f\uff09)\u266a\u2665\u2661\u2606\u2605";
+    private static final String PAUSE_END = "\u3063\u30c3\u3041\u3043\u3045\u3047\u3049\u3083\u3085\u3087\u30a1\u30a3\u30a5\u30a7\u30a9\u30fc\uff5e\u301c";
     private static final String OPEN_BRACKETS = "\u300c\u300e\uff08(\u3010";
     private static final String CLOSE_BRACKETS = "\u300d\u300f\uff09)\u3011";
 
