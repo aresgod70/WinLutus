@@ -151,6 +151,8 @@ public final class ScreenTranslatorOverlay {
     private volatile long pendingPeekChangeMask = 0L;
     private List<TranslatedBox> lastRenderedBoxes = Collections.emptyList();
     private int emptyLiveStreak = 0;
+    /** Live passes in a row where a shown box was not read again (OCR misses a line now and then). */
+    private int missedBoxStreak = 0;
 
     private final Runnable liveTick = new Runnable() {
         @Override
@@ -1058,7 +1060,7 @@ public final class ScreenTranslatorOverlay {
                         peekQuietCount = 0;
                         peekSettleStartMs = 0L;
                         lastPeekLuma = null;
-                        captureWindowClean(window, winW, winH, false);
+                        captureWindowClean(window, winW, winH, false, true);
                         return;
                     }
                     // Only hide stale boxes early on a major visual change (>= 10f); subtle cursor/arrow
@@ -1098,7 +1100,7 @@ public final class ScreenTranslatorOverlay {
                 peekQuietCount = 0;
                 peekSettleStartMs = 0L;
                 lastPeekLuma = null;
-                captureWindowClean(window, winW, winH, false);
+                captureWindowClean(window, winW, winH, false, true);
             };
             try {
                 if (srcRect != null) PixelCopy.request(window, srcRect, peekBmp, onPeek, ui);
@@ -1113,11 +1115,15 @@ public final class ScreenTranslatorOverlay {
 
         lastPeekLuma = null;
         peekPendingSettle = false;
-        captureWindowClean(window, winW, winH, checkFrameDiff);
+        captureWindowClean(window, winW, winH, checkFrameDiff, false);
     }
 
-    private void captureWindowClean(Window window, int winW, int winH, boolean checkFrameDiff) {
-        if (!checkFrameDiff && canvasView.hasBoxes()) {
+    /**
+     * keepBoxes: a Live re-read after the screen settled. The boxes are only hidden for the copy, so an
+     * unchanged page does not lose its translation until the next one is ready.
+     */
+    private void captureWindowClean(Window window, int winW, int winH, boolean checkFrameDiff, boolean keepBoxes) {
+        if (!checkFrameDiff && !keepBoxes && canvasView.hasBoxes()) {
             canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
         }
         final float capScale = winW > OCR_MAX_CAPTURE_W ? ((float) OCR_MAX_CAPTURE_W / winW) : 1f;
@@ -1316,6 +1322,16 @@ public final class ScreenTranslatorOverlay {
                 // and mask ONLY the specific 8x6 block(s) that triggered this no-op check (e.g. bouncing
                 // continue arrow, pulsing menu cursor, or idle background animation).
                 if (liveMode) trace("reused " + reusedCount + "/" + blockCount + " shown=" + lastRenderedBoxes.size() + " hasBoxes=" + canvasView.hasBoxes());
+                // Every line read again matches a shown box, but a shown box was not read this time: keep it
+                // for one more pass. OCR misses a line now and then, and dropping it makes boxes blink.
+                boolean onlyMissed = liveMode && reusedCount == blockCount && blockCount > 0
+                    && blockCount < lastRenderedBoxes.size() && canvasView.hasBoxes();
+                if (onlyMissed && missedBoxStreak == 0) {
+                    missedBoxStreak = 1;
+                    trace("shown box not read again; kept for one more pass");
+                    return;
+                }
+                missedBoxStreak = 0;
                 if (liveMode && reusedCount == blockCount && blockCount == lastRenderedBoxes.size() && canvasView.hasBoxes()) {
                     // Never mask the blocks under the text itself: text that fades in finishes drawing
                     // after it was read, and with its blocks masked the next page written in the same
@@ -1334,9 +1350,12 @@ public final class ScreenTranslatorOverlay {
                 noisySurfaceMask = 0L;
                 pendingSurfaceChangeMask = 0L;
 
-                // Clear previous translated text before starting translation of the new frame
-                if (canvasView.hasBoxes()) {
-                    ui.post(() -> canvasView.setBoxes(Collections.emptyList(), 1f, 1f));
+                // Before translating the new lines, take down only the boxes that are gone: lines that are
+                // still on screen keep their translation instead of blinking off until the pass ends.
+                if (canvasView.hasBoxes() || reusedCount > 0) {
+                    List<TranslatedBox> keep = new ArrayList<>(reusedCount);
+                    for (TranslatedBox tb : reused) if (tb != null && !keep.contains(tb)) keep.add(tb);
+                    ui.post(() -> canvasView.setBoxes(keep, scaleX, scaleY, viewOffX, viewOffY));
                 }
 
                 // Speaker name headers go first and teach the translator their English name, so a line
