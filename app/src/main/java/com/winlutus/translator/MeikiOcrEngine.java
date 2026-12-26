@@ -240,7 +240,8 @@ public final class MeikiOcrEngine implements Closeable {
         // A dialogue row ending a sentence ("…なのよ♪また今度お話聞かせてね！") can have a wide gap where a
         // symbol the recognizer dropped (♪, ♥) sat. Menu items in a row are short and don't end in 。！？.
         String lastS = chars.get(chars.size() - 1).s;
-        boolean endsSentence = lastS.length() == 1 && "\u3002\uff01\uff1f!?".indexOf(lastS.charAt(0)) >= 0;
+        boolean endsSentence = lastS.length() == 1
+            && ("\u3002\uff01\uff1f!?\u2026".indexOf(lastS.charAt(0)) >= 0 || PAUSE_END.indexOf(lastS.charAt(0)) >= 0);
         for (int i = 0; i < chars.size(); i++) {
             CharCand c = chars.get(i);
             if (!cur.isEmpty()) {
@@ -492,6 +493,7 @@ public final class MeikiOcrEngine implements Closeable {
         Collections.sort(horiz, Comparator.comparingInt(a -> a.bounds.top));
         List<TextBlock> grouped = new ArrayList<>();
         List<Integer> groupLineCounts = new ArrayList<>();
+        List<Rect> lastLines = new ArrayList<>();
         for (TextBlock tb : horiz) {
             boolean merged = false;
             for (int i = grouped.size() - 1; i >= 0; i--) {
@@ -544,6 +546,7 @@ public final class MeikiOcrEngine implements Closeable {
                     );
                     grouped.set(i, new TextBlock(mergedRect, prev.text + tb.text, false));
                     groupLineCounts.set(i, lineCount + 1);
+                    lastLines.set(i, new Rect(tb.bounds));
                     merged = true;
                     break;
                 }
@@ -551,12 +554,54 @@ public final class MeikiOcrEngine implements Closeable {
             if (!merged) {
                 grouped.add(tb);
                 groupLineCounts.add(1);
+                lastLines.add(new Rect(tb.bounds));
             }
         }
+        joinRowPieces(grouped, groupLineCounts, lastLines);
         // Sort vertical lines right-to-left (Japanese tategaki reading order)
         Collections.sort(vert, (a, b) -> Integer.compare(b.bounds.right, a.bounds.right));
         grouped.addAll(vert);
         return grouped;
+    }
+
+    /**
+     * A paragraph's last row can come back in pieces ("こんなのっ" | "気持ちよすぎて…") when the splitter took a
+     * pause for a menu gap; the first piece joins the paragraph, the rest would be boxes of their own drawn
+     * over its translation. Pieces on that row, right of it and close by, belong to the paragraph.
+     */
+    static void joinRowPieces(List<TextBlock> grouped, List<Integer> counts, List<Rect> lastLines) {
+        for (int g = 0; g < grouped.size(); g++) {
+            if (counts.get(g) < 2) continue;
+            boolean changed = true;
+            while (changed) {
+                changed = false;
+                Rect last = lastLines.get(g);
+                int h = Math.max(8, last.height());
+                int best = -1;
+                for (int k = 0; k < grouped.size(); k++) {
+                    if (k == g || counts.get(k) != 1) continue;
+                    Rect b = grouped.get(k).bounds;
+                    int ov = Math.min(b.bottom, last.bottom) - Math.max(b.top, last.top);
+                    boolean sameRow = ov >= Math.min(b.height(), h) * 0.6f && b.height() <= h * 1.5f;
+                    boolean rightOf = b.left >= last.right - h / 2 && b.left - last.right <= h * 4;
+                    if (sameRow && rightOf && (best < 0 || b.left < grouped.get(best).bounds.left)) best = k;
+                }
+                if (best >= 0) {
+                    TextBlock gb = grouped.get(g), pb = grouped.get(best);
+                    Rect r = new Rect(gb.bounds);
+                    r.union(pb.bounds);
+                    grouped.set(g, new TextBlock(r, gb.text + pb.text, false));
+                    Rect nl = new Rect(last);
+                    nl.union(pb.bounds);
+                    lastLines.set(g, nl);
+                    grouped.remove(best);
+                    counts.remove(best);
+                    lastLines.remove(best);
+                    if (best < g) g--;
+                    changed = true;
+                }
+            }
+        }
     }
 
     private static boolean isShortMenuLabel(String text, int lineH, int boxW) {
