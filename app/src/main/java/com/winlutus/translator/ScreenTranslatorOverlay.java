@@ -972,6 +972,7 @@ public final class ScreenTranslatorOverlay {
             final int viewOffY = svLoc[1] - ovLoc[1];
             try {
                 PixelCopy.request(sv, frame, result -> {
+                    if (result != PixelCopy.SUCCESS) trace("surface copy failed: " + result);
                     if (result == PixelCopy.SUCCESS && !isBlankBitmap(frame)) {
                         processCapturedBitmap(frame, viewW, viewH, viewOffX, viewOffY, checkFrameDiff);
                     }
@@ -1153,15 +1154,20 @@ public final class ScreenTranslatorOverlay {
         else overlayRoot.post(doCopy);
     }
 
+    /**
+     * True when the copy holds nothing at all. A sparse grid is not enough: a black screen with one
+     * short line of text (prologues, chapter titles) slips between grid points, is taken for a failed
+     * copy, and the window fallback then captures no game picture. Every 4th row is read whole.
+     */
     private static boolean isBlankBitmap(Bitmap bmp) {
         int w = bmp.getWidth();
         int h = bmp.getHeight();
         if (w <= 0 || h <= 0) return true;
-        int stepX = Math.max(1, w / 16);
-        int stepY = Math.max(1, h / 16);
-        for (int y = stepY / 2; y < h; y += stepY) {
-            for (int x = stepX / 2; x < w; x += stepX) {
-                int p = bmp.getPixel(x, y);
+        int[] row = new int[w];
+        for (int y = 1; y < h; y += 4) {
+            bmp.getPixels(row, 0, w, 0, y, w, 1);
+            for (int x = 0; x < w; x++) {
+                int p = row[x];
                 if (((p >>> 16) & 0xff) > 4 || ((p >>> 8) & 0xff) > 4 || (p & 0xff) > 4) {
                     return false;
                 }
