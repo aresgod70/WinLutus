@@ -1254,10 +1254,14 @@ public final class ScreenTranslatorOverlay {
                 // and mask ONLY the specific 8x6 block(s) that triggered this no-op check (e.g. bouncing
                 // continue arrow, pulsing menu cursor, or idle background animation).
                 if (liveMode && reusedCount == blockCount && blockCount == lastRenderedBoxes.size() && canvasView.hasBoxes()) {
-                    long candPeek = noisyPeekMask | pendingPeekChangeMask;
+                    // Never mask the blocks under the text itself: text that fades in finishes drawing
+                    // after it was read, and with its blocks masked the next page written in the same
+                    // place (seen only faintly through our box) would never count as a change.
+                    long textBlocks = gridMaskOf(rects, offsetX, offsetY, targetBmp.getWidth(), targetBmp.getHeight());
+                    long candPeek = (noisyPeekMask | pendingPeekChangeMask) & ~textBlocks;
                     if (Long.bitCount(candPeek) <= 16) noisyPeekMask = candPeek;
                     pendingPeekChangeMask = 0L;
-                    long candSurf = noisySurfaceMask | pendingSurfaceChangeMask;
+                    long candSurf = (noisySurfaceMask | pendingSurfaceChangeMask) & ~textBlocks;
                     if (Long.bitCount(candSurf) <= 16) noisySurfaceMask = candSurf;
                     pendingSurfaceChangeMask = 0L;
                     return;
@@ -1541,6 +1545,25 @@ public final class ScreenTranslatorOverlay {
      * Same 8x6 local-block luma diff, but skips known animated noise blocks (ignoreMask) unless
      * they experience a major change (>= 18.0f), and records which blocks exceeded thresh.
      */
+    /** the 8x6 change-detection blocks that the given rects (in capture pixels) touch */
+    private static long gridMaskOf(Rect[] rects, int offX, int offY, int w, int h) {
+        if (w <= 0 || h <= 0) return 0L;
+        final int cols = 8;
+        final int rows = 6;
+        long mask = 0L;
+        for (Rect r : rects) {
+            if (r == null) continue;
+            int c0 = Math.max(0, Math.min(cols - 1, (r.left - offX) * cols / w));
+            int c1 = Math.max(0, Math.min(cols - 1, (r.right - 1 - offX) * cols / w));
+            int r0 = Math.max(0, Math.min(rows - 1, (r.top - offY) * rows / h));
+            int r1 = Math.max(0, Math.min(rows - 1, (r.bottom - 1 - offY) * rows / h));
+            for (int by = r0; by <= r1; by++) {
+                for (int bx = c0; bx <= c1; bx++) mask |= 1L << (by * cols + bx);
+            }
+        }
+        return mask;
+    }
+
     private static float maxBlockMeanAbsDiffMasked(byte[] a, byte[] b, long ignoreMask, float thresh, long[] outChangedMask) {
         if (a.length != b.length || a.length != DIFF_W * DIFF_H) return 255f;
         final int cols = 8;
