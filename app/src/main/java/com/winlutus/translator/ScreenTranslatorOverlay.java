@@ -68,6 +68,9 @@ public final class ScreenTranslatorOverlay {
     private static final int DIFF_H = 54;
     private static final float BLOCK_DIFF_THRESHOLD = 4.0f;
     private static final float BLOCK_SETTLE_THRESHOLD = 1.8f;
+    /** Block change that counts as text changing: through our 83%-opaque boxes (peek) and without them. */
+    private static final float PEEK_TEXT_CHANGE_THRESHOLD = 4.0f;
+    private static final float SURFACE_TEXT_CHANGE_THRESHOLD = 8.0f;
 
     public static final class TranslatedBox {
         final Rect rect;
@@ -153,6 +156,20 @@ public final class ScreenTranslatorOverlay {
     private int emptyLiveStreak = 0;
     /** Live passes in a row where a shown box was not read again (OCR misses a line now and then). */
     private int missedBoxStreak = 0;
+    /** Diff-grid blocks (8x6 over the read area) under the boxes on screen. */
+    private volatile long shownTextMask = 0L;
+
+    /**
+     * Without a tap or key press the translation stays up until the text under it changes: at least
+     * two blocks under the shown boxes changed strongly (a blinking "next" arrow is one block; an
+     * animation elsewhere is none). A one-block text needs a big change.
+     */
+    private boolean textAreaChanged(long strongMask, float diff) {
+        long text = shownTextMask;
+        if (text == 0L) return diff >= 10.0f;
+        int hit = Long.bitCount(strongMask & text);
+        return hit >= 2 || (hit == 1 && Long.bitCount(text) == 1 && diff >= 10.0f);
+    }
 
     private final Runnable liveTick = new Runnable() {
         @Override
@@ -1063,9 +1080,11 @@ public final class ScreenTranslatorOverlay {
                         captureWindowClean(window, winW, winH, false, true);
                         return;
                     }
-                    // Only hide stale boxes early on a major visual change (>= 10f); subtle cursor/arrow
-                    // animations stay steady until OCR confirms text actually changed.
-                    if (canvasView.hasBoxes() && diff >= 10.0f) {
+                    // Hide stale boxes early only when the text under them is changing; cursor/arrow and
+                    // background animations leave them up until OCR confirms the text changed.
+                    long[] strongOut = new long[1];
+                    maxBlockMeanAbsDiffMasked(lastPeekLuma, cur, noisyPeekMask, PEEK_TEXT_CHANGE_THRESHOLD, strongOut);
+                    if (canvasView.hasBoxes() && textAreaChanged(strongOut[0], diff)) {
                         canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
                         lastPeekLuma = null; // Re-baseline next tick without our boxes in the way
                     }
@@ -1230,6 +1249,14 @@ public final class ScreenTranslatorOverlay {
                             settleStartMs = 0L;
                         }
                         else {
+                            if (canvasView.hasBoxes()) {
+                                long[] strongOut = new long[1];
+                                maxBlockMeanAbsDiffMasked(lastLuma, curLuma, noisySurfaceMask, SURFACE_TEXT_CHANGE_THRESHOLD, strongOut);
+                                if (textAreaChanged(strongOut[0], maxBlockDiff)) {
+                                    trace("text under the boxes changed; boxes taken down");
+                                    ui.post(() -> canvasView.setBoxes(Collections.emptyList(), 1f, 1f));
+                                }
+                            }
                             lastLuma = curLuma;
                             pendingSurfaceChangeMask |= changedOut[0];
                             if (pendingSettle && (now - settleStartMs) >= MAX_SETTLE_WAIT_MS) {
@@ -1267,7 +1294,13 @@ public final class ScreenTranslatorOverlay {
                     for (MeikiOcrEngine.TextBlock tb : blocks) sb.append(" | ").append(clip(tb.text));
                     trace(sb.toString());
                 }
+                if (blocks.isEmpty() && liveMode && canvasView.hasBoxes() && missedBoxStreak == 0) {
+                    missedBoxStreak = 1;
+                    trace("no text read; boxes kept for one more pass");
+                    return;
+                }
                 if (blocks.isEmpty()) {
+                    missedBoxStreak = 0;
                     emptyLiveStreak = 0;
                     noisyPeekMask = 0L;
                     pendingPeekChangeMask = 0L;
@@ -1403,6 +1436,7 @@ public final class ScreenTranslatorOverlay {
                 List<TranslatedBox> out = new ArrayList<>(java.util.Arrays.asList(done));
 
                 lastRenderedBoxes = out;
+                shownTextMask = gridMaskOf(rects, offsetX, offsetY, targetBmp.getWidth(), targetBmp.getHeight());
                 ui.post(() -> canvasView.setBoxes(out, scaleX, scaleY, viewOffX, viewOffY));
             }
             catch (Throwable t) {
