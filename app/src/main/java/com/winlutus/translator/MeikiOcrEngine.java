@@ -182,7 +182,7 @@ public final class MeikiOcrEngine implements Closeable {
             Bitmap crop = Bitmap.createBitmap(bitmap, cl, ct, cr - cl, cb - ct);
             RecResult rec;
             try {
-                rec = recognizeCrop(crop, vertical);
+                rec = recognizeLong(crop, vertical, 2);
             }
             finally {
                 if (crop != bitmap) crop.recycle();
@@ -222,6 +222,16 @@ public final class MeikiOcrEngine implements Closeable {
         if (chars.size() < 4) {
             out.add(chars);
             return out;
+        }
+        // Prose: a row with 、 or 。 before its last character is sentence text, not a row of menu items.
+        // Its gaps are characters the recognizer dropped (生活 -> 生, 普段 -> 段), and a row wrapped mid-word
+        // ("…ゲームをし") doesn't end like a sentence either.
+        for (int i = 0; i < chars.size() - 1; i++) {
+            String t = chars.get(i).s;
+            if (t.length() == 1 && "\u3001\u3002\uff0c\uff0e".indexOf(t.charAt(0)) >= 0) {
+                out.add(chars);
+                return out;
+            }
         }
         float[] widths = new float[chars.size()];
         for (int i = 0; i < widths.length; i++) widths[i] = chars.get(i).hi - chars.get(i).lo;
@@ -295,7 +305,52 @@ public final class MeikiOcrEngine implements Closeable {
         final List<CharCand> chars;
         /** Canvas units along the reading axis -> crop pixels. */
         final float toCrop;
+        /** the recognizer gave (nearly) as many characters as it can output: some may be missing */
+        boolean capped;
         RecResult(List<CharCand> chars, float toCrop) { this.chars = chars; this.toCrop = toCrop; }
+    }
+
+    /**
+     * The recognizer outputs a fixed number of characters (48). A longer row (a full-width dialogue line
+     * of 50+ characters) loses its lowest-scoring ones, often complex kanji (生活 -> 生, 普段 -> 段).
+     * When the result is capped, read the row again as two halves overlapping by about a character,
+     * keeping from each half the characters whose middle is on its side of the cut.
+     */
+    private RecResult recognizeLong(Bitmap crop, boolean vertical, int depth) {
+        RecResult rec = recognizeCrop(crop, vertical);
+        int along = vertical ? crop.getHeight() : crop.getWidth();
+        int across = vertical ? crop.getWidth() : crop.getHeight();
+        if (!rec.capped || depth <= 0 || along < across * 8) return rec;
+
+        int mid = along / 2;
+        int overlap = Math.max(4, across);
+        int aEnd = Math.min(along, mid + overlap);
+        int bStart = Math.max(0, mid - overlap);
+        Bitmap a = vertical ? Bitmap.createBitmap(crop, 0, 0, crop.getWidth(), aEnd)
+                            : Bitmap.createBitmap(crop, 0, 0, aEnd, crop.getHeight());
+        Bitmap b = vertical ? Bitmap.createBitmap(crop, 0, bStart, crop.getWidth(), along - bStart)
+                            : Bitmap.createBitmap(crop, bStart, 0, along - bStart, crop.getHeight());
+        RecResult ra, rb;
+        try {
+            ra = recognizeLong(a, vertical, depth - 1);
+            rb = recognizeLong(b, vertical, depth - 1);
+        }
+        finally {
+            if (a != crop) a.recycle();
+            if (b != crop) b.recycle();
+        }
+        List<CharCand> merged = new ArrayList<>();
+        for (CharCand c : ra.chars) {
+            float lo = c.lo * ra.toCrop, hi = c.hi * ra.toCrop;
+            if ((lo + hi) / 2f < mid) merged.add(new CharCand(c.s, c.score, lo, hi));
+        }
+        for (CharCand c : rb.chars) {
+            float lo = c.lo * rb.toCrop + bStart, hi = c.hi * rb.toCrop + bStart;
+            if ((lo + hi) / 2f >= mid) merged.add(new CharCand(c.s, c.score, lo, hi));
+        }
+        // keep the single read when the halves found fewer characters (blank or garbled halves)
+        if (merged.size() <= rec.chars.size()) return rec;
+        return new RecResult(merged, 1f);
     }
 
     private static final class DetBox {
@@ -442,7 +497,9 @@ public final class MeikiOcrEngine implements Closeable {
             if (sumScore / kept.size() < 0.45f) return RecResult.EMPTY;
         }
 
-        return new RecResult(kept, vertical ? (float) cropH / newH : (float) cropW / newW);
+        RecResult result = new RecResult(kept, vertical ? (float) cropH / newH : (float) cropW / newW);
+        result.capped = kept.size() >= scores.length - 4;
+        return result;
     }
 
     /**
