@@ -118,6 +118,12 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="@string/enable_crt_shader" />
+
+            <CheckBox
+                android:id="@+id/CBEnableAnime4K"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/enable_anime4k" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

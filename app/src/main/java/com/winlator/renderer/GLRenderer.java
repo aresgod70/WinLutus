@@ -16,6 +16,7 @@ import com.winlator.core.GPUHelper;
 import com.winlator.core.ImageUtils;
 import com.winlator.math.Mathf;
 import com.winlator.math.XForm;
+import com.winlator.renderer.effects.Anime4KUpscaler;
 import com.winlator.renderer.material.CursorMaterial;
 import com.winlator.renderer.material.ScreenMaterial;
 import com.winlator.renderer.material.WindowMaterial;
@@ -153,6 +154,12 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     }
 
     protected void drawFrame() {
+        updateViewport();
+        drawScene();
+        drawCursor();
+    }
+
+    protected void updateViewport() {
         if (viewportNeedsUpdate) {
             if (fullscreen) {
                 GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight);
@@ -160,7 +167,10 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
             else GLES20.glViewport(viewTransformation.viewOffsetX, viewTransformation.viewOffsetY, viewTransformation.viewWidth, viewTransformation.viewHeight);
             viewportNeedsUpdate = false;
         }
+    }
 
+    /* the windows, without the pointer, into the current viewport */
+    protected void drawScene() {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
 
         float pointerX = 0;
@@ -181,7 +191,35 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
         if (stretchWindows) checkLetterboxes();
         renderWindows();
+    }
+
+    /* after drawScene() */
+    protected void drawCursor() {
         if (cursorVisible) renderCursor();
+    }
+
+    /* The size of the picture before it is scaled to the device's screen: the scene, or less when the
+     * window on top is itself stretched over the scene. Null if it is not shown enlarged, or magnified. */
+    protected int[] getSourceSize() {
+        if (magnifierZoom != 1.0f) return null;
+        float scaleX = 1.0f, scaleY = 1.0f;
+        for (int i = renderableWindows.size() - 1; i >= 0; i--) {
+            RenderableWindow window = renderableWindows.get(i);
+            if (window.inferiorOverlay || window.content.isOffscreenStorage() || window.content.isAwaitingFirstPresent()) continue;
+            FullscreenTransformation ft = window.fullscreenTransformation;
+            int width = ft != null ? ft.width : window.content.width;
+            int height = ft != null ? ft.height : window.content.height;
+            if (width <= 0 || height <= 0 || width * height < sceneWidth * sceneHeight / 2) continue;
+            scaleX = Math.min((float)window.content.width / width, 1.0f);
+            scaleY = Math.min((float)window.content.height / height, 1.0f);
+            break;
+        }
+
+        int width = Math.round(sceneWidth * scaleX);
+        int height = Math.round(sceneHeight * scaleY);
+        int viewWidth = fullscreen ? surfaceWidth : viewTransformation.viewWidth;
+        int viewHeight = fullscreen ? surfaceHeight : viewTransformation.viewHeight;
+        return Anime4KUpscaler.isUseful(width, height, viewWidth, viewHeight) ? new int[]{width, height} : null;
     }
 
     /* finds black bars in windows that cover the screen, see FullscreenTransformation.checkLetterbox() */

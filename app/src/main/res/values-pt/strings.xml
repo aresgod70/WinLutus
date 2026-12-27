@@ -234,6 +234,7 @@
     <string name="color_adjustment">Ajuste de Cor</string>
     <string name="reset">Redefinir</string>
     <string name="enable_crt_shader">Habilitar CRT Shader</string>
+    <string name="enable_anime4k">Anime4K (pequeno): jogos 2D mais nítidos</string>
     <string name="open_directory">Abrir Diretório</string>
     <string name="locations">Locais</string>
     <string name="downloads">Downloads</string>

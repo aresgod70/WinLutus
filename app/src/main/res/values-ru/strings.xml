@@ -234,6 +234,7 @@
     <string name="color_adjustment">Регулировка цвета</string>
     <string name="reset">Перезагрузить</string>
     <string name="enable_crt_shader">Включить CRT Shader</string>
+    <string name="enable_anime4k">Anime4K (малый): чётче 2D-игры</string>
     <string name="open_directory">Открытый каталог</string>
     <string name="locations">Места</string>
     <string name="downloads">Загрузки</string>

@@ -32,6 +32,7 @@ public class ScreenEffectDialog extends ContentDialog {
     private final SeekBar sbGamma;
     private final CheckBox cbEnableFXAA;
     private final CheckBox cbEnableCRTShader;
+    private final CheckBox cbEnableAnime4K;
 
     public ScreenEffectDialog(XServerDisplayActivity activity) {
         super(activity, R.layout.screen_effect_dialog);
@@ -53,12 +54,14 @@ public class ScreenEffectDialog extends ContentDialog {
         sbGamma = findViewById(R.id.SBGamma);
         cbEnableFXAA = findViewById(R.id.CBEnableFXAA);
         cbEnableCRTShader = findViewById(R.id.CBEnableCRTShader);
+        cbEnableAnime4K = findViewById(R.id.CBEnableAnime4K);
 
         sbBrightness.setValue(colorEffect.getBrightness() * 100);
         sbContrast.setValue(colorEffect.getContrast() * 100);
         sbGamma.setValue(colorEffect.getGamma());
         cbEnableFXAA.setChecked(fxaaEffect != null);
         cbEnableCRTShader.setChecked(crtEffect != null);
+        cbEnableAnime4K.setChecked(renderer.effectComposer.isAnime4KEnabled());
 
         sProfile.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
@@ -110,6 +113,8 @@ public class ScreenEffectDialog extends ContentDialog {
             }
             else if (crtEffect != null) renderer.effectComposer.removeEffect(crtEffect);
 
+            renderer.effectComposer.setAnime4KEnabled(cbEnableAnime4K.isChecked());
+
             saveProfile(sProfile);
         });
 
@@ -125,6 +130,7 @@ public class ScreenEffectDialog extends ContentDialog {
 
         cbEnableFXAA.setChecked(false);
         cbEnableCRTShader.setChecked(false);
+        cbEnableAnime4K.setChecked(false);
     }
 
     private void saveProfile(Spinner sProfile) {
@@ -139,6 +145,7 @@ public class ScreenEffectDialog extends ContentDialog {
             settings.put("gamma", sbGamma.getValue());
             settings.put("fxaa", cbEnableFXAA.isChecked());
             settings.put("crt_shader", cbEnableCRTShader.isChecked());
+            settings.put("anime4k", cbEnableAnime4K.isChecked());
 
             for (String profile : oldProfiles) {
                 String name = profile.split(":")[0];
@@ -164,6 +171,7 @@ public class ScreenEffectDialog extends ContentDialog {
                     sbGamma.setValue(settings.getFloat("gamma", 1.0f));
                     cbEnableFXAA.setChecked(settings.getBoolean("fxaa", false));
                     cbEnableCRTShader.setChecked(settings.getBoolean("crt_shader", false));
+                    cbEnableAnime4K.setChecked(settings.getBoolean("anime4k", false));
                 }
                 break;
             }
