@@ -1429,9 +1429,8 @@ public final class ScreenTranslatorOverlay {
                             recordTranslation(b.text, tr);
                             if (header[i]) translator.learnSpeakerName(b.text, tr);
                         }
-                        int sampledBg = sampleBoxBgColor(fullFrame, rects[i]);
-                        int textCol = isLightColor(sampledBg) ? 0xFF14161A : Color.WHITE;
-                        done[i] = new TranslatedBox(rects[i], b.text, tr, sampledBg, textCol);
+                        int[] colors = pickBoxColors(fullFrame, rects[i]);
+                        done[i] = new TranslatedBox(rects[i], b.text, tr, colors[0], colors[1]);
                     }
                 }
                 List<TranslatedBox> out = new ArrayList<>(java.util.Arrays.asList(done));
@@ -1579,11 +1578,17 @@ public final class ScreenTranslatorOverlay {
         return Color.argb(0xD4, cr, cg, cb);
     }
 
-    private static boolean isLightColor(int color) {
-        int r = (color >>> 16) & 0xff;
-        int g = (color >>> 8) & 0xff;
-        int b = color & 0xff;
-        return (r * 299 + g * 587 + b * 114) / 1000 > 165;
+    /** Box and text color for a translation: the original text's color, on a box it can be read on. */
+    private static int[] pickBoxColors(Bitmap bmp, Rect r) {
+        int box = sampleBoxBgColor(bmp, r);
+        int left = Math.max(0, r.left - 4), top = Math.max(0, r.top - 4);
+        // The start of a long text shows its color as well as all of it.
+        int w = Math.min(640, Math.min(bmp.getWidth(), r.right + 4) - left);
+        int h = Math.min(200, Math.min(bmp.getHeight(), r.bottom + 4) - top);
+        if (w <= 0 || h <= 0) return TextColorPicker.pick(new int[0], 0, 0, box);
+        int[] pixels = new int[w * h];
+        bmp.getPixels(pixels, 0, w, left, top, w, h);
+        return TextColorPicker.pick(pixels, w, h, box);
     }
 
     /**
