@@ -109,6 +109,13 @@ public final class TextTranslator implements Closeable {
         return v;
     }
 
+    /** The replacements box and game prompt name lists; the game's entries win. */
+    private synchronized java.util.LinkedHashMap<String, String> userNames() {
+        java.util.LinkedHashMap<String, String> all = new java.util.LinkedHashMap<>(globalNames);
+        all.putAll(gameNames);
+        return all;
+    }
+
     private synchronized java.util.LinkedHashMap<String, String> allNames() {
         java.util.LinkedHashMap<String, String> all = new java.util.LinkedHashMap<>(learnedNames);
         all.putAll(globalNames);
@@ -405,10 +412,9 @@ public final class TextTranslator implements Closeable {
         }
         // Recent lines as context made the small translation models drop names and answer in Japanese.
         List<String[]> history = plain ? null : snapshotContextFor(text);
-        // LFM2 gets the line as-is: writing English names into the source also hit parts of other
-        // words (a one-kanji name inside a title), and the retrained model knows names; the name
-        // lists are still applied to its English by NameFixer.
-        String source = text;
+        // LFM2 gets the user's own names in English inside the line, where they stand as names. Names
+        // learned from speaker headers may be wrong guesses (天 = "Heaven"): only NameFixer uses those.
+        String source = spec == MnnLlmModels.LFM2_350M_ENJP ? NamesInText.apply(text, userNames()) : text;
         String prefill = "";
         String userPrompt = MnnLlmModels.buildUserPrompt(spec, config.sourceLang, config.targetLang, source, history,
             plain ? null : hits, prefill);
