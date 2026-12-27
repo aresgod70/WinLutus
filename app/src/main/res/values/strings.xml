@@ -595,6 +595,9 @@
     <string name="text_editor_word_wrap">Word wrap</string>
     <string name="text_editor_saved">Saved</string>
     <string name="text_editor_save_failed">Could not save the file</string>
+    <string name="text_editor_saving">Saving…</string>
+    <string name="text_editor_not_found">The file no longer exists</string>
+    <string name="text_editor_changed_on_server">The file changed on the server since you opened it. Overwrite it with your version?</string>
     <string name="text_editor_unsaved">Discard unsaved changes?</string>
     <string name="text_editor_save_as_utf8">Some characters cannot be saved as %1$s. Save as UTF-8?</string>
     <string name="files_install">Install</string>

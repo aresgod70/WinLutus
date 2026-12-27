@@ -17,6 +17,9 @@ import androidx.appcompat.widget.Toolbar;
 
 import com.winlator.contentdialog.ContentDialog;
 import com.winlator.core.AppUtils;
+import com.winlator.core.FileUtils;
+import com.winlator.core.NetDrives;
+import com.winlator.core.PreloaderDialog;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -29,16 +32,32 @@ import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** A plain text editor for the File Manager: keeps the file's encoding, byte order mark and line endings. */
+/**
+ * A plain text editor for the File Manager: keeps the file's encoding, byte order mark and line endings.
+ * A file on a share is downloaded to the app cache, edited there, and uploaded on every save.
+ */
 public class TextEditorActivity extends AppCompatActivity {
     public static final String EXTRA_PATH = "path";
+    /** For a file on a share: the server's name in the server list, with EXTRA_PATH = "share/dir/name". */
+    public static final String EXTRA_SERVER = "server";
     public static final long MAX_SIZE = 4 * 1024 * 1024;
     private static final int MENU_SAVE = 1;
     private static final int MENU_WRAP = 2;
 
+    private static volatile boolean savedAny;
+
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    /** The file being edited; for a file on a share, its copy in the app cache. */
     private File file;
+    private String remotePath;
+    private NetDrives.Server server;
+    private NetDrives netDrives;
+    /** The file on the share as last read or written here, to notice changes made by others. */
+    private NetDrives.Item remoteState;
+    private PreloaderDialog preloaderDialog;
     private EditText editText;
     private Charset charset = StandardCharsets.UTF_8;
     private byte[] bom = new byte[0];
@@ -46,6 +65,13 @@ public class TextEditorActivity extends AppCompatActivity {
     private boolean loaded;
     private boolean modified;
     private boolean wrap;
+
+    /** True once after files were saved, so the file list can refresh their size and date. */
+    public static boolean consumeSaved() {
+        if (!savedAny) return false;
+        savedAny = false;
+        return true;
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -56,7 +82,26 @@ public class TextEditorActivity extends AppCompatActivity {
             finish();
             return;
         }
-        file = new File(path);
+        preloaderDialog = new PreloaderDialog(this);
+        String serverName = getIntent().getStringExtra(EXTRA_SERVER);
+        if (serverName == null) file = new File(path);
+        else {
+            for (NetDrives.Server s : NetDrives.loadServers()) {
+                if (s.name.equals(serverName)) {
+                    server = s;
+                    break;
+                }
+            }
+            if (server == null) {
+                AppUtils.showToast(this, R.string.text_editor_cannot_open);
+                finish();
+                return;
+            }
+            remotePath = path;
+            netDrives = new NetDrives(this);
+            File dir = new File(getCacheDir(), "remote-edit/" + System.currentTimeMillis());
+            file = new File(dir, path.substring(path.lastIndexOf('/') + 1));
+        }
 
         Toolbar toolbar = findViewById(R.id.Toolbar);
         toolbar.setTitle(file.getName());
@@ -94,18 +139,64 @@ public class TextEditorActivity extends AppCompatActivity {
         load();
     }
 
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        if (preloaderDialog != null) preloaderDialog.close();
+        if (netDrives != null) {
+            final File dir = file.getParentFile();
+            worker.execute(() -> {
+                netDrives.stop();
+                FileUtils.delete(dir);
+            });
+        }
+        worker.shutdown();
+    }
+
+    private String remoteParent() {
+        int slash = remotePath.lastIndexOf('/');
+        return slash >= 0 ? remotePath.substring(0, slash) : "";
+    }
+
+    private void download() throws IOException, NetDrives.NetException {
+        File dir = file.getParentFile();
+        // Copies left behind when the app was killed while editing.
+        FileUtils.delete(dir.getParentFile());
+        if (!dir.mkdirs()) throw new IOException("cannot create " + dir);
+        remoteState = netDrives.stat(server, remotePath);
+        if (remoteState == null || remoteState.isDir) throw new NetDrives.NetException(getString(R.string.text_editor_not_found));
+        if (remoteState.size > MAX_SIZE) throw new IOException("too large");
+        netDrives.copySmallFile(NetDrives.serverFs(server, remoteParent()), NetDrives.localFs(dir), file.getName());
+    }
+
     private void load() {
-        Executors.newSingleThreadExecutor().execute(() -> {
+        if (netDrives != null) preloaderDialog.show(R.string.files_downloading);
+        worker.execute(() -> {
             String text = null;
+            String error = null;
             try {
+                if (netDrives != null) download();
                 if (file.length() > MAX_SIZE) throw new IOException("too large");
                 text = decode(Files.readAllBytes(file.toPath()));
+            }
+            catch (NetDrives.NetException e) {
+                error = e.getMessage();
             }
             catch (IOException | RuntimeException e) {
                 text = null;
             }
             final String result = text;
+            final String message = error;
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                preloaderDialog.close();
+                if (message != null) {
+                    ContentDialog dialog = new ContentDialog(this);
+                    dialog.setMessage(getString(R.string.files_network_error, message));
+                    dialog.setOnDismissListener((d) -> finish());
+                    dialog.show();
+                    return;
+                }
                 if (result == null) {
                     AppUtils.showToast(this, R.string.text_editor_cannot_open);
                     finish();
@@ -190,7 +281,11 @@ public class TextEditorActivity extends AppCompatActivity {
         }
         final byte[] data = (crlf ? text.replace("\n", "\r\n") : text).getBytes(charset);
         final byte[] prefix = bom;
-        Executors.newSingleThreadExecutor().execute(() -> {
+        if (netDrives != null) {
+            upload(prefix, data, false, afterwards);
+            return;
+        }
+        worker.execute(() -> {
             boolean ok;
             try (FileOutputStream out = new FileOutputStream(file)) {
                 out.write(prefix);
@@ -206,10 +301,55 @@ public class TextEditorActivity extends AppCompatActivity {
                     AppUtils.showToast(this, R.string.text_editor_save_failed);
                     return;
                 }
-                modified = false;
-                updateTitle();
-                AppUtils.showToast(this, R.string.text_editor_saved);
-                if (afterwards != null) afterwards.run();
+                onSaved(afterwards);
+            });
+        });
+    }
+
+    private void onSaved(Runnable afterwards) {
+        savedAny = true;
+        modified = false;
+        updateTitle();
+        AppUtils.showToast(this, R.string.text_editor_saved);
+        if (afterwards != null) afterwards.run();
+    }
+
+    /** Saves to the share; asks first when the file there changed since it was opened (unless overwrite). */
+    private void upload(byte[] prefix, byte[] data, boolean overwrite, Runnable afterwards) {
+        preloaderDialog.show(R.string.text_editor_saving);
+        worker.execute(() -> {
+            String error = null;
+            boolean conflict = false;
+            try {
+                if (!overwrite) {
+                    NetDrives.Item now = netDrives.stat(server, remotePath);
+                    conflict = now == null || now.size != remoteState.size || now.modified != remoteState.modified;
+                }
+                if (!conflict) {
+                    File dir = file.getParentFile();
+                    // Android may have cleared the app cache meanwhile.
+                    if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create " + dir);
+                    try (FileOutputStream out = new FileOutputStream(file)) {
+                        out.write(prefix);
+                        out.write(data);
+                    }
+                    netDrives.copySmallFile(NetDrives.localFs(dir), NetDrives.serverFs(server, remoteParent()), file.getName());
+                    NetDrives.Item now = netDrives.stat(server, remotePath);
+                    if (now == null || now.size != prefix.length + data.length) throw new IOException(getString(R.string.text_editor_save_failed));
+                    remoteState = now;
+                }
+            }
+            catch (NetDrives.NetException | IOException e) {
+                error = e.getMessage() != null ? e.getMessage() : e.toString();
+            }
+            final String message = error;
+            final boolean changed = conflict;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                preloaderDialog.close();
+                if (message != null) ContentDialog.alert(this, getString(R.string.files_network_error, message), null);
+                else if (changed) ContentDialog.confirm(this, R.string.text_editor_changed_on_server, () -> upload(prefix, data, true, afterwards));
+                else onSaved(afterwards);
             });
         });
     }

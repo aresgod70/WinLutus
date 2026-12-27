@@ -360,6 +360,35 @@ public final class NetDrives {
         }
     }
 
+    /** Size and date of one file or folder on the server, or null when it does not exist. */
+    public Item stat(Server server, String path) throws NetException {
+        try {
+            JSONObject item = call("operations/stat", new JSONObject()
+                .put("fs", serverFs(server, ""))
+                .put("remote", path)
+                .put("_config", BROWSE_CONFIG)).optJSONObject("item");
+            if (item == null) return null;
+            return new Item(item.optString("Name"), item.optBoolean("IsDir"), item.optLong("Size", 0), parseTime(item.optString("ModTime")));
+        }
+        catch (JSONException e) {
+            throw new NetException(e.toString());
+        }
+    }
+
+    /** Copies one small file and waits for it, giving up soon on an unreachable server. */
+    public void copySmallFile(String srcDirFs, String dstDirFs, String name) throws NetException {
+        try {
+            call("operations/copyfile", new JSONObject()
+                .put("srcFs", srcDirFs).put("srcRemote", name)
+                .put("dstFs", dstDirFs).put("dstRemote", name)
+                // IgnoreTimes: always write, even when size and date look the same.
+                .put("_config", new JSONObject().put("ConnectTimeout", 10_000_000_000L).put("LowLevelRetries", 1).put("IgnoreTimes", true)));
+        }
+        catch (JSONException e) {
+            throw new NetException(e.toString());
+        }
+    }
+
     public void mkdir(Server server, String path) throws NetException {
         try {
             call("operations/mkdir", new JSONObject().put("fs", serverFs(server, "")).put("remote", path));

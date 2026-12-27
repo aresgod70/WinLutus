@@ -1906,8 +1906,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             menu.add(0, MENU_CREATE_SHORTCUT, 0, R.string.files_create_shortcut);
             addInstallerItems(menu, first);
         }
+        if (single && !first.dir && (local || first.isRemote())) menu.add(0, MENU_EDIT_TEXT, 0, R.string.files_edit_as_text);
         if (single && !first.dir && local) {
-            menu.add(0, MENU_EDIT_TEXT, 0, R.string.files_edit_as_text);
             menu.add(0, MENU_OPEN_WITH, 0, R.string.files_open_with);
         }
         if (single && first.dir && recentKey(first) != null) menu.add(0, MENU_BOOKMARK, 0, R.string.files_add_bookmark);
@@ -1948,7 +1948,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             }
             else if (id == MENU_EDIT_TEXT) {
                 clearSelection();
-                editText(first.file);
+                editText(first);
             }
             else if (id == MENU_BOOKMARK) {
                 addBookmark(first);
@@ -1970,7 +1970,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             else installApk(entry.file);
         }
         else if (entry.isRemote()) {
-            showItemMenu(findAnchor(entry), entry);
+            if (hasTextExtension(entry.name)) editText(entry);
+            else showItemMenu(findAnchor(entry), entry);
         }
         else if (isWineExecutable(entry)) {
             PopupMenu menu = new PopupMenu(getContext(), findAnchor(entry));
@@ -1979,7 +1980,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             addInstallerItems(menu.getMenu(), entry);
             if (isTextFile(entry.file)) menu.getMenu().add(0, MENU_EDIT_TEXT, 0, R.string.files_edit_as_text);
             menu.setOnMenuItemClickListener((item) -> {
-                if (item.getItemId() == MENU_EDIT_TEXT) editText(entry.file);
+                if (item.getItemId() == MENU_EDIT_TEXT) editText(entry);
                 else onWineItem(item.getItemId(), entry.file);
                 return true;
             });
@@ -1996,7 +1997,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             intent.putExtra(ImageViewerActivity.EXTRA_PATH, entry.file.getPath());
             startActivity(intent);
         }
-        else if (isTextFile(entry.file)) editText(entry.file);
+        else if (isTextFile(entry.file)) editText(entry);
         else openWith(entry.file);
     }
 
@@ -2137,7 +2138,9 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     @Override
     public void onResume() {
         super.onResume();
-        if (ImageViewerActivity.consumeDeleted()) {
+        boolean changed = ImageViewerActivity.consumeDeleted();
+        if (TextEditorActivity.consumeSaved()) changed = true;
+        if (changed) {
             if (searchMode && !activeSearchQuery.isEmpty()) performSearch(activeSearchQuery);
             else refreshContent();
         }
@@ -2219,10 +2222,14 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         "properties", "reg", "bat", "cmd", "sh", "py", "lua", "rb", "pl", "php", "sql", "java", "c", "h", "cpp",
         "ks", "tjs", "rpy", "gd", "tscn", "tres", "srt", "ass", "ssa", "vtt", "lst", "desktop", "url", "svg", "manifest"));
 
+    private static boolean hasTextExtension(String name) {
+        return TEXT_EXTENSIONS.contains(FileUtils.getExtension(name).toLowerCase(Locale.ENGLISH));
+    }
+
     /** Known text extensions; other files count as text when small and free of zero bytes at the start. */
     private static boolean isTextFile(File file) {
         String ext = FileUtils.getExtension(file.getName()).toLowerCase(Locale.ENGLISH);
-        if (TEXT_EXTENSIONS.contains(ext)) return true;
+        if (hasTextExtension(file.getName())) return true;
         if (ext.equals("exe") || ext.equals("dll") || ext.equals("msi") || ext.equals("lnk")) return false;
         long length = file.length();
         if (length == 0 || length > TextEditorActivity.MAX_SIZE) return length == 0;
@@ -2239,13 +2246,15 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         }
     }
 
-    private void editText(File file) {
-        if (file.length() > TextEditorActivity.MAX_SIZE) {
+    /** Opens the text editor; a file on a share is downloaded and uploaded by the editor itself. */
+    private void editText(Entry entry) {
+        if ((entry.isRemote() ? entry.size : entry.file.length()) > TextEditorActivity.MAX_SIZE) {
             AppUtils.showToast(getContext(), R.string.text_editor_cannot_open);
             return;
         }
         Intent intent = new Intent(getActivity(), TextEditorActivity.class);
-        intent.putExtra(TextEditorActivity.EXTRA_PATH, file.getPath());
+        intent.putExtra(TextEditorActivity.EXTRA_PATH, entry.isRemote() ? entry.path : entry.file.getPath());
+        if (entry.isRemote()) intent.putExtra(TextEditorActivity.EXTRA_SERVER, entry.server.name);
         startActivity(intent);
     }
 
@@ -2473,6 +2482,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         final boolean shareList = item.isRemote() && item.remoteParent().isEmpty();
         if (single && !item.dir && SevenZip.isArchive(new File(item.name))) addExtractItems(menu, item);
         if (single && isWineExecutable(item)) addInstallerItems(menu, item);
+        if (single && !item.dir && item.isRemote()) menu.add(0, MENU_EDIT_TEXT, 0, R.string.files_edit_as_text);
         if (single && !item.dir && local) menu.add(0, MENU_OPEN_WITH, 0, R.string.files_open_with);
         menu.add(0, MENU_COPY, 0, R.string.copy);
         if (!shareList) {
@@ -2487,6 +2497,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             int id = menuItem.getItemId();
             if (onExtractItem(id, item) || onWineItem(id, item.file)) return true;
             if (id == MENU_OPEN_WITH) openWith(item.file);
+            else if (id == MENU_EDIT_TEXT) editText(item);
             else if (id == MENU_COPY || id == MENU_CUT) setClip(targets, id == MENU_CUT);
             else if (id == MENU_COMPRESS) showCompressDialog(targets);
             else if (id == MENU_RENAME) rename(item);
