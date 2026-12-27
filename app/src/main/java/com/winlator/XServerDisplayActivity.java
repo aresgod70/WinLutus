@@ -228,6 +228,11 @@ public class XServerDisplayActivity extends AppCompatActivity {
                 finish();
                 return;
             }
+            if (WineInfo.fromIdentifier(this, container.getWineVersion()).isArm64ECMissing(this)) {
+                AppUtils.showToast(this, R.string.arm64ec_wine_package_needed);
+                finish();
+                return;
+            }
             containerManager.activateContainer(container);
 
             boolean wineprefixNeedsUpdate = container.getExtra("wineprefixNeedsUpdate").equals("t");
@@ -252,7 +257,8 @@ public class XServerDisplayActivity extends AppCompatActivity {
             if(needPatchUpdate){
                 Log.d("rootfs_patch", "update patch");
                 TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "rootfs_patches.tzst", rootFS.getRootDir());
-                TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "mpv.tzst", rootFS.getRootDir());
+                // came with older versions of the app, a component package now
+                FileUtils.delete(new File(rootFS.getRootDir(), "/opt/apps/mpv"));
                 TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "imageviewer.tzst", rootFS.getRootDir());
                 container.putExtra("needPatchUpdate", null);
                 container.putExtra("patchesVersion", patchesVersion);
@@ -1987,7 +1993,7 @@ public class XServerDisplayActivity extends AppCompatActivity {
     private String getPatchesVersion() {
         try (ZipFile apk = new ZipFile(getApplicationInfo().sourceDir)) {
             StringBuilder version = new StringBuilder();
-            for (String name : new String[]{"rootfs_patches.tzst", "mpv.tzst", "imageviewer.tzst"}) {
+            for (String name : new String[]{"rootfs_patches.tzst", "imageviewer.tzst"}) {
                 ZipEntry entry = apk.getEntry("assets/"+name);
                 version.append(entry != null ? Long.toHexString(entry.getCrc()) : "-").append(',');
             }
@@ -2002,8 +2008,6 @@ public class XServerDisplayActivity extends AppCompatActivity {
         File rootDir = rootFS.getRootDir();
         FileUtils.delete(new File(rootDir, "/opt/apps"));
         TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "rootfs_patches.tzst", rootDir);
-        /* the video player, apart from the patches because of its size: Z:\opt\apps\mpv */
-        TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "mpv.tzst", rootDir);
         TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "imageviewer.tzst", rootDir);
         TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "pulseaudio.tzst", new File(getFilesDir(), "pulseaudio"));
         WineUtils.applySystemTweaks(this, wineInfo);

@@ -115,6 +115,7 @@
     <string name="install_wine">Установка Wine</string>
     <string name="version">Версия</string>
     <string name="unable_to_install_wine">Невозможно установить Wine</string>
+    <string name="arm64ec_wine_package_needed">Этому контейнеру нужен пакет Wine ARM64EC (.wcp). Установите его в разделе содержимого.</string>
     <string name="unable_to_remove_this_wine_version">Невозможно удалить эту версию Wine</string>
     <string name="wine_version">Версия Wine</string>
     <string name="removing_wine">Удаление Wine...</string>

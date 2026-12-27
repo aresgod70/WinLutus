@@ -155,6 +155,7 @@
     <string name="install_wine">Install Wine</string>
     <string name="version">Version</string>
     <string name="unable_to_install_wine">Unable to install Wine</string>
+    <string name="arm64ec_wine_package_needed">This container needs the ARM64EC Wine package (.wcp). Install it from Contents.</string>
     <string name="unable_to_remove_this_wine_version">Unable to remove this Wine version</string>
     <string name="wine_version">Wine Version</string>
     <string name="removing_wine">Removing Wine...</string>

@@ -1,3 +1,2 @@
 rootfs.tzst filter=lfs diff=lfs merge=lfs -text
 wine.tzst filter=lfs diff=lfs merge=lfs -text
-wine-arm64ec.tzst filter=lfs diff=lfs merge=lfs -text

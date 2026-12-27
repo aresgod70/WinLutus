@@ -82,17 +82,9 @@ public class RootFS {
         return new File(getImageInfoDir(), ".wine_version");
     }
 
-    public File getArm64ECWineVersionFile() {
-        return new File(getImageInfoDir(), ".wine_arm64ec_version");
-    }
-
     /* the version of the built-in Wine that is installed (RootFSInstaller.WINE_VERSION) */
     public int getWineVersion() {
         return readVersionFile(getWineVersionFile());
-    }
-
-    public int getArm64ECWineVersion() {
-        return readVersionFile(getArm64ECWineVersionFile());
     }
 
     private static int readVersionFile(File file) {

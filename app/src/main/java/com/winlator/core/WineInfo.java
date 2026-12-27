@@ -19,10 +19,11 @@ public class WineInfo implements Parcelable {
     public static final WineInfo WINE_X86_64 = new WineInfo("11.6", null, "x86_64", "/opt/x86_64-wine");
     public static final WineInfo WINE_ARM64EC = new WineInfo("11.6", null, "arm64ec", "/opt/arm64ec-wine");
     public static final WineInfo MAIN_WINE_VERSION = WINE_X86_64;
-    /* The built-in Arm64EC Wine was first installed like a Wine package, with a package's name and
-     * folder. Only a .wcp installed by the user has them now. */
+    /* The Arm64EC Wine came with the app until 2026-12, first installed like a Wine package, then in
+     * its own folder. Now it is a .wcp again; a phone that already has the old one keeps it. */
     public static final String OLD_ARM64EC_IDENTIFIER = "Wine-11.6-arm64ec-0";
-    public static final String OLD_ARM64EC_PATH = "/opt/contents/Wine/11.6-arm64ec-0";
+    public static final String PACKAGES_PATH = "/opt/contents/Wine";
+    public static final String OLD_ARM64EC_PATH = PACKAGES_PATH+"/11.6-arm64ec-0";
     /* the built-in Wines of older rootfs versions: 10.10 x86_64 now means the built-in Wine,
      * 10.14 arm64ec is shipped as a .wcp (versionName 10.14-arm64ec, versionCode 0) */
     private static final String LEGACY_X86_64 = "Wine-10.10-x86_64";
@@ -177,9 +178,40 @@ public class WineInfo implements Parcelable {
         }
     }
 
+    /* whether the Arm64EC Wine of an older version of the app is still there */
+    public static boolean isBuiltInArm64ECInstalled(Context context) {
+        return (new File(RootFS.find(context).getRootDir(), WINE_ARM64EC.path)).isDirectory();
+    }
+
+    /* whether this is an Arm64EC Wine that is not installed; the path can be absolute or inside the rootfs */
+    public boolean isArm64ECMissing(Context context) {
+        return "arm64ec".equals(arch) && path != null && !(new File(RootFS.find(context).getRootDir(), path)).isDirectory() && !(new File(path)).isDirectory();
+    }
+
+    /* the folder name (version-code) of the newest installed .wcp that can replace the built-in Arm64EC Wine */
+    public static String findArm64ECPackage(Context context) {
+        String prefix = WINE_ARM64EC.version+"-arm64ec-";
+        File[] files = (new File(RootFS.find(context).getRootDir(), PACKAGES_PATH)).listFiles();
+        String result = null;
+        int maxCode = -1;
+        if (files != null) for (File file : files) {
+            String name = file.getName();
+            if (!name.startsWith(prefix) || !(new File(file, ContentsManager.PROFILE_NAME)).isFile()) continue;
+            try {
+                int code = Integer.parseInt(name.substring(prefix.length()));
+                if (code > maxCode) {
+                    maxCode = code;
+                    result = name;
+                }
+            }
+            catch (NumberFormatException e) {}
+        }
+        return result;
+    }
+
     /* whether this old name means the built-in Arm64EC Wine and not a .wcp installed by the user */
     public static boolean isOldArm64ECWine(Context context, String wineVersion) {
-        return OLD_ARM64EC_IDENTIFIER.equalsIgnoreCase(wineVersion) &&
+        return OLD_ARM64EC_IDENTIFIER.equalsIgnoreCase(wineVersion) && isBuiltInArm64ECInstalled(context) &&
                !(new File(RootFS.find(context).getRootDir(), OLD_ARM64EC_PATH)).isDirectory();
     }
 

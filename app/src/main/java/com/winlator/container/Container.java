@@ -16,7 +16,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.util.Arrays;
 import java.util.Iterator;
+import java.util.List;
 
 public class Container {
     public static final String DEFAULT_ENV_VARS = "LC_ALL=ja_JP.utf8 ZINK_DESCRIPTORS=lazy ZINK_DEBUG=compact MESA_SHADER_CACHE_MAX_SIZE=512MB TU_DEBUG=sysmem,noconform,nofsdt,gmem MESA_GL_VERSION_OVERRIDE=3.1 TZ=Asia/Tokyo MESA_VK_WSI_DEBUG=sw MESA_EXTENSION_MAX_YEAR=2025 mesa_glthread=true WINEESYNC=1 WINE_FIXED_MEM_PADDING=0 BOX64_DYNAREC_DIRTY=0 MESA_SHADER_CACHE_DISABLE=false DXVK_ASYNC=1 BOX64_MMAP32=1 LIBGL_ALWAYS_SOFTWARE=0 DRAW_USE_LLVM=0 GST_DEBUG=0";
@@ -59,7 +61,10 @@ public class Container {
     private String box64Preset = Box64Preset.DEFAULT;
     private String box64Version = DefaultVersion.BOX64;
     private int controlsProfile = 0;
-    private String fexVersion = "FEX-2603";
+    public static final String DEFAULT_FEX_VERSION = "FEX-2611.1";
+    /* came with older versions of the app */
+    private static final List<String> REMOVED_FEX_VERSIONS = Arrays.asList("FEX-2512", "FEX-2603", "FEX-2610");
+    private String fexVersion = DEFAULT_FEX_VERSION;
     private int fexPreset = 0;
     private String fexPresetCustom = com.winlator.fex.FEXPreset.COMPATIBILITY;
     private File rootDir;
@@ -256,7 +261,7 @@ public class Container {
     }
 
     public void setFexVersion(String fexVersion) {
-        this.fexVersion = fexVersion;
+        this.fexVersion = REMOVED_FEX_VERSIONS.contains(fexVersion) ? DEFAULT_FEX_VERSION : fexVersion;
     }
 
     public int getFexPreset() {

@@ -59,9 +59,18 @@ public class ContainerManager {
                             JSONObject data = new JSONObject(FileUtils.readString(container.getConfigFile()));
                             container.loadData(data);
                             if (WineInfo.isOldArm64ECWine(context, container.getWineVersion())) {
-                                WineUtils.updateArm64ECFontPaths(container.getRootDir());
+                                WineUtils.updateArm64ECFontPaths(container.getRootDir(), WineInfo.OLD_ARM64EC_PATH, WineInfo.WINE_ARM64EC.path);
                                 container.setWineVersion(WineInfo.WINE_ARM64EC.identifier());
                                 container.saveData();
+                            }
+                            else if (WineInfo.WINE_ARM64EC.identifier().equalsIgnoreCase(container.getWineVersion()) && !WineInfo.isBuiltInArm64ECInstalled(context)) {
+                                // the app has no Arm64EC Wine anymore: use the package, once there is one
+                                String packageName = WineInfo.findArm64ECPackage(context);
+                                if (packageName != null) {
+                                    WineUtils.updateArm64ECFontPaths(container.getRootDir(), WineInfo.WINE_ARM64EC.path, WineInfo.PACKAGES_PATH+"/"+packageName);
+                                    container.setWineVersion("Wine-"+packageName);
+                                    container.saveData();
+                                }
                             }
                             containers.add(container);
                             maxContainerId = Math.max(maxContainerId, container.id);
@@ -116,7 +125,6 @@ public class ContainerManager {
             try (WineRegistryEditor registryEditor = new WineRegistryEditor(systemRegFile)) {
                 com.winlator.core.WineUtils.registerDiscImageTypes(registryEditor);
                 com.winlator.core.WineUtils.registerArchiveTypes(registryEditor);
-                com.winlator.core.WineUtils.registerVideoTypes(registryEditor);
                 com.winlator.core.WineUtils.registerImageTypes(registryEditor);
             }
 
@@ -565,7 +573,7 @@ public class ContainerManager {
             if (WineInfo.fromIdentifier(context, wineVersion) == WineInfo.WINE_ARM64EC) {
                 File file = new File(RootFS.find(context).getRootDir(), WineInfo.WINE_ARM64EC.path+"/prefixPack.tzst");
                 result = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, file, containerDir);
-                if (result) WineUtils.updateArm64ECFontPaths(containerDir);
+                if (result) WineUtils.updateArm64ECFontPaths(containerDir, WineInfo.OLD_ARM64EC_PATH, WineInfo.WINE_ARM64EC.path);
             }
             else try {
                 com.winlator.contents.ContentsManager contentsManager = new com.winlator.contents.ContentsManager(context);

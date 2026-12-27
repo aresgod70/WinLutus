@@ -395,19 +395,23 @@ public class SettingsFragment extends Fragment {
         final Activity activity = getActivity();
         ContainerManager manager = new ContainerManager(activity);
 
+        boolean oldArm64EC = wineInfo == WineInfo.WINE_ARM64EC;
+        // its containers go on with the package
+        boolean replaced = oldArm64EC && WineInfo.findArm64ECPackage(activity) != null;
+
         ArrayList<Container> containers = manager.getContainers();
         for (Container container : containers) {
-            if (container.getWineVersion().equals(wineInfo.identifier())) {
+            if (!replaced && container.getWineVersion().equals(wineInfo.identifier())) {
                 AppUtils.showToast(activity, R.string.unable_to_remove_this_wine_version);
                 return;
             }
         }
 
         File installedWineDir = RootFS.find(activity).getInstalledWineDir();
-        File wineDir = new File(wineInfo.path);
+        File wineDir = oldArm64EC ? new File(RootFS.find(activity).getRootDir(), wineInfo.path) : new File(wineInfo.path);
         File containerPatternFile = new File(installedWineDir, "container-pattern-"+wineInfo.fullVersion()+".tzst");
 
-        if (!wineDir.isDirectory() || !containerPatternFile.isFile()) {
+        if (!wineDir.isDirectory() || (!oldArm64EC && !containerPatternFile.isFile())) {
             AppUtils.showToast(activity, R.string.unable_to_remove_this_wine_version);
             return;
         }
@@ -429,7 +433,8 @@ public class SettingsFragment extends Fragment {
         view.findViewById(R.id.BTInstallWine).setOnClickListener((v) -> selectWineFileForInstall());
         view.findViewById(R.id.BTRemoveWine).setOnClickListener((v) -> {
             WineInfo wineInfo = wineInfos.get(sWineVersion.getSelectedItemPosition());
-            if (!wineInfo.isBuiltIn()) {
+            // the Arm64EC Wine of an older version of the app can go, it is not installed again
+            if (wineInfo != WineInfo.WINE_X86_64) {
                 ContentDialog.confirm(getContext(), R.string.do_you_want_to_remove_this_wine_version, () -> {
                     removeInstalledWine(wineInfo, () -> loadWineVersionSpinner(view, sWineVersion));
                 });

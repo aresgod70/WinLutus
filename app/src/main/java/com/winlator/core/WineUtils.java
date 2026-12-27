@@ -114,15 +114,18 @@ public abstract class WineUtils {
         registryEditor.setStringValue("Software\\Classes\\WineArchive\\DefaultIcon", null, "C:\\windows\\system32\\compressed.ico");
     }
 
-    /* videos open in mpv (Z:\opt\apps\mpv, from mpv.tzst) */
-    public static final String[] VIDEO_EXTENSIONS = {"mp4", "m4v", "mkv", "webm", "avi", "wmv", "asf", "mpg", "mpeg", "mov", "flv", "3gp", "ogv", "ts", "m2ts", "vob"};
+    /* mpv is a component package (.wcp) now, which brings its own file types. Containers of older
+     * versions still open videos in the one that came with the app: forget that one. */
+    private static final String[] VIDEO_EXTENSIONS = {"mp4", "m4v", "mkv", "webm", "avi", "wmv", "asf", "mpg", "mpeg", "mov", "flv", "3gp", "ogv", "ts", "m2ts", "vob"};
 
-    public static void registerVideoTypes(WineRegistryEditor registryEditor) {
-        for (String extension : VIDEO_EXTENSIONS)
-            registryEditor.setStringValue("Software\\Classes\\."+extension, null, "WineVideo");
-        registryEditor.setStringValue("Software\\Classes\\WineVideo", null, "Video");
-        registryEditor.setStringValue("Software\\Classes\\WineVideo\\DefaultIcon", null, "Z:\\opt\\apps\\mpv\\mpv.exe,0");
-        registryEditor.setStringValue("Software\\Classes\\WineVideo\\shell\\open\\command", null, "\"Z:\\opt\\apps\\mpv\\mpv.exe\" \"%1\"");
+    private static void unregisterOldVideoTypes(WineRegistryEditor registryEditor) {
+        String command = registryEditor.getStringValue("Software\\Classes\\WineVideo\\shell\\open\\command", null, "");
+        if (!command.contains("opt\\apps\\mpv") && !command.contains("opt\\\\apps\\\\mpv")) return;
+        for (String extension : VIDEO_EXTENSIONS) {
+            String key = "Software\\Classes\\."+extension;
+            if (registryEditor.getStringValue(key, null, "").equals("WineVideo")) registryEditor.removeValue(key, null);
+        }
+        registryEditor.removeKey("Software\\Classes\\WineVideo", true);
     }
 
     /* images open in Minimal Image Viewer (Z:\opt\apps\MinimalImageViewer, from imageviewer.tzst)
@@ -179,7 +182,7 @@ public abstract class WineUtils {
 
             registerDiscImageTypes(registryEditor);
             registerArchiveTypes(registryEditor);
-            registerVideoTypes(registryEditor);
+            unregisterOldVideoTypes(registryEditor);
             registerImageTypes(registryEditor);
 
             // SDL can't reach Android input devices; gamepads go through winhandler instead
@@ -544,16 +547,16 @@ public static void setWinVersion(Container container, String winVersionIdentifie
         }
     }
 
-    /* The container pattern of the Arm64EC Wine has font paths in the folder of a Wine package;
-     * the built-in one is in its own folder. */
-    public static void updateArm64ECFontPaths(File containerDir) {
+    /* The registry of an Arm64EC container has font paths in the folder of its Wine, which is a
+     * Wine package's or that of the built-in one of older versions of the app. */
+    public static void updateArm64ECFontPaths(File containerDir, String oldPath, String newPath) {
         File systemRegFile = new File(containerDir, ".wine/system.reg");
         byte[] data = systemRegFile.isFile() ? FileUtils.read(systemRegFile) : null;
         if (data == null) return;
 
         // one char per byte, so everything else stays as it is
         String text = new String(data, StandardCharsets.ISO_8859_1);
-        String newText = text.replace(toRegistryPath(WineInfo.OLD_ARM64EC_PATH), toRegistryPath(WineInfo.WINE_ARM64EC.path));
+        String newText = text.replace(toRegistryPath(oldPath), toRegistryPath(newPath));
         if (newText.equals(text)) return;
 
         File tmpFile = new File(containerDir, ".wine/system.reg.tmp");
