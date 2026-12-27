@@ -15,6 +15,24 @@ def gitCommit = {
     }
 }
 
+// read when the build runs, so the configuration cache does not keep an old date
+abstract class BuildDateSource implements ValueSource<String, org.gradle.api.provider.ValueSourceParameters.None> {
+    @Override
+    String obtain() {
+        return new Date().format('yyyy-MM-dd HH:mm')
+    }
+}
+
+def buildDate = providers.of(BuildDateSource) {}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.buildConfigFields.put('BUILD_DATE', buildDate.map { date ->
+            new com.android.build.api.variant.BuildConfigField('String', "\"$date\"".toString(), null)
+        })
+    }
+}
+
 android {
     compileSdk 34
     buildFeatures {
@@ -28,7 +46,6 @@ android {
         versionCode 27
         versionName "1.0"
         buildConfigField "String", "GIT_COMMIT", "\"${gitCommit()}\""
-        buildConfigField "String", "BUILD_DATE", "\"${new Date().format('yyyy-MM-dd HH:mm')}\""
     }
     defaultConfig {
         resConfigs "en", "pt", "ru", "zh"
