@@ -587,6 +587,11 @@ public final class TextTranslator implements Closeable {
         if (config.apiKey != null && !config.apiKey.isEmpty()) {
             conn.setRequestProperty("Authorization", "Bearer " + config.apiKey);
         }
+        // Only the user's own LAN server gets the device name; it is saved next to the line there.
+        String device = LineLogger.deviceNameFor(config.apiUrl);
+        if (device != null) {
+            conn.setRequestProperty("X-WinLutus-Device", java.net.URLEncoder.encode(device, "UTF-8"));
+        }
         try {
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(payload.toString().getBytes(StandardCharsets.UTF_8));

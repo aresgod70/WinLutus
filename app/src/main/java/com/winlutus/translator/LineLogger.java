@@ -1,5 +1,9 @@
 package com.winlutus.translator;
 
+import android.content.Context;
+import android.os.Build;
+import android.provider.Settings;
+
 import org.json.JSONObject;
 
 import java.io.OutputStream;
@@ -55,8 +59,30 @@ final class LineLogger {
     private static volatile long downUntil;
     private static volatile String checkedUrl;
     private static volatile String linesUrl;
+    private static volatile String deviceName = Build.MODEL;
 
     private LineLogger() {}
+
+    /** Reads the device's name from the Android settings, to tell a phone's lines from a tablet's. */
+    static void initDeviceName(Context context) {
+        String name = null;
+        try {
+            name = Settings.Global.getString(context.getContentResolver(), Settings.Global.DEVICE_NAME);
+        }
+        catch (Exception ignored) {
+        }
+        name = name != null ? name.trim() : "";
+        String model = Build.MODEL != null ? Build.MODEL : "";
+        if (name.isEmpty()) name = model;
+        else if (!model.isEmpty() && !name.contains(model)) name += " (" + model + ")";
+        deviceName = name;
+    }
+
+    /** The device's name for a LAN/local server, or null for any other address (it stays private). */
+    static String deviceNameFor(String apiUrl) {
+        String name = deviceName;
+        return name != null && !name.isEmpty() && apiUrl != null && linesUrlFor(apiUrl) != null ? name : null;
+    }
 
     static void offer(TranslatorConfig config, String backend, String src, String out, Map<String, String> names) {
         if (config == null || src == null || out == null || src.isEmpty() || out.isEmpty()) return;
@@ -68,6 +94,8 @@ final class LineLogger {
             body.put("src", src);
             body.put("out", out);
             body.put("backend", backend);
+            String device = deviceNameFor(apiUrl);
+            if (device != null) body.put("device", device);
             if (names != null && !names.isEmpty()) body.put("names", new JSONObject(names));
         }
         catch (Exception e) {
@@ -123,7 +151,7 @@ final class LineLogger {
     }
 
     /** ".../v1/lines" on the same server, or null when the API URL is not a LAN/local address. */
-    private static String linesUrlFor(String apiUrl) {
+    private static synchronized String linesUrlFor(String apiUrl) {
         if (apiUrl.equals(checkedUrl)) return linesUrl;
         String result = null;
         try {

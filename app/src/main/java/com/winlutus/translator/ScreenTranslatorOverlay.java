@@ -1327,6 +1327,7 @@ public final class ScreenTranslatorOverlay {
                     }
                 }
                 if (translator == null) {
+                    LineLogger.initDeviceName(activity);
                     translator = new TextTranslator(cfg, activity.getCacheDir());
                     translator.setGamePrompt(gamePrompt);
                 }
