@@ -1246,9 +1246,9 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
             guestProgramLauncherComponent.setBox64Preset(shortcut != null ? shortcut.getExtra("box64Preset", container.getBox64Preset()) : container.getBox64Preset());
             guestProgramLauncherComponent.setBox64Version(shortcut != null ? shortcut.getExtra("box64Version", container.getBox64Version()) : container.getBox64Version());
-            guestProgramLauncherComponent.setFexVersion(container.getFexVersion());
-            guestProgramLauncherComponent.setFexPreset(container.getFexPreset());
-            guestProgramLauncherComponent.setFexPresetCustom(container.getFexPresetCustom());
+            guestProgramLauncherComponent.setFexVersion(shortcut != null ? shortcut.getExtra("fexVersion", container.getFexVersion()) : container.getFexVersion());
+            guestProgramLauncherComponent.setFexPreset(shortcut != null ? Integer.parseInt(shortcut.getExtra("fexPreset", String.valueOf(container.getFexPreset()))) : container.getFexPreset());
+            guestProgramLauncherComponent.setFexPresetCustom(shortcut != null ? shortcut.getExtra("fexPresetCustom", container.getFexPresetCustom()) : container.getFexPresetCustom());
             guestProgramLauncherComponent.setWineVersion(container.getWineVersion());
         }
 

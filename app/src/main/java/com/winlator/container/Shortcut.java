@@ -128,6 +128,11 @@ public class Shortcut {
         putIfMissing("wincomponents", container.getWinComponents());
         putIfMissing("box64Preset", container.getBox64Preset());
         putIfMissing("box64Version", container.getBox64Version());
+        if (isArm64EC()) {
+            putIfMissing("fexVersion", container.getFexVersion());
+            putIfMissing("fexPreset", String.valueOf(container.getFexPreset()));
+            putIfMissing("fexPresetCustom", container.getFexPresetCustom());
+        }
         putIfMissing("startAsFullscreen", String.valueOf(container.isStartAsFullscreen()));
         putIfMissing("useEGL", container.getExtra("useEGL", "y"));
         putIfMissing("mouseWarpOverride", container.getMouseWarpOverride());
@@ -141,6 +146,11 @@ public class Shortcut {
 
         putExtra(SNAPSHOT, "1");
         return true;
+    }
+
+    /* the container runs PC code with FEX instead of Box64 */
+    public boolean isArm64EC() {
+        return container != null && container.getWineVersion().contains("arm64ec");
     }
 
     private void putIfMissing(String name, String value) {
@@ -201,6 +211,11 @@ public class Shortcut {
             if (!extra.has("envVars")) extra.put("envVars", getExtra("envVars", container.getEnvVars()));
             if (!extra.has("box64Preset")) extra.put("box64Preset", getExtra("box64Preset", container.getBox64Preset()));
             if (!extra.has("box64Version")) extra.put("box64Version", getExtra("box64Version", container.getBox64Version()));
+            if (isArm64EC()) {
+                if (!extra.has("fexVersion")) extra.put("fexVersion", container.getFexVersion());
+                if (!extra.has("fexPreset")) extra.put("fexPreset", String.valueOf(container.getFexPreset()));
+                if (!extra.has("fexPresetCustom")) extra.put("fexPresetCustom", container.getFexPresetCustom());
+            }
             if (!extra.has("controlsProfile")) extra.put("controlsProfile", getExtra("controlsProfile", String.valueOf(container.getControlsProfile())));
             if (!extra.has("dinputMapperType")) extra.put("dinputMapperType", getExtra("dinputMapperType", String.valueOf(GamepadHandler.DINPUT_MAPPER_TYPE_XINPUT)));
             if (!extra.has("preferredInputApi")) extra.put("preferredInputApi", getExtra("preferredInputApi", String.valueOf(GamepadHandler.PreferredInputApi.AUTO.ordinal())));

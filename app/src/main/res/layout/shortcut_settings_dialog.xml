@@ -328,6 +328,7 @@
             android:visibility="gone">
 
             <FrameLayout
+                android:id="@+id/FLBox64"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp">
@@ -358,6 +359,53 @@
                     style="@style/FieldSetLabel"
                     android:background="?attr/colorSecondarySurface"
                     android:text="@string/box64" />
+            </FrameLayout>
+
+            <!-- Arm64EC Wine runs PC code with FEX -->
+            <FrameLayout
+                android:id="@+id/FLFEX"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:visibility="gone">
+
+                <LinearLayout style="@style/FieldSet">
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/fex_version" />
+
+                    <Spinner
+                        style="@style/ComboBox"
+                        android:id="@+id/SFEXVersion"
+                        android:layout_width="match_parent" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/fex_preset" />
+
+                    <Spinner
+                        style="@style/ComboBox"
+                        android:id="@+id/SFEXPresetCustom"
+                        android:layout_width="match_parent" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/fex_32bit_emulation" />
+
+                    <Spinner
+                        style="@style/ComboBox"
+                        android:id="@+id/SFEXPreset"
+                        android:layout_width="match_parent"
+                        android:entries="@array/fex_preset_entries" />
+                </LinearLayout>
+
+                <TextView
+                    style="@style/FieldSetLabel"
+                    android:background="?attr/colorSecondarySurface"
+                    android:text="@string/fex" />
             </FrameLayout>
 
             <FrameLayout

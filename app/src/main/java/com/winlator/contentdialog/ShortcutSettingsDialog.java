@@ -16,6 +16,7 @@ import com.winlator.GamesFragment;
 import com.winlator.box64.Box64PresetManager;
 import com.winlator.container.GraphicsDrivers;
 import com.winlator.container.Shortcut;
+import com.winlator.contents.ContentsManager;
 import com.winlator.core.AppUtils;
 import com.winlator.container.DXWrapperPicker;
 import com.winlator.core.DefaultVersion;
@@ -26,6 +27,7 @@ import com.winlator.core.GeneralComponents;
 import com.winlator.core.StringUtils;
 import com.winlator.core.WineInfo;
 import com.winlator.core.WineUtils;
+import com.winlator.fex.FEXPresetManager;
 import com.winlator.inputcontrols.ControlsProfile;
 import com.winlator.inputcontrols.InputControlsManager;
 import com.winlator.widget.EnvVarsView;
@@ -168,6 +170,21 @@ public class ShortcutSettingsDialog extends ContentDialog {
         final Spinner sBox64Version = findViewById(R.id.SBox64Version);
         GeneralComponents.loadSpinner(GeneralComponents.Type.BOX64, sBox64Version, shortcut.getExtra("box64Version", shortcut.container.getBox64Version()), DefaultVersion.BOX64);
 
+        final boolean isArm64EC = shortcut.isArm64EC();
+        final Spinner sFEXVersion = findViewById(R.id.SFEXVersion);
+        final Spinner sFEXPreset = findViewById(R.id.SFEXPreset);
+        final Spinner sFEXPresetCustom = findViewById(R.id.SFEXPresetCustom);
+        findViewById(R.id.FLBox64).setVisibility(isArm64EC ? View.GONE : View.VISIBLE);
+        findViewById(R.id.FLFEX).setVisibility(isArm64EC ? View.VISIBLE : View.GONE);
+        if (isArm64EC) {
+            ContentsManager contentsManager = new ContentsManager(context);
+            contentsManager.syncContents();
+            ContainerDetailFragment.updateFEXVersionSpinner(context, contentsManager, sFEXVersion);
+            AppUtils.setSpinnerSelectionFromValue(sFEXVersion, shortcut.getExtra("fexVersion", shortcut.container.getFexVersion()));
+            FEXPresetManager.loadSpinner(sFEXPresetCustom, shortcut.getExtra("fexPresetCustom", shortcut.container.getFexPresetCustom()));
+            sFEXPreset.setSelection(Integer.parseInt(shortcut.getExtra("fexPreset", String.valueOf(shortcut.container.getFexPreset()))));
+        }
+
         final Spinner sControlsProfile = findViewById(R.id.SControlsProfile);
         loadControlsProfileSpinner(sControlsProfile, shortcut.getExtra("controlsProfile", "0"));
 
@@ -246,6 +263,12 @@ public class ShortcutSettingsDialog extends ContentDialog {
 
                 String box64Version = StringUtils.parseIdentifier(sBox64Version.getSelectedItem());
                 shortcut.putExtra("box64Version", box64Version);
+
+                if (isArm64EC) {
+                    shortcut.putExtra("fexVersion", sFEXVersion.getSelectedItem().toString());
+                    shortcut.putExtra("fexPreset", String.valueOf(sFEXPreset.getSelectedItemPosition()));
+                    shortcut.putExtra("fexPresetCustom", FEXPresetManager.getSpinnerSelectedId(sFEXPresetCustom));
+                }
 
                 ArrayList<ControlsProfile> profiles = inputControlsManager.getProfiles(true);
                 int controlsProfile = sControlsProfile.getSelectedItemPosition() > 0 ? profiles.get(sControlsProfile.getSelectedItemPosition()-1).id : 0;
