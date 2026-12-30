@@ -39,6 +39,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private EnvVars envVars;
     private String box64Preset = Box64Preset.CONSERVATIVE;
     private String box64Version = DefaultVersion.BOX64;
+    private boolean strongMemoryOrder = false;
     /* where the Unix part of FEX is in the container (in aarch64-unix), newer versions have one */
     private static final String FEX_UNIX_LIB_PATH = "drive_c/windows/fex";
     private String fexVersion = "";
@@ -135,6 +136,12 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
     public void setBox64Preset(String box64Preset) {
         this.box64Preset = box64Preset;
+    }
+
+    /* the program shares data between threads without the barriers an ARM
+     * CPU needs, so Box64 has to keep the x86 memory order */
+    public void setStrongMemoryOrder(boolean strongMemoryOrder) {
+        this.strongMemoryOrder = strongMemoryOrder;
     }
 
     public String getBox64Version() {
@@ -397,6 +404,10 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         }
 
         envVars.putAll(Box64PresetManager.getEnvVars(context, box64Preset));
+        if (strongMemoryOrder) {
+            String strongMem = envVars.get("BOX64_DYNAREC_STRONGMEM");
+            if (strongMem == null || strongMem.isEmpty() || strongMem.equals("0")) envVars.put("BOX64_DYNAREC_STRONGMEM", "1");
+        }
 
         File box64RCFile = new File(rootFS.getRootDir(), "/etc/config.box64rc");
         envVars.put("BOX64_RCFILE", box64RCFile.getPath());

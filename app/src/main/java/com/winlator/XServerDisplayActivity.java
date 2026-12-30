@@ -1309,6 +1309,10 @@ public class XServerDisplayActivity extends AppCompatActivity {
             if (!envVars.has("WINEESYNC")) envVars.put("WINEESYNC", "1");
 
             guestProgramLauncherComponent.setBox64Preset(shortcut != null ? shortcut.getExtra("box64Preset", container.getBox64Preset()) : container.getBox64Preset());
+            if (isGodotDotNetGame(getGameExeFile())) {
+                Log.d("Winlator-box", "Godot C# game: Box64 strong memory order");
+                guestProgramLauncherComponent.setStrongMemoryOrder(true);
+            }
             guestProgramLauncherComponent.setBox64Version(shortcut != null ? shortcut.getExtra("box64Version", container.getBox64Version()) : container.getBox64Version());
             guestProgramLauncherComponent.setFexVersion(shortcut != null ? shortcut.getExtra("fexVersion", container.getFexVersion()) : container.getFexVersion());
             guestProgramLauncherComponent.setFexPreset(shortcut != null ? Integer.parseInt(shortcut.getExtra("fexPreset", String.valueOf(container.getFexPreset()))) : container.getFexPreset());
@@ -1929,6 +1933,33 @@ public class XServerDisplayActivity extends AppCompatActivity {
 
     private boolean isGenerateWineprefix() {
         return getIntent().getBooleanExtra("generate_wineprefix", false);
+    }
+
+    /* the game's executable as a local file, or null for links and URLs */
+    private File getGameExeFile() {
+        String unixPath = null;
+        if (shortcut != null) {
+            String path = shortcut.path;
+            if (path == null || path.endsWith(".lnk") || path.contains("://")) return null;
+            int dotIndex = path.lastIndexOf("."), spaceIndex;
+            if (dotIndex != -1 && (spaceIndex = path.indexOf(" ", dotIndex)) != -1) path = path.substring(0, spaceIndex);
+            unixPath = WineUtils.dosToUnixPath(path, container);
+        }
+        else if (getIntent().hasExtra("exec_path")) unixPath = getIntent().getStringExtra("exec_path");
+        return unixPath != null && !unixPath.isEmpty() ? new File(unixPath) : null;
+    }
+
+    /* Godot games using C# keep a list of their objects that the .NET finalizer
+     * thread also changes; without x86 memory order under Box64 it gets out of
+     * step and the game quits with "Disposable not registered" after a while */
+    private static boolean isGodotDotNetGame(File exeFile) {
+        File dir = exeFile != null ? exeFile.getParentFile() : null;
+        File[] dataDirs = dir != null ? dir.listFiles(f -> f.isDirectory() && f.getName().startsWith("data_")) : null;
+        if (dataDirs == null) return false;
+        for (File dataDir : dataDirs) {
+            if (new File(dataDir, "GodotSharp.dll").isFile()) return true;
+        }
+        return false;
     }
 
     private String getWineStartCommand() {
