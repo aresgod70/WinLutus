@@ -31,7 +31,7 @@ import java.util.List;
 
 /**
  * Modern icon-rail + right content panel drawer for Wine (XServerDisplayActivity).
- * Left rail icons ordered bottom-to-top above Exit: Screen, Controls, Profile, HUD, Tools.
+ * Left rail icons above Exit: Screen, Controls, Profile, Audio, HUD, Tools.
  */
 public final class XServerSidePanel extends FrameLayout {
     public interface Host {
@@ -67,6 +67,12 @@ public final class XServerSidePanel extends FrameLayout {
         void onImportProfile();
         void onExportProfile();
 
+        // Audio tab
+        boolean isAudioMuted();
+        void onAudioMutedChanged(boolean muted);
+        float getAudioVolume();
+        void onAudioVolumeChanged(float volume, boolean persist);
+
         // HUD tab
         void onHudConfigChanged();
         void onResetHud();
@@ -85,13 +91,14 @@ public final class XServerSidePanel extends FrameLayout {
     private static final int TAB_SCREEN = 0;
     private static final int TAB_CONTROLS = 1;
     private static final int TAB_PROFILE = 2;
-    private static final int TAB_HUD = 3;
-    private static final int TAB_TOOLS = 4;
+    private static final int TAB_AUDIO = 3;
+    private static final int TAB_HUD = 4;
+    private static final int TAB_TOOLS = 5;
 
     private final Host host;
     private final SharedPreferences prefs;
     private final boolean compact;
-    private final ImageView[] railButtons = new ImageView[5];
+    private final ImageView[] railButtons = new ImageView[6];
     private final LinearLayout contentContainer;
     private int activeTab = TAB_SCREEN;
     private boolean suppressSpinnerCallback = false;
@@ -118,11 +125,12 @@ public final class XServerSidePanel extends FrameLayout {
         cardBg.setStroke(dp(1), 0xFF2B313C);
         card.setBackground(cardBg);
 
-        // Left icon rail — ordered bottom-to-top above Exit
+        // Left icon rail
         LinearLayout rail = new LinearLayout(context);
         rail.setOrientation(LinearLayout.VERTICAL);
         rail.setGravity(Gravity.CENTER_HORIZONTAL);
-        rail.setPadding(dp(6), dp(12), dp(6), dp(12));
+        int railVPad = dp(compact ? 8 : 12);
+        rail.setPadding(dp(6), railVPad, dp(6), railVPad);
 
         // Top flexible spacer + bottom flexible spacer center the tab icons while pinning Exit at the bottom
         View spacerTop = new View(context);
@@ -131,12 +139,14 @@ public final class XServerSidePanel extends FrameLayout {
         railButtons[TAB_SCREEN] = makeRailButton(R.drawable.icon_fullscreen, 0xFFE6E9EF, () -> selectTab(TAB_SCREEN));
         railButtons[TAB_CONTROLS] = makeRailButton(R.drawable.icon_input_controls, 0xFFE6E9EF, () -> selectTab(TAB_CONTROLS));
         railButtons[TAB_PROFILE] = makeRailButton(R.drawable.icon_action_bar_list, 0xFFE6E9EF, () -> selectTab(TAB_PROFILE));
+        railButtons[TAB_AUDIO] = makeRailButton(getAudioRailIconRes(), 0xFFE6E9EF, () -> selectTab(TAB_AUDIO));
         railButtons[TAB_HUD] = makeRailButton(R.drawable.icon_hud, 0xFFE6E9EF, () -> selectTab(TAB_HUD));
         railButtons[TAB_TOOLS] = makeRailButton(R.drawable.icon_settings, 0xFFE6E9EF, () -> selectTab(TAB_TOOLS));
 
         rail.addView(railButtons[TAB_SCREEN]);
         rail.addView(railButtons[TAB_CONTROLS]);
         rail.addView(railButtons[TAB_PROFILE]);
+        rail.addView(railButtons[TAB_AUDIO]);
         rail.addView(railButtons[TAB_HUD]);
         rail.addView(railButtons[TAB_TOOLS]);
 
@@ -146,8 +156,8 @@ public final class XServerSidePanel extends FrameLayout {
         View railDivider = new View(context);
         railDivider.setBackgroundColor(0xFF262C36);
         LinearLayout.LayoutParams divLp = new LinearLayout.LayoutParams(dp(28), dp(1));
-        divLp.topMargin = dp(6);
-        divLp.bottomMargin = dp(8);
+        divLp.topMargin = dp(compact ? 4 : 6);
+        divLp.bottomMargin = dp(compact ? 4 : 8);
         rail.addView(railDivider, divLp);
 
         ImageView btnExit = makeRailButton(R.drawable.icon_exit, 0xFFF28B82, host::onExit);
@@ -182,11 +192,24 @@ public final class XServerSidePanel extends FrameLayout {
     }
 
     public void refreshState() {
+        updateAudioRailIcon();
         renderActiveTab();
+    }
+
+    private int getAudioRailIconRes() {
+        boolean silent = host.isAudioMuted() || Math.round(host.getAudioVolume() * 100f) <= 0;
+        return silent ? R.drawable.icon_volume_off : R.drawable.icon_volume_up;
+    }
+
+    private void updateAudioRailIcon() {
+        if (railButtons[TAB_AUDIO] != null) {
+            railButtons[TAB_AUDIO].setImageResource(getAudioRailIconRes());
+        }
     }
 
     private void selectTab(int tab) {
         activeTab = tab;
+        updateAudioRailIcon();
         for (int i = 0; i < railButtons.length; i++) {
             boolean sel = (i == activeTab);
             GradientDrawable bg = new GradientDrawable();
@@ -208,6 +231,9 @@ public final class XServerSidePanel extends FrameLayout {
         }
         else if (activeTab == TAB_PROFILE) {
             buildProfileTab();
+        }
+        else if (activeTab == TAB_AUDIO) {
+            buildAudioTab();
         }
         else if (activeTab == TAB_HUD) {
             buildHudTab();
@@ -274,6 +300,113 @@ public final class XServerSidePanel extends FrameLayout {
         contentContainer.addView(makeActionButton(ctx.getString(R.string.remove), host::onDeleteProfile));
         contentContainer.addView(makeActionButton(ctx.getString(R.string.import_profile), host::onImportProfile));
         contentContainer.addView(makeActionButton(ctx.getString(R.string.export_profile), host::onExportProfile));
+    }
+
+    private void buildAudioTab() {
+        Context ctx = getContext();
+        contentContainer.addView(makeTitle(ctx.getString(R.string.audio)));
+
+        final int initialPct = Math.max(0, Math.min(100, Math.round(host.getAudioVolume() * 100f)));
+        final TextView volLabel = makeSubLabel(formatVolumeLabel(initialPct, host.isAudioMuted()));
+
+        final TextView[] presetButtons = new TextView[4];
+        final int[] presets = {25, 50, 75, 100};
+
+        contentContainer.addView(makeSwitchCard("Mute Audio", host.isAudioMuted(), checked -> {
+            host.onAudioMutedChanged(checked);
+            int curPct = Math.max(0, Math.min(100, Math.round(host.getAudioVolume() * 100f)));
+            volLabel.setText(formatVolumeLabel(curPct, checked));
+            styleVolumePresetButtons(presetButtons, presets, curPct, checked);
+            updateAudioRailIcon();
+        }));
+
+        contentContainer.addView(makeSectionHeader("VOLUME"));
+        contentContainer.addView(volLabel);
+
+        final SeekBar sbVolume = new SeekBar(ctx);
+        sbVolume.setMax(100);
+        sbVolume.setProgress(initialPct);
+        sbVolume.setProgressTintList(ColorStateList.valueOf(Color.WHITE));
+        sbVolume.setThumbTintList(ColorStateList.valueOf(Color.WHITE));
+        sbVolume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int p, boolean fromUser) {
+                if (!fromUser) return;
+                host.onAudioVolumeChanged(p / 100f, false);
+                volLabel.setText(formatVolumeLabel(p, host.isAudioMuted()));
+                styleVolumePresetButtons(presetButtons, presets, p, host.isAudioMuted());
+                updateAudioRailIcon();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {}
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                int p = seekBar.getProgress();
+                host.onAudioVolumeChanged(p / 100f, true);
+                volLabel.setText(formatVolumeLabel(p, host.isAudioMuted()));
+                styleVolumePresetButtons(presetButtons, presets, p, host.isAudioMuted());
+                updateAudioRailIcon();
+            }
+        });
+        LinearLayout.LayoutParams sbLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sbLp.bottomMargin = dp(12);
+        sbVolume.setLayoutParams(sbLp);
+        contentContainer.addView(sbVolume);
+
+        contentContainer.addView(makeSectionHeader("PRESETS"));
+        LinearLayout presetRow = new LinearLayout(ctx);
+        presetRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < presets.length; i++) {
+            final int pct = presets[i];
+            TextView pill = new TextView(ctx);
+            pill.setText(pct + "%");
+            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, compact ? 12 : 13);
+            pill.setTypeface(Typeface.DEFAULT_BOLD);
+            pill.setGravity(Gravity.CENTER);
+            pill.setPadding(dp(4), dp(compact ? 8 : 10), dp(4), dp(compact ? 8 : 10));
+            pill.setOnClickListener(v -> {
+                if (host.isAudioMuted()) {
+                    host.onAudioMutedChanged(false);
+                }
+                host.onAudioVolumeChanged(pct / 100f, true);
+                updateAudioRailIcon();
+                renderActiveTab();
+            });
+            LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) pLp.leftMargin = dp(6);
+            pill.setLayoutParams(pLp);
+            presetButtons[i] = pill;
+            presetRow.addView(pill);
+        }
+        styleVolumePresetButtons(presetButtons, presets, initialPct, host.isAudioMuted());
+        LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prLp.bottomMargin = dp(compact ? 8 : 10);
+        presetRow.setLayoutParams(prLp);
+        contentContainer.addView(presetRow);
+    }
+
+    private String formatVolumeLabel(int pct, boolean muted) {
+        String base = getContext().getString(R.string.volume) + ": " + pct + "%";
+        return muted ? base + " (Muted)" : base;
+    }
+
+    private void styleVolumePresetButtons(TextView[] buttons, int[] presets, int currentPct, boolean muted) {
+        for (int i = 0; i < buttons.length; i++) {
+            TextView btn = buttons[i];
+            if (btn == null) continue;
+            boolean active = !muted && currentPct == presets[i];
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(active ? 0xFF2B313C : 0xFF181C23);
+            bg.setCornerRadius(dp(10));
+            bg.setStroke(dp(1), active ? 0xFFE6E9EF : 0xFF353C47);
+            btn.setBackground(bg);
+            btn.setTextColor(active ? Color.WHITE : 0xFFE6E9EF);
+        }
     }
 
     private void buildHudTab() {
@@ -518,11 +651,13 @@ public final class XServerSidePanel extends FrameLayout {
         iv.setImageResource(iconRes);
         iv.setImageTintList(ColorStateList.valueOf(tint));
         iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-        iv.setPadding(dp(9), dp(9), dp(9), dp(9));
-        int sz = dp(compact ? 40 : 44);
+        int pad = dp(compact ? 8 : 9);
+        iv.setPadding(pad, pad, pad, pad);
+        int sz = dp(compact ? 36 : 42);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sz, sz);
-        lp.topMargin = dp(3);
-        lp.bottomMargin = dp(3);
+        int vMargin = dp(compact ? 2 : 3);
+        lp.topMargin = vMargin;
+        lp.bottomMargin = vMargin;
         iv.setLayoutParams(lp);
         iv.setOnClickListener(v -> onClick.run());
         return iv;

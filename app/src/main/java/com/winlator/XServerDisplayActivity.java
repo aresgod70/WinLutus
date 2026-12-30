@@ -144,6 +144,8 @@ public class XServerDisplayActivity extends AppCompatActivity {
     private KeyValueSet[] dxwrapperConfig;
     private KeyValueSet[] graphicsDriverConfig;
     private KeyValueSet audioDriverConfig;
+    private float audioVolume = AudioDriverConfigDialog.DEFAULT_VOLUME;
+    private boolean audioMuted = false;
     private String wincomponents;
     private String winVersion;
     private WineInfo wineInfo;
@@ -347,6 +349,9 @@ public class XServerDisplayActivity extends AppCompatActivity {
             this.graphicsDriverConfig = GraphicsDrivers.parseConfigs(graphicsDriver, graphicsDriverConfig);
             this.dxwrapper = DXWrappers.parseIdentifier(dxwrapper);
             this.dxwrapperConfig = DXWrappers.parseConfigs(dxwrapper, dxwrapperConfig);
+            this.audioVolume = Mathf.clamp(audioDriverConfig.getFloat("volume", AudioDriverConfigDialog.DEFAULT_VOLUME), 0.0f, 1.0f);
+            this.audioMuted = audioDriverConfig.getBoolean("muted", false);
+            if (sidePanel != null) sidePanel.refreshState();
 
             winHandler.gamepadHandler.setPreferredInputApi(GamepadHandler.PreferredInputApi.values()[preferredInputApiIdx]);
         }
@@ -836,6 +841,30 @@ public class XServerDisplayActivity extends AppCompatActivity {
             }
 
             @Override
+            public boolean isAudioMuted() {
+                return audioMuted;
+            }
+
+            @Override
+            public void onAudioMutedChanged(boolean muted) {
+                audioMuted = muted;
+                applyLiveAudioMute();
+                persistAudioConfig();
+            }
+
+            @Override
+            public float getAudioVolume() {
+                return audioVolume;
+            }
+
+            @Override
+            public void onAudioVolumeChanged(float volume, boolean persist) {
+                audioVolume = Mathf.clamp(volume, 0.0f, 1.0f);
+                applyLiveAudioVolume();
+                if (persist) persistAudioConfig();
+            }
+
+            @Override
             public void onHudConfigChanged() {
                 if (performanceHudView != null) {
                     performanceHudView.applyConfig();
@@ -909,6 +938,41 @@ public class XServerDisplayActivity extends AppCompatActivity {
     private ControlsProfile getActiveProfile() {
         if (inputControlsView == null || inputControlsView.getVisibility() != View.VISIBLE) return null;
         return inputControlsView.getProfile();
+    }
+
+    private void applyLiveAudioVolume() {
+        if (environment == null) return;
+        ALSAServerComponent alsa = environment.getComponent(ALSAServerComponent.class);
+        if (alsa != null) alsa.setVolume(audioVolume);
+        PulseAudioComponent pulse = environment.getComponent(PulseAudioComponent.class);
+        if (pulse != null) pulse.setLiveVolume(audioVolume);
+    }
+
+    private void applyLiveAudioMute() {
+        if (environment == null) return;
+        ALSAServerComponent alsa = environment.getComponent(ALSAServerComponent.class);
+        if (alsa != null) alsa.setUserMuted(audioMuted);
+        PulseAudioComponent pulse = environment.getComponent(PulseAudioComponent.class);
+        if (pulse != null) pulse.setUserMuted(audioMuted);
+    }
+
+    private void persistAudioConfig() {
+        String volStr = String.format(java.util.Locale.ENGLISH, "%.2f", audioVolume);
+        String muteStr = audioMuted ? "1" : "0";
+        if (shortcut != null) {
+            KeyValueSet cfg = new KeyValueSet(shortcut.getExtra("audioDriverConfig",
+                container != null ? container.getAudioDriverConfig() : ""));
+            cfg.put("volume", volStr);
+            cfg.put("muted", muteStr);
+            shortcut.putExtra("audioDriverConfig", cfg.toString());
+            shortcut.saveData();
+        } else if (container != null) {
+            KeyValueSet cfg = new KeyValueSet(container.getAudioDriverConfig());
+            cfg.put("volume", volStr);
+            cfg.put("muted", muteStr);
+            container.setAudioDriverConfig(cfg.toString());
+            container.saveData();
+        }
     }
 
     private void persistSelectedControlsProfile(int profileId) {
@@ -1273,6 +1337,8 @@ public class XServerDisplayActivity extends AppCompatActivity {
             envVars.put("ANDROID_ASERVER_USE_SHM", ALSAClient.USE_SHARED_MEMORY ? "true" : "false");
 
             ALSAClient.Options options = ALSAClient.Options.fromKeyValueSet(audioDriverConfig);
+            options.volume = audioVolume;
+            options.muted = audioMuted;
             try {
                 options.debugLevel = Byte.parseByte(envVars.get("WINLUTUS_ALSA_DEBUG"));
             }
@@ -1283,9 +1349,10 @@ public class XServerDisplayActivity extends AppCompatActivity {
             PulseAudioComponent pulseAudioComponent = new PulseAudioComponent(UnixSocketConfig.create(rootPath, UnixSocketConfig.PULSE_SERVER_PATH));
             envVars.put("PULSE_SERVER", rootPath+UnixSocketConfig.PULSE_SERVER_PATH);
 
+            pulseAudioComponent.setVolume(audioVolume);
+            pulseAudioComponent.setUserMuted(audioMuted);
             if (!audioDriverConfig.isEmpty()) {
                 envVars.put("PULSE_LATENCY_MSEC", audioDriverConfig.getInt("latencyMillis", AudioDriverConfigDialog.DEFAULT_LATENCY_MILLIS));
-                pulseAudioComponent.setVolume(audioDriverConfig.getFloat("volume", AudioDriverConfigDialog.DEFAULT_VOLUME));
                 pulseAudioComponent.setPerformanceMode(audioDriverConfig.getInt("performanceMode", AudioDriverConfigDialog.DEFAULT_PERFORMANCE_MODE));
                 pulseAudioComponent.setLatencyMillis(audioDriverConfig.getInt("latencyMillis", AudioDriverConfigDialog.DEFAULT_LATENCY_MILLIS));
             }

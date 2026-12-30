@@ -83,9 +83,15 @@ public class ALSAClient {
     public static class Options {
         public short latencyMillis = AudioDriverConfigDialog.DEFAULT_LATENCY_MILLIS;
         public byte performanceMode = AudioTrack.PERFORMANCE_MODE_LOW_LATENCY;
-        public float volume = AudioDriverConfigDialog.DEFAULT_VOLUME;
+        public volatile float volume = AudioDriverConfigDialog.DEFAULT_VOLUME;
+        public volatile boolean muted = false;
+        public volatile boolean lifecycleMuted = false;
         /* WINLUTUS_ALSA_DEBUG: 1 logs statistics, 2 also saves the audio of each stream */
         public byte debugLevel = 0;
+
+        public float getEffectiveVolume() {
+            return (muted || lifecycleMuted) ? 0.0f : volume;
+        }
 
         public static Options fromKeyValueSet(KeyValueSet config) {
             if (config == null || config.isEmpty()) return new Options();
@@ -103,6 +109,7 @@ public class ALSAClient {
             }
 
             options.volume = config.getFloat("volume", AudioDriverConfigDialog.DEFAULT_VOLUME);
+            options.muted = config.getBoolean("muted", false);
             options.latencyMillis = (short)config.getInt("latencyMillis", AudioDriverConfigDialog.DEFAULT_LATENCY_MILLIS);
             return options;
         }
@@ -207,7 +214,8 @@ public class ALSAClient {
             ProcessHelper.debugLog("ALSAClient: output route changed, track buffer "+size+" capacity "+track.getBufferCapacityInFrames());
         }, new Handler(Looper.getMainLooper()));
 
-        if (options.volume != 1.0f) track.setVolume(options.volume);
+        float effectiveVolume = options.getEffectiveVolume();
+        if (effectiveVolume != 1.0f) track.setVolume(effectiveVolume);
         audioTrack = track;
         track.play();
         startWriter();

@@ -39,11 +39,28 @@ public class ALSAServerComponent extends EnvironmentComponent {
         }
     }
 
+    @Override
     public void setMuted(boolean muted) {
+        options.lifecycleMuted = muted;
+        applyVolume();
+    }
+
+    public void setUserMuted(boolean muted) {
+        options.muted = muted;
+        applyVolume();
+    }
+
+    public void setVolume(float volume) {
+        options.volume = volume;
+        applyVolume();
+    }
+
+    private void applyVolume() {
         if (connector != null) {
+            float effective = options.getEffectiveVolume();
             for (com.winlator.xconnector.ConnectedClient client : connector.getClients()) {
                 ALSAClient alsaClient = (ALSAClient)client.getTag();
-                if (alsaClient != null) alsaClient.setVolume(muted ? 0 : options.volume);
+                if (alsaClient != null) alsaClient.setVolume(effective);
             }
         }
     }

@@ -34,6 +34,7 @@ public class AudioDriverConfigDialog extends ContentDialog {
             newConfig.put("performanceMode", sPerformanceMode.getSelectedItemPosition());
             newConfig.put("volume", sbVolume.getValue() / 100.0f);
             newConfig.put("latencyMillis", (int)sbLatencyMillis.getValue());
+            if (config.getBoolean("muted", false)) newConfig.put("muted", "1");
             anchor.setTag(newConfig.toString());
         });
     }

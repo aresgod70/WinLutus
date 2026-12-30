@@ -25,12 +25,18 @@ import android.content.SharedPreferences;
 public class PulseAudioComponent extends EnvironmentComponent {
     private final UnixSocketConfig socketConfig;
     private static int pid = -1;
-    private float volume = AudioDriverConfigDialog.DEFAULT_VOLUME;
+    private volatile float volume = AudioDriverConfigDialog.DEFAULT_VOLUME;
+    private volatile boolean userMuted = false;
+    private volatile boolean lifecycleMuted = false;
     private byte performanceMode = AudioDriverConfigDialog.DEFAULT_PERFORMANCE_MODE;
     private int latencyMillis = AudioDriverConfigDialog.DEFAULT_LATENCY_MILLIS;
     /* bump when assets/pulseaudio.tzst changes, so installed copies are replaced */
     private static final String PACKAGE_VERSION = "2";
     private static final Object lock = new Object();
+    private final Object volumeLock = new Object();
+    private boolean volumeUpdatePending = false;
+    private boolean volumeUpdateRerun = false;
+    private boolean volumeDirtyWhilePaused = false;
     private static final int ROUTE_CHANGE_DELAY = 1000;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private AudioDeviceCallback audioDeviceCallback;
@@ -47,6 +53,8 @@ public class PulseAudioComponent extends EnvironmentComponent {
 
     private static native boolean reopenSink(String server, String sinkName);
 
+    private static native boolean setSinkVolumeAndMute(String server, String sinkName, float volume, boolean muted);
+
     public PulseAudioComponent(UnixSocketConfig socketConfig) {
         this.socketConfig = socketConfig;
     }
@@ -55,6 +63,10 @@ public class PulseAudioComponent extends EnvironmentComponent {
     public void start() {
         synchronized (lock) {
             stop();
+            sinkGeneration = 0;
+            sinkName = "AAudioSink";
+            paused = false;
+            volumeDirtyWhilePaused = false;
             pid = execPulseAudio();
         }
         registerAudioDeviceCallback();
@@ -79,6 +91,16 @@ public class PulseAudioComponent extends EnvironmentComponent {
         this.volume = volume;
     }
 
+    public void setLiveVolume(float volume) {
+        this.volume = volume;
+        scheduleVolumeApply();
+    }
+
+    public void setUserMuted(boolean muted) {
+        this.userMuted = muted;
+        scheduleVolumeApply();
+    }
+
     public int getPerformanceMode() {
         return performanceMode;
     }
@@ -92,7 +114,12 @@ public class PulseAudioComponent extends EnvironmentComponent {
     }
 
     private String getSinkArgs(String sinkName) {
-        return "sink_name="+sinkName+" volume="+volume+" performance_mode="+performanceMode+" latency_msec="+latencyMillis;
+        return "sink_name="+sinkName+" volume=1.0 performance_mode="+performanceMode+" latency_msec="+latencyMillis;
+    }
+
+    private static int toPulseVolume(float v) {
+        if (v <= 0.0f) return 0;
+        return (int)Math.round(Math.cbrt(v) * 65536.0);
     }
 
     /* On an output route change (Bluetooth, USB or wired headset) the sink's AAudio stream
@@ -153,8 +180,11 @@ public class PulseAudioComponent extends EnvironmentComponent {
             new Thread(() -> {
                 if (pid == -1 || reopenSink(server, currentSink)) return;
                 if (recreateSink(server, sinkArgs)) {
-                    sinkGeneration++;
-                    sinkName = newSink;
+                    synchronized (lock) {
+                        sinkGeneration++;
+                        sinkName = newSink;
+                    }
+                    scheduleVolumeApply();
                 }
                 else Log.w("PulseAudioComponent", "Failed to recreate the AAudio sink");
             }).start();
@@ -177,10 +207,14 @@ public class PulseAudioComponent extends EnvironmentComponent {
         }
 
         File configFile = new File(workingDir, "default.pa");
+        int paVolume = toPulseVolume(volume);
+        boolean effectiveMuted = userMuted || lifecycleMuted;
         FileUtils.writeString(configFile, String.join("\n",
             "load-module module-native-protocol-unix auth-anonymous=1 auth-cookie-enabled=0 socket=\""+socketConfig.path+"\"",
             "load-module module-aaudio-sink "+getSinkArgs("AAudioSink"),
-            "set-default-sink AAudioSink"
+            "set-default-sink AAudioSink",
+            "set-sink-volume AAudioSink "+paVolume,
+            "set-sink-mute AAudioSink "+(effectiveMuted ? "1" : "0")
         ));
 
         File modulesDir = new File(workingDir, "modules");
@@ -219,10 +253,16 @@ public class PulseAudioComponent extends EnvironmentComponent {
         SharedPreferences preferences = PreferenceManager.getDefaultSharedPreferences(context);
         if (preferences.getBoolean("enable_background_protection", false)) return;
 
+        boolean applyAfterResume = false;
         synchronized (lock) {
             if (pid != -1) ProcessHelper.resumeProcess(pid);
             paused = false;
+            if (volumeDirtyWhilePaused) {
+                volumeDirtyWhilePaused = false;
+                applyAfterResume = true;
+            }
         }
+        if (applyAfterResume) scheduleVolumeApply();
         if (routeChangePending) {
             routeChangePending = false;
             scheduleSinkRecreation();
@@ -231,6 +271,55 @@ public class PulseAudioComponent extends EnvironmentComponent {
 
     @Override
     public void setMuted(boolean muted) {
-        // TODO: Implement muting for external PulseAudio process if possible
+        this.lifecycleMuted = muted;
+        scheduleVolumeApply();
+    }
+
+    private void scheduleVolumeApply() {
+        synchronized (lock) {
+            if (pid == -1) return;
+            if (paused) {
+                volumeDirtyWhilePaused = true;
+                return;
+            }
+        }
+        synchronized (volumeLock) {
+            if (volumeUpdatePending) {
+                volumeUpdateRerun = true;
+                return;
+            }
+            volumeUpdatePending = true;
+        }
+        new Thread(this::runVolumeLoop, "PulseCtlVolume").start();
+    }
+
+    private void runVolumeLoop() {
+        while (true) {
+            final float targetVol;
+            final boolean targetMute;
+            final String currentSink;
+            synchronized (lock) {
+                if (pid == -1 || paused) {
+                    if (paused) volumeDirtyWhilePaused = true;
+                    synchronized (volumeLock) {
+                        volumeUpdatePending = false;
+                        volumeUpdateRerun = false;
+                    }
+                    return;
+                }
+                targetVol = this.volume;
+                targetMute = this.userMuted || this.lifecycleMuted;
+                currentSink = this.sinkName;
+            }
+            setSinkVolumeAndMute("unix:"+socketConfig.path, currentSink, targetVol, targetMute);
+            synchronized (volumeLock) {
+                if (volumeUpdateRerun) {
+                    volumeUpdateRerun = false;
+                    continue;
+                }
+                volumeUpdatePending = false;
+                return;
+            }
+        }
     }
 }
