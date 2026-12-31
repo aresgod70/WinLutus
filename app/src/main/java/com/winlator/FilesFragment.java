@@ -250,7 +250,25 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private static final String ARG_START_PATH = "start_path";
+    private static final String ARG_SCAN_PICK = "scan_pick";
+    private static final String ARG_SCAN_CONTAINER = "scan_container";
+    private static final String PREF_SCAN_PICK_LAST = "files_scan_pick_last";
     private String pendingStartPath;
+    private boolean scanPick;
+    private int scanPickContainerId;
+    private LinearLayout scanPickBar;
+    private TextView scanPickPath;
+    private Button scanPickButton;
+
+    /** Opens the File Manager to choose a folder to scan for games (containerId 0 = native games). */
+    public static FilesFragment newScanPicker(int containerId) {
+        FilesFragment fragment = new FilesFragment();
+        Bundle args = new Bundle();
+        args.putBoolean(ARG_SCAN_PICK, true);
+        args.putInt(ARG_SCAN_CONTAINER, containerId);
+        fragment.setArguments(args);
+        return fragment;
+    }
 
     /** startPath: a folder to open once the storages are known (null = the storage list). */
     public static FilesFragment newInstance(String startPath) {
@@ -268,6 +286,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         super.onCreate(savedInstanceState);
         Bundle args = getArguments();
         if (args != null && savedInstanceState == null) pendingStartPath = args.getString(ARG_START_PATH);
+        if (args != null && args.getBoolean(ARG_SCAN_PICK, false)) {
+            scanPick = true;
+            scanPickContainerId = args.getInt(ARG_SCAN_CONTAINER, 0);
+            if (savedInstanceState == null) pendingStartPath = preferences.getString(PREF_SCAN_PICK_LAST, null);
+        }
         viewStyle = ViewStyle.valueOf(preferences.getString("files_view_style", "LIST"));
         showHidden = preferences.getBoolean("files_show_hidden", false);
         netDrives = new NetDrives(requireContext());
@@ -351,6 +374,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
         transferBar = inflater.inflate(R.layout.files_transfer_bar, root, false);
         root.addView(transferBar);
+        if (scanPick) root.addView(createScanPickBar(inflater.getContext()));
 
         actionBarView = (LinearLayout)inflater.inflate(R.layout.files_action_bar, root, false);
         root.addView(actionBarView);
@@ -1863,7 +1887,59 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         updateSelectionBar();
     }
 
+    // ---- choosing a folder to scan for games ----
+
+    private LinearLayout createScanPickBar(Context context) {
+        float density = context.getResources().getDisplayMetrics().density;
+        scanPickBar = new LinearLayout(context);
+        scanPickBar.setOrientation(LinearLayout.HORIZONTAL);
+        scanPickBar.setGravity(Gravity.CENTER_VERTICAL);
+        int pad = (int)(10 * density);
+        scanPickBar.setPadding(pad, pad / 2, pad, pad / 2);
+        TypedValue value = new TypedValue();
+        if (context.getTheme().resolveAttribute(R.attr.colorSecondaryVariant, value, true)) scanPickBar.setBackgroundColor(value.data);
+
+        scanPickPath = new TextView(context);
+        scanPickPath.setMaxLines(2);
+        scanPickPath.setEllipsize(TextUtils.TruncateAt.START);
+        scanPickPath.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        if (context.getTheme().resolveAttribute(R.attr.colorPrimaryText, value, true)) scanPickPath.setTextColor(value.data);
+        scanPickBar.addView(scanPickPath, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+
+        Button cancel = new Button(context);
+        cancel.setText(R.string.cancel);
+        cancel.setOnClickListener((v) -> {
+            MainActivity activity = (MainActivity)getActivity();
+            if (activity != null) activity.showGamesTab();
+        });
+        scanPickBar.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        scanPickButton = new Button(context);
+        scanPickButton.setText(R.string.files_scan_this_folder);
+        scanPickButton.setOnClickListener((v) -> {
+            File dir = currentLocalDir();
+            if (dir == null) {
+                AppUtils.showToast(getContext(), R.string.files_scan_open_folder_first);
+                return;
+            }
+            preferences.edit().putString(PREF_SCAN_PICK_LAST, dir.getPath()).apply();
+            showGamesScan(dir.getPath(), scanPickContainerId);
+        });
+        scanPickBar.addView(scanPickButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        updateScanPickBar();
+        return scanPickBar;
+    }
+
+    private void updateScanPickBar() {
+        if (scanPickBar == null) return;
+        File dir = currentLocalDir();
+        scanPickPath.setText(dir != null ? dir.getPath() : getString(R.string.files_scan_open_folder_first));
+        scanPickButton.setEnabled(dir != null);
+        scanPickButton.setAlpha(dir != null ? 1f : 0.5f);
+    }
+
     private void updateSelectionBar() {
+        updateScanPickBar();
         boolean selecting = !selectedKeys.isEmpty();
         if (actionBarView != null) {
             actionBarView.setVisibility(selecting ? View.VISIBLE : View.GONE);

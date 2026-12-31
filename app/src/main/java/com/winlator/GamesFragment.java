@@ -1091,10 +1091,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     private void pickFolderToScan() {
         MainActivity activity = (MainActivity) getActivity();
         if (activity == null) return;
-        activity.setOpenFileCallback((uri) -> {
-            if (uri != null) scanFolder(uri);
-        });
-        activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), MainActivity.OPEN_FILE_REQUEST_CODE);
+        activity.showScanFolderPicker(0);
     }
 
     private static String canonicalPath(File file) {
@@ -1152,10 +1149,6 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             }
         }
         return false;
-    }
-
-    private void scanFolder(Uri uri) {
-        scanFolderPath(FileUtils.getFilePathFromUri(uri));
     }
 
     private void scanFolderPath(String path) {
@@ -2386,10 +2379,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             }
             MainActivity activity = (MainActivity) getActivity();
             if (activity == null) return;
-            activity.setOpenFileCallback((uri) -> {
-                if (uri != null) scanFolderForWineGames(container, uri);
-            });
-            activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), MainActivity.OPEN_FILE_REQUEST_CODE);
+            activity.showScanFolderPicker(container.id);
         });
         dialog.show();
     }
@@ -2422,12 +2412,6 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                 }
             }
         }
-    }
-
-    private void scanFolderForWineGames(Container container, Uri uri) {
-        String path = FileUtils.getFilePathFromUri(uri);
-        if (path == null) path = uri.getPath();
-        scanFolderForWineGames(container, path);
     }
 
     private void scanFolderForWineGames(Container container, String path) {

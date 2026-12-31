@@ -298,6 +298,19 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         return true;
     }
 
+    /** From Games: choose the folder to scan in the File Manager (containerId 0 = native games). */
+    public void showScanFolderPicker(int containerId) {
+        showFragment(FilesFragment.newScanPicker(containerId));
+        NavigationView navigationView = findViewById(R.id.NavigationView);
+        navigationView.setCheckedItem(R.id.menu_item_files);
+    }
+
+    public void showGamesTab() {
+        showFragment(new GamesFragment());
+        NavigationView navigationView = findViewById(R.id.NavigationView);
+        navigationView.setCheckedItem(R.id.menu_item_shortcuts);
+    }
+
     /** From the File Manager: switch to Games and scan a folder (containerId 0 = native games). */
     public void showGamesScan(String path, int containerId) {
         showFragment(GamesFragment.newScan(path, containerId));

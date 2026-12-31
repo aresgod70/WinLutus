@@ -519,6 +519,8 @@
     <string name="games">Games</string>
     <string name="games_scan_wine">Scan Wines</string>
     <string name="games_scan_native">Scan Natives</string>
+    <string name="files_scan_this_folder">Scan this folder</string>
+    <string name="files_scan_open_folder_first">Open the game folder, then tap Scan this folder</string>
     <string name="games_export_only_wine">Only Wine shortcuts can be exported</string>
     <string name="files">File Manager</string>
     <string name="files_internal_storage">Internal storage</string>
