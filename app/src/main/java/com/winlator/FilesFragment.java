@@ -1933,9 +1933,16 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         return pickBar;
     }
 
+    /** The folder a folder/save pick uses: one selected local folder, else the open folder. */
+    private File pickTargetDir() {
+        List<Entry> selected = getSelected();
+        if (selected.size() == 1 && selected.get(0).dir && selected.get(0).isLocal()) return selected.get(0).file;
+        return currentLocalDir();
+    }
+
     private void updatePickBar() {
         if (pickBar == null) return;
-        File dir = currentLocalDir();
+        File dir = pickMode == PICK_FILE ? currentLocalDir() : pickTargetDir();
         boolean enabled;
         if (pickMode == PICK_FILE) {
             pickPath.setText(dir != null ? dir.getPath() : getString(R.string.files_pick_tap_file));
@@ -1975,7 +1982,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private void onPickButton() {
-        File dir = currentLocalDir();
+        File dir = pickMode == PICK_FILE ? currentLocalDir() : pickTargetDir();
         if (pickMode == PICK_FILE) {
             ArrayList<File> files = new ArrayList<>();
             for (Entry entry : getSelected()) {
@@ -2007,7 +2014,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private void finishPick(List<File> files) {
-        File dir = currentLocalDir();
+        File dir = pickMode == PICK_FILE ? currentLocalDir() : pickTargetDir();
         if (files != null && dir != null) preferences.edit().putString(pickRemember, dir.getPath()).apply();
         MainActivity activity = (MainActivity)getActivity();
         if (activity != null) activity.finishFilePicker(files);
