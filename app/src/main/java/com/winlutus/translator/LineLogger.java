@@ -85,7 +85,7 @@ final class LineLogger {
     }
 
     static void offer(TranslatorConfig config, String backend, String src, String out, Map<String, String> names) {
-        if (config == null || src == null || out == null || src.isEmpty() || out.isEmpty()) return;
+        if (config == null || !config.sendLines || src == null || out == null || src.isEmpty() || out.isEmpty()) return;
         if (System.currentTimeMillis() < downUntil) return;
         final String apiUrl = config.apiUrl;
         if (apiUrl == null || apiUrl.isEmpty()) return;

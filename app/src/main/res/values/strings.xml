@@ -719,6 +719,8 @@
     <string name="external_godot_embedded_pck_unsupported">Embedded .exe Godot packs require Winlator Godot companion APK</string>
     <string name="screen_translator">Translator</string>
     <string name="enable_screen_translator">Enable Translator</string>
+    <string name="translator_send_lines">Send translated lines to my server</string>
+    <string name="translator_send_lines_summary">Only to a server on your local network (the API URL), to fix and train later</string>
     <string name="translator_source_lang">Source language</string>
     <string name="translator_target_lang">Target language</string>
     <string name="translator_ocr_engine">OCR engine</string>

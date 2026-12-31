@@ -187,6 +187,8 @@ public class TranslatorFragment extends Fragment {
         etApiKey.setText(cfg.apiKey);
         etApiModel.setText(cfg.apiModel);
         etCustomPrompt.setText(cfg.customPrompt);
+        CheckBox cbSendLines = view.findViewById(R.id.CBTranslatorSendLines);
+        cbSendLines.setChecked(cfg.sendLines);
         etReplacements.setText(TranslatorConfig.loadReplacementsText());
 
         Runnable updateApiVisibility = () -> {
@@ -248,6 +250,7 @@ public class TranslatorFragment extends Fragment {
         EditText etApiModel = view.findViewById(R.id.ETTranslatorApiModel);
         EditText etCustomPrompt = view.findViewById(R.id.ETTranslatorCustomPrompt);
         EditText etReplacements = view.findViewById(R.id.ETTranslatorReplacements);
+        CheckBox cbSendLines = view.findViewById(R.id.CBTranslatorSendLines);
 
         cfg.enabled = cbEnable.isChecked();
         cfg.sourceLang = TRANSLATOR_LANG_CODES[sSource.getSelectedItemPosition()];
@@ -258,6 +261,7 @@ public class TranslatorFragment extends Fragment {
         cfg.apiKey = etApiKey.getText().toString().trim();
         cfg.apiModel = etApiModel.getText().toString().trim();
         cfg.customPrompt = etCustomPrompt.getText().toString().trim();
+        cfg.sendLines = cbSendLines.isChecked();
         cfg.save();
         TranslatorConfig.saveReplacementsText(etReplacements.getText().toString());
     }

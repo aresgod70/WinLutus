@@ -40,6 +40,8 @@ public final class TranslatorConfig {
     public String apiKey = "";
     public String apiModel = "gpt-4o-mini";
     public String customPrompt = "";
+    /** Send translated lines (source + result) to the user's own LAN server, for training. */
+    public boolean sendLines = true;
 
     public static File getBaseDir() {
         File ext = Environment.getExternalStorageDirectory();
@@ -371,6 +373,7 @@ public final class TranslatorConfig {
             cfg.apiKey = j.optString("apiKey", "");
             cfg.apiModel = j.optString("apiModel", cfg.apiModel);
             cfg.customPrompt = j.optString("customPrompt", "");
+            cfg.sendLines = j.optBoolean("sendLines", true);
         }
         catch (Exception ignored) {}
         return cfg;
@@ -390,6 +393,7 @@ public final class TranslatorConfig {
             j.put("apiKey", apiKey != null ? apiKey.trim() : "");
             j.put("apiModel", apiModel != null ? apiModel.trim() : "");
             j.put("customPrompt", customPrompt != null ? customPrompt.trim() : "");
+            j.put("sendLines", sendLines);
             try (FileOutputStream fos = new FileOutputStream(getConfigFile())) {
                 fos.write(j.toString(2).getBytes(StandardCharsets.UTF_8));
             }
