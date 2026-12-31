@@ -329,7 +329,11 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         ActionBar actionBar = getSupportActionBar();
         filePickSavedTitle = actionBar != null ? actionBar.getTitle() : null;
         androidx.fragment.app.FragmentTransaction tx = fragmentManager.beginTransaction();
-        if (currentFragment != null) tx.hide(currentFragment);
+        // Hide every screen shown in the container: Contents and container settings are put over
+        // the Containers tab without becoming currentFragment.
+        for (Fragment fragment : fragmentManager.getFragments()) {
+            if (fragment.getId() == R.id.FLFragmentContainer && fragment.isVisible()) tx.hide(fragment);
+        }
         tx.add(R.id.FLFragmentContainer, FilesFragment.newPicker(args), FILE_PICK_TAG)
             .addToBackStack(FILE_PICK_TAG)
             .commit();
