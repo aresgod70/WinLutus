@@ -529,6 +529,7 @@
     <string name="files_pick_tap_file">Tap a file to choose it</string>
     <string name="files_pick_local_only">Choose files from one place: this device or one share</string>
     <string name="files_pick_uploaded">%1$s saved to the share</string>
+    <string name="files_install_content">Install as content</string>
     <string name="files_pick_wrong_type">Choose a %1$s file</string>
     <string name="games_export_only_wine">Only Wine shortcuts can be exported</string>
     <string name="files">File Manager</string>

@@ -2194,7 +2194,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         Entry first = targets.get(0);
         boolean single = targets.size() == 1;
         boolean local = first.isLocal();
-        if (single && !first.dir && SevenZip.isArchive(new File(first.name))) addExtractItems(menu, first);
+        if (single && !first.dir && (SevenZip.isArchive(new File(first.name)) || isContentPackage(first))) addExtractItems(menu, first);
         if (single && isApk(first)) menu.add(0, MENU_INSTALL, 0, R.string.files_install);
         if (single && isWineExecutable(first)) {
             menu.add(0, MENU_RUN_IN_CONTAINER, 0, R.string.files_run_in_container);
@@ -2282,7 +2282,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             });
             menu.show();
         }
-        else if (SevenZip.isArchive(entry.file)) {
+        else if (SevenZip.isArchive(entry.file) || isContentPackage(entry)) {
             PopupMenu menu = new PopupMenu(getContext(), findAnchor(entry));
             addExtractItems(menu.getMenu(), entry);
             menu.setOnMenuItemClickListener((item) -> onExtractItem(item.getItemId(), entry));
@@ -2343,6 +2343,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private static final int MENU_INSTALL = 20;
     private static final int MENU_INNO_FOLDER = 21;
     private static final int MENU_INNO_TO = 22;
+    private static final int MENU_INSTALL_CONTENT = 23;
 
     // ---- APKs ----
 
@@ -2702,7 +2703,21 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         });
     }
 
+    /** .wcp and .tzst files can be Contents packages (Wine, DXVK, Box64, components ...). */
+    private static boolean isContentPackage(Entry entry) {
+        if (entry.dir || !entry.isLocal()) return false;
+        String name = entry.name.toLowerCase(Locale.ENGLISH);
+        return name.endsWith(".wcp") || name.endsWith(".tzst");
+    }
+
+    private void installContent(File file) {
+        MainActivity activity = (MainActivity)getActivity();
+        if (activity != null) activity.showContentsInstall(file.getPath());
+    }
+
     private void addExtractItems(Menu menu, Entry archive) {
+        if (isContentPackage(archive)) menu.add(0, MENU_INSTALL_CONTENT, 0, R.string.files_install_content);
+        if (!SevenZip.isArchive(new File(archive.name))) return;
         String base = SevenZip.getBaseName(new File(archive.name));
         if (archive.isRemote()) {
             if (!archive.remoteParent().isEmpty()) {
@@ -2719,6 +2734,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private boolean onExtractItem(int itemId, Entry archive) {
+        if (itemId == MENU_INSTALL_CONTENT) {
+            installContent(archive.file);
+            return true;
+        }
         if (itemId == MENU_EXTRACT_HERE) {
             if (archive.isRemote()) extractRemoteHere(archive, false);
             else extract(archive.file, archive.file.getParentFile(), false, null);

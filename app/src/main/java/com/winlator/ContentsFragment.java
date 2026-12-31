@@ -60,11 +60,25 @@ public class ContentsFragment extends Fragment {
         }
     }
 
+    private static final String ARG_INSTALL_PATH = "install_path";
+    private String pendingInstallPath;
+
+    /** Opens Contents and installs a package file chosen in the File Manager. */
+    public static ContentsFragment newInstall(String path) {
+        ContentsFragment fragment = new ContentsFragment();
+        Bundle args = new Bundle();
+        args.putString(ARG_INSTALL_PATH, path);
+        fragment.setArguments(args);
+        return fragment;
+    }
+
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         manager = new ContentsManager(requireContext());
         manager.syncContents();
+        Bundle args = getArguments();
+        if (args != null && savedInstanceState == null) pendingInstallPath = args.getString(ARG_INSTALL_PATH);
     }
 
     @Override
@@ -97,6 +111,19 @@ public class ContentsFragment extends Fragment {
             if (appCompatActivity.getSupportActionBar() != null) {
                 appCompatActivity.getSupportActionBar().setTitle(R.string.contents);
             }
+        }
+        if (pendingInstallPath != null) {
+            final File file = new File(pendingInstallPath);
+            pendingInstallPath = null;
+            view.post(() -> {
+                if (!isAdded()) return;
+                ContentDialog.confirm(getContext(), getString(R.string.do_you_want_to_install_content) + " " + getString(R.string.pls_make_sure_content_trustworthy)
+                    + "\n\n" + file.getName(), () -> {
+                    Intent intent = new Intent();
+                    intent.setData(Uri.fromFile(file));
+                    onActivityResult(MainActivity.OPEN_FILE_REQUEST_CODE, Activity.RESULT_OK, intent);
+                });
+            });
         }
     }
 

@@ -404,6 +404,13 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         return null;
     }
 
+    /** From the File Manager: open Contents and install a .wcp/.tzst package. */
+    public void showContentsInstall(String path) {
+        showFragment(ContentsFragment.newInstall(path));
+        NavigationView navigationView = findViewById(R.id.NavigationView);
+        navigationView.setCheckedItem(R.id.menu_item_containers);
+    }
+
     /** From the File Manager: switch to Games and scan a folder (containerId 0 = native games). */
     public void showGamesScan(String path, int containerId) {
         showFragment(GamesFragment.newScan(path, containerId));
