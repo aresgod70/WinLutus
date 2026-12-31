@@ -1947,9 +1947,13 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         if (pickMode == PICK_FILE) {
             pickPath.setText(dir != null ? dir.getPath() : getString(R.string.files_pick_tap_file));
             int count = 0;
-            for (Entry entry : getSelected()) if (entry.isLocal() && !entry.dir) count++;
+            for (Entry entry : getSelected()) if ((entry.isLocal() || entry.isRemote()) && !entry.dir) count++;
             pickButton.setVisibility(pickMultiple && count > 0 ? View.VISIBLE : View.GONE);
             enabled = count > 0;
+        }
+        else if (pickMode == PICK_SAVE && dir == null && isRemoteSaveFolder()) {
+            pickPath.setText(displayPath(current()));
+            enabled = true;
         }
         else {
             pickPath.setText(dir != null ? dir.getPath() : getString(R.string.files_pick_open_folder_first));
@@ -1969,26 +1973,159 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     /** In file mode a tap on a local file chooses it. */
     private boolean pickFileEntry(Entry entry) {
         if (pickMode != PICK_FILE || entry.dir) return false;
-        if (!entry.isLocal()) {
+        if (!entry.isLocal() && !entry.isRemote()) {
             AppUtils.showToast(getContext(), R.string.files_pick_local_only);
             return true;
         }
-        if (!matchesPickExtensions(entry.file)) {
+        if (!matchesPickExtensions(new File(entry.name))) {
             AppUtils.showToast(getContext(), getString(R.string.files_pick_wrong_type, String.join(", ", pickExtensions)));
             return true;
         }
-        finishPick(Collections.singletonList(entry.file));
+        if (entry.isRemote()) downloadForPick(Collections.singletonList(entry));
+        else finishPick(Collections.singletonList(entry.file));
         return true;
+    }
+
+    /** Inside a share (not the share list): a save can go there through a local copy. */
+    private boolean isRemoteSaveFolder() {
+        Entry c = current();
+        String remote = currentRemotePath();
+        return c != null && c.server != null && remote != null && !remote.isEmpty();
+    }
+
+    /** Files on a share are downloaded to the cache first; the caller gets the local copies. */
+    private void downloadForPick(final List<Entry> remotes) {
+        final Context context = getContext();
+        if (context == null) return;
+        final File dir = new File(context.getCacheDir(), "file-pick");
+        final CopyTask task = new CopyTask();
+        if (!beginLongOperation(R.string.files_downloading, task::cancel)) return;
+        worker.execute(() -> {
+            String error = null;
+            final ArrayList<File> files = new ArrayList<>();
+            FileUtils.delete(dir);
+            if (!dir.mkdirs()) error = getString(R.string.files_operation_failed);
+            for (Entry remote : remotes) {
+                if (error != null || task.canceled) break;
+                task.job = new NetDrives.Job();
+                try {
+                    transfer.setPaths(displayPath(remote), dir.getPath() + "/" + remote.name);
+                    netDrives.copy(NetDrives.serverFs(remote.server, remote.remoteParent()), NetDrives.localFs(dir), remote.name, false, false, task.job,
+                        (bytes, all, count, allCount) -> transfer.setBytes(bytes, all));
+                    File local = new File(dir, remote.name);
+                    if (local.isFile()) files.add(local);
+                    else error = getString(R.string.files_operation_failed);
+                }
+                catch (NetDrives.NetException e) {
+                    if (!task.canceled) error = e.getMessage();
+                }
+            }
+            final String message = error;
+            endLongOperation();
+            runOnUi(() -> {
+                if (task.canceled) AppUtils.showToast(context, R.string.files_canceled);
+                else if (message != null) ContentDialog.alert(context, getString(R.string.files_network_error, message), null);
+                else if (!files.isEmpty() && isAdded()) finishPick(files);
+            });
+        });
+    }
+
+    /** Saving to a share: the caller writes a local file, which is uploaded once it is closed. */
+    private void saveToRemote(String name) {
+        final Context context = requireContext().getApplicationContext();
+        final Entry folder = current();
+        final File dir = new File(context.getCacheDir(), "file-pick-save");
+        FileUtils.delete(dir);
+        if (!dir.mkdirs()) {
+            AppUtils.showToast(context, R.string.files_operation_failed);
+            return;
+        }
+        final File local = new File(dir, name);
+        RemoteUpload.whenWritten(context, local, folder.server, folder.path);
+        finishPick(Collections.singletonList(local));
+    }
+
+    /** Waits until a file is written and closed, then copies it to a share folder. */
+    private static final class RemoteUpload extends android.os.FileObserver {
+        private static final java.util.Set<RemoteUpload> ACTIVE = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+        private final Context context;
+        private final File file;
+        private final NetDrives.Server server;
+        private final String remoteDir;
+        private boolean done;
+
+        @SuppressWarnings("deprecation")
+        private RemoteUpload(Context context, File file, NetDrives.Server server, String remoteDir) {
+            super(file.getParent(), CLOSE_WRITE);
+            this.context = context;
+            this.file = file;
+            this.server = server;
+            this.remoteDir = remoteDir;
+        }
+
+        static void whenWritten(Context context, File file, NetDrives.Server server, String remoteDir) {
+            final RemoteUpload upload = new RemoteUpload(context, file, server, remoteDir);
+            ACTIVE.add(upload);
+            upload.startWatching();
+            // Give up when nothing was written (export failed or was canceled).
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(upload::finish, 120_000);
+        }
+
+        private synchronized boolean finish() {
+            if (done) return false;
+            done = true;
+            stopWatching();
+            ACTIVE.remove(this);
+            return true;
+        }
+
+        @Override
+        public void onEvent(int event, String path) {
+            if (path == null || !path.equals(file.getName()) || !finish()) return;
+            Executors.newSingleThreadExecutor().execute(() -> {
+                NetDrives net = new NetDrives(context);
+                String error = null;
+                try {
+                    net.copySmallFile(NetDrives.localFs(file.getParentFile()), NetDrives.serverFs(server, remoteDir), file.getName());
+                }
+                catch (NetDrives.NetException e) {
+                    error = e.getMessage();
+                }
+                finally {
+                    net.stop();
+                }
+                final String message = error;
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                    if (message != null) AppUtils.showToast(context, context.getString(R.string.files_network_error, message));
+                    else AppUtils.showToast(context, context.getString(R.string.files_pick_uploaded, file.getName()));
+                });
+            });
+        }
     }
 
     private void onPickButton() {
         File dir = pickMode == PICK_FILE ? currentLocalDir() : pickTargetDir();
         if (pickMode == PICK_FILE) {
             ArrayList<File> files = new ArrayList<>();
+            ArrayList<Entry> remotes = new ArrayList<>();
             for (Entry entry : getSelected()) {
-                if (entry.isLocal() && !entry.dir && matchesPickExtensions(entry.file)) files.add(entry.file);
+                if (entry.dir || !matchesPickExtensions(new File(entry.name))) continue;
+                if (entry.isLocal()) files.add(entry.file);
+                else if (entry.isRemote()) remotes.add(entry);
             }
-            if (!files.isEmpty()) finishPick(files);
+            if (!remotes.isEmpty()) {
+                if (files.isEmpty()) downloadForPick(remotes);
+                else AppUtils.showToast(getContext(), R.string.files_pick_local_only);
+            }
+            else if (!files.isEmpty()) finishPick(files);
+            return;
+        }
+        if (dir == null && pickMode == PICK_SAVE && isRemoteSaveFolder()) {
+            ContentDialog.prompt(requireContext(), R.string.files_pick_save_as, pickSaveName != null ? pickSaveName : "", (name) -> {
+                name = name != null ? name.trim() : "";
+                if (name.isEmpty() || name.contains("/")) AppUtils.showToast(getContext(), R.string.files_operation_failed);
+                else saveToRemote(name);
+            });
             return;
         }
         if (dir == null) {
