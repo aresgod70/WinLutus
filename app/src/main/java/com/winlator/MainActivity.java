@@ -9,6 +9,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
+import java.io.File;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
@@ -197,6 +198,12 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
 
     @Override
     public void onBackPressed() {
+        Fragment pickFrag = getSupportFragmentManager().findFragmentByTag(FILE_PICK_TAG);
+        if (pickFrag instanceof FilesFragment && pickFrag.isVisible()) {
+            if (((FilesFragment)pickFrag).onBackPressed()) return;
+            finishFilePicker(null);
+            return;
+        }
         Fragment patchFrag = getSupportFragmentManager().findFragmentByTag("krkr_patch");
         if (patchFrag instanceof com.winlator.krkr2.KrkrPatchFragment && patchFrag.isVisible()) {
             if (((com.winlator.krkr2.KrkrPatchFragment) patchFrag).onBackPressed()) return;
@@ -274,6 +281,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
     @Override
     public boolean onNavigationItemSelected(@NonNull MenuItem item) {
         FragmentManager fragmentManager = getSupportFragmentManager();
+        filePickCallback = null;
         if (fragmentManager.getBackStackEntryCount() > 0) {
             fragmentManager.popBackStack(null, FragmentManager.POP_BACK_STACK_INCLUSIVE);
         }
@@ -298,17 +306,98 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         return true;
     }
 
-    /** From Games: choose the folder to scan in the File Manager (containerId 0 = native games). */
-    public void showScanFolderPicker(int containerId) {
-        showFragment(FilesFragment.newScanPicker(containerId));
-        NavigationView navigationView = findViewById(R.id.NavigationView);
-        navigationView.setCheckedItem(R.id.menu_item_files);
+    // ---- our File Manager as the file/folder picker ----
+
+    public interface FilePickCallback {
+        /** files: the chosen files or folder, null when canceled. */
+        void onPicked(@Nullable java.util.List<File> files);
     }
 
-    public void showGamesTab() {
-        showFragment(new GamesFragment());
-        NavigationView navigationView = findViewById(R.id.NavigationView);
-        navigationView.setCheckedItem(R.id.menu_item_shortcuts);
+    private static final String FILE_PICK_TAG = "file_pick";
+    private FilePickCallback filePickCallback;
+    private CharSequence filePickSavedTitle;
+
+    public Fragment getCurrentFragment() {
+        return currentFragment;
+    }
+
+    /** Opens the File Manager over the current screen to choose something (see FilesFragment.PICK_*). */
+    public void openFilePicker(Bundle args, FilePickCallback callback) {
+        FragmentManager fragmentManager = getSupportFragmentManager();
+        if (fragmentManager.findFragmentByTag(FILE_PICK_TAG) != null) return;
+        filePickCallback = callback;
+        ActionBar actionBar = getSupportActionBar();
+        filePickSavedTitle = actionBar != null ? actionBar.getTitle() : null;
+        androidx.fragment.app.FragmentTransaction tx = fragmentManager.beginTransaction();
+        if (currentFragment != null) tx.hide(currentFragment);
+        tx.add(R.id.FLFragmentContainer, FilesFragment.newPicker(args), FILE_PICK_TAG)
+            .addToBackStack(FILE_PICK_TAG)
+            .commit();
+        drawerLayout.closeDrawer(GravityCompat.START);
+    }
+
+    /** Chooses a folder with the File Manager. */
+    public void pickFolder(int buttonLabel, String rememberKey, Callback<String> callback) {
+        Bundle args = new Bundle();
+        args.putInt(FilesFragment.ARG_PICK_MODE, FilesFragment.PICK_FOLDER);
+        args.putInt(FilesFragment.ARG_PICK_LABEL, buttonLabel);
+        if (rememberKey != null) args.putString(FilesFragment.ARG_PICK_REMEMBER, rememberKey);
+        openFilePicker(args, (files) -> {
+            if (files != null && !files.isEmpty()) callback.call(files.get(0).getPath());
+        });
+    }
+
+    /** Called by the picker: closes it and hands over the result. */
+    public void finishFilePicker(@Nullable java.util.List<File> files) {
+        FilePickCallback callback = filePickCallback;
+        filePickCallback = null;
+        getSupportFragmentManager().popBackStackImmediate(FILE_PICK_TAG, FragmentManager.POP_BACK_STACK_INCLUSIVE);
+        ActionBar actionBar = getSupportActionBar();
+        if (actionBar != null && filePickSavedTitle != null) actionBar.setTitle(filePickSavedTitle);
+        if (callback != null) callback.onPicked(files);
+    }
+
+    /**
+     * Runs a picker intent (ACTION_OPEN_DOCUMENT(_TREE), ACTION_CREATE_DOCUMENT, ACTION_PICK, ACTION_GET_CONTENT)
+     * with our File Manager. The result comes back as file:// Uris through onActivityResult of the target
+     * fragment, or of this activity when target is null (setOpenFileCallback/setCreateFileCallback).
+     */
+    public void startPicker(Intent intent, int requestCode, @Nullable Fragment target) {
+        String action = intent.getAction();
+        Bundle args = new Bundle();
+        int mode;
+        if (Intent.ACTION_OPEN_DOCUMENT_TREE.equals(action)) mode = FilesFragment.PICK_FOLDER;
+        else if (Intent.ACTION_CREATE_DOCUMENT.equals(action)) mode = FilesFragment.PICK_SAVE;
+        else if (Intent.ACTION_OPEN_DOCUMENT.equals(action) || Intent.ACTION_PICK.equals(action) || Intent.ACTION_GET_CONTENT.equals(action)) mode = FilesFragment.PICK_FILE;
+        else {
+            if (target != null) target.startActivityForResult(intent, requestCode);
+            else startActivityForResult(intent, requestCode);
+            return;
+        }
+        args.putInt(FilesFragment.ARG_PICK_MODE, mode);
+        String[] extensions = extensionsForType(intent.getType());
+        if (extensions != null) args.putStringArray(FilesFragment.ARG_PICK_EXTENSIONS, extensions);
+        args.putString(FilesFragment.ARG_PICK_SAVE_NAME, intent.getStringExtra(Intent.EXTRA_TITLE));
+        args.putBoolean(FilesFragment.ARG_PICK_MULTIPLE, intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false));
+        openFilePicker(args, (files) -> {
+            if (files == null || files.isEmpty()) return;
+            Intent data = new Intent();
+            data.setData(Uri.fromFile(files.get(0)));
+            if (files.size() > 1) {
+                android.content.ClipData clip = android.content.ClipData.newRawUri(null, Uri.fromFile(files.get(0)));
+                for (int i = 1; i < files.size(); i++) clip.addItem(new android.content.ClipData.Item(Uri.fromFile(files.get(i))));
+                data.setClipData(clip);
+            }
+            if (target != null) target.onActivityResult(requestCode, Activity.RESULT_OK, data);
+            else onActivityResult(requestCode, Activity.RESULT_OK, data);
+        });
+    }
+
+    private static String[] extensionsForType(@Nullable String type) {
+        if (type == null) return null;
+        if (type.equals("application/json")) return new String[]{"json"};
+        if (type.startsWith("image/")) return new String[]{"png", "jpg", "jpeg", "webp", "bmp", "gif"};
+        return null;
     }
 
     /** From the File Manager: switch to Games and scan a folder (containerId 0 = native games). */

@@ -250,22 +250,27 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private static final String ARG_START_PATH = "start_path";
-    private static final String ARG_SCAN_PICK = "scan_pick";
-    private static final String ARG_SCAN_CONTAINER = "scan_container";
-    private static final String PREF_SCAN_PICK_LAST = "files_scan_pick_last";
+    public static final String ARG_PICK_MODE = "pick_mode";
+    public static final String ARG_PICK_LABEL = "pick_label";
+    public static final String ARG_PICK_EXTENSIONS = "pick_extensions";
+    public static final String ARG_PICK_SAVE_NAME = "pick_save_name";
+    public static final String ARG_PICK_MULTIPLE = "pick_multiple";
+    public static final String ARG_PICK_REMEMBER = "pick_remember";
+    public static final int PICK_NONE = 0, PICK_FOLDER = 1, PICK_FILE = 2, PICK_SAVE = 3;
     private String pendingStartPath;
-    private boolean scanPick;
-    private int scanPickContainerId;
-    private LinearLayout scanPickBar;
-    private TextView scanPickPath;
-    private Button scanPickButton;
+    private int pickMode = PICK_NONE;
+    private int pickLabel;
+    private String[] pickExtensions;
+    private String pickSaveName;
+    private boolean pickMultiple;
+    private String pickRemember;
+    private LinearLayout pickBar;
+    private TextView pickPath;
+    private Button pickButton;
 
-    /** Opens the File Manager to choose a folder to scan for games (containerId 0 = native games). */
-    public static FilesFragment newScanPicker(int containerId) {
+    /** The File Manager used to choose a folder or file, or where to save one (instead of the Android picker). */
+    public static FilesFragment newPicker(Bundle args) {
         FilesFragment fragment = new FilesFragment();
-        Bundle args = new Bundle();
-        args.putBoolean(ARG_SCAN_PICK, true);
-        args.putInt(ARG_SCAN_CONTAINER, containerId);
         fragment.setArguments(args);
         return fragment;
     }
@@ -286,10 +291,14 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         super.onCreate(savedInstanceState);
         Bundle args = getArguments();
         if (args != null && savedInstanceState == null) pendingStartPath = args.getString(ARG_START_PATH);
-        if (args != null && args.getBoolean(ARG_SCAN_PICK, false)) {
-            scanPick = true;
-            scanPickContainerId = args.getInt(ARG_SCAN_CONTAINER, 0);
-            if (savedInstanceState == null) pendingStartPath = preferences.getString(PREF_SCAN_PICK_LAST, null);
+        if (args != null && args.getInt(ARG_PICK_MODE, PICK_NONE) != PICK_NONE) {
+            pickMode = args.getInt(ARG_PICK_MODE);
+            pickLabel = args.getInt(ARG_PICK_LABEL, 0);
+            pickExtensions = args.getStringArray(ARG_PICK_EXTENSIONS);
+            pickSaveName = args.getString(ARG_PICK_SAVE_NAME);
+            pickMultiple = args.getBoolean(ARG_PICK_MULTIPLE, false);
+            pickRemember = args.getString(ARG_PICK_REMEMBER, "files_pick_last_" + pickMode);
+            if (savedInstanceState == null) pendingStartPath = preferences.getString(pickRemember, null);
         }
         viewStyle = ViewStyle.valueOf(preferences.getString("files_view_style", "LIST"));
         showHidden = preferences.getBoolean("files_show_hidden", false);
@@ -305,6 +314,9 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         searchExecutor.shutdownNow();
         // rclone only runs while the tab is open (stopped off the UI thread: it may still be busy),
         // or until a transfer started here ends.
+        // A picker opened over the Files tab shares rclone with it: leave it running.
+        if (pickMode != PICK_NONE && getActivity() instanceof MainActivity
+            && ((MainActivity)getActivity()).getCurrentFragment() instanceof FilesFragment) return;
         final NetDrives net = netDrives;
         Runnable stopNet = () -> Executors.newSingleThreadExecutor().execute(net::stop);
         if (transfer != null && transfer.isActive()) transfer.addOnFinished(stopNet);
@@ -374,7 +386,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
         transferBar = inflater.inflate(R.layout.files_transfer_bar, root, false);
         root.addView(transferBar);
-        if (scanPick) root.addView(createScanPickBar(inflater.getContext()));
+        if (pickMode != PICK_NONE) root.addView(createPickBar(inflater.getContext()));
 
         actionBarView = (LinearLayout)inflater.inflate(R.layout.files_action_bar, root, false);
         root.addView(actionBarView);
@@ -1887,59 +1899,122 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         updateSelectionBar();
     }
 
-    // ---- choosing a folder to scan for games ----
+    // ---- choosing a folder or file for another screen ----
 
-    private LinearLayout createScanPickBar(Context context) {
+    private LinearLayout createPickBar(Context context) {
         float density = context.getResources().getDisplayMetrics().density;
-        scanPickBar = new LinearLayout(context);
-        scanPickBar.setOrientation(LinearLayout.HORIZONTAL);
-        scanPickBar.setGravity(Gravity.CENTER_VERTICAL);
+        pickBar = new LinearLayout(context);
+        pickBar.setOrientation(LinearLayout.HORIZONTAL);
+        pickBar.setGravity(Gravity.CENTER_VERTICAL);
         int pad = (int)(10 * density);
-        scanPickBar.setPadding(pad, pad / 2, pad, pad / 2);
+        pickBar.setPadding(pad, pad / 2, pad, pad / 2);
         TypedValue value = new TypedValue();
-        if (context.getTheme().resolveAttribute(R.attr.colorSecondaryVariant, value, true)) scanPickBar.setBackgroundColor(value.data);
+        if (context.getTheme().resolveAttribute(R.attr.colorSecondaryVariant, value, true)) pickBar.setBackgroundColor(value.data);
 
-        scanPickPath = new TextView(context);
-        scanPickPath.setMaxLines(2);
-        scanPickPath.setEllipsize(TextUtils.TruncateAt.START);
-        scanPickPath.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        if (context.getTheme().resolveAttribute(R.attr.colorPrimaryText, value, true)) scanPickPath.setTextColor(value.data);
-        scanPickBar.addView(scanPickPath, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        pickPath = new TextView(context);
+        pickPath.setMaxLines(2);
+        pickPath.setEllipsize(TextUtils.TruncateAt.START);
+        pickPath.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        if (context.getTheme().resolveAttribute(R.attr.colorPrimaryText, value, true)) pickPath.setTextColor(value.data);
+        pickBar.addView(pickPath, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
         Button cancel = new Button(context);
         cancel.setText(R.string.cancel);
-        cancel.setOnClickListener((v) -> {
-            MainActivity activity = (MainActivity)getActivity();
-            if (activity != null) activity.showGamesTab();
-        });
-        scanPickBar.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        cancel.setOnClickListener((v) -> finishPick(null));
+        pickBar.addView(cancel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        scanPickButton = new Button(context);
-        scanPickButton.setText(R.string.files_scan_this_folder);
-        scanPickButton.setOnClickListener((v) -> {
-            File dir = currentLocalDir();
-            if (dir == null) {
-                AppUtils.showToast(getContext(), R.string.files_scan_open_folder_first);
-                return;
-            }
-            preferences.edit().putString(PREF_SCAN_PICK_LAST, dir.getPath()).apply();
-            showGamesScan(dir.getPath(), scanPickContainerId);
-        });
-        scanPickBar.addView(scanPickButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        updateScanPickBar();
-        return scanPickBar;
+        pickButton = new Button(context);
+        if (pickMode == PICK_SAVE) pickButton.setText(R.string.files_pick_save_here);
+        else if (pickMode == PICK_FILE) pickButton.setText(R.string.files_pick_open_selected);
+        else pickButton.setText(pickLabel != 0 ? pickLabel : R.string.files_pick_use_folder);
+        pickButton.setOnClickListener((v) -> onPickButton());
+        pickBar.addView(pickButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        updatePickBar();
+        return pickBar;
     }
 
-    private void updateScanPickBar() {
-        if (scanPickBar == null) return;
+    private void updatePickBar() {
+        if (pickBar == null) return;
         File dir = currentLocalDir();
-        scanPickPath.setText(dir != null ? dir.getPath() : getString(R.string.files_scan_open_folder_first));
-        scanPickButton.setEnabled(dir != null);
-        scanPickButton.setAlpha(dir != null ? 1f : 0.5f);
+        boolean enabled;
+        if (pickMode == PICK_FILE) {
+            pickPath.setText(dir != null ? dir.getPath() : getString(R.string.files_pick_tap_file));
+            int count = 0;
+            for (Entry entry : getSelected()) if (entry.isLocal() && !entry.dir) count++;
+            pickButton.setVisibility(pickMultiple && count > 0 ? View.VISIBLE : View.GONE);
+            enabled = count > 0;
+        }
+        else {
+            pickPath.setText(dir != null ? dir.getPath() : getString(R.string.files_pick_open_folder_first));
+            enabled = dir != null;
+        }
+        pickButton.setEnabled(enabled);
+        pickButton.setAlpha(enabled ? 1f : 0.5f);
+    }
+
+    private boolean matchesPickExtensions(File file) {
+        if (pickExtensions == null || pickExtensions.length == 0) return true;
+        String ext = FileUtils.getExtension(file.getName()).toLowerCase(Locale.ENGLISH);
+        for (String allowed : pickExtensions) if (allowed.equals(ext)) return true;
+        return false;
+    }
+
+    /** In file mode a tap on a local file chooses it. */
+    private boolean pickFileEntry(Entry entry) {
+        if (pickMode != PICK_FILE || entry.dir) return false;
+        if (!entry.isLocal()) {
+            AppUtils.showToast(getContext(), R.string.files_pick_local_only);
+            return true;
+        }
+        if (!matchesPickExtensions(entry.file)) {
+            AppUtils.showToast(getContext(), getString(R.string.files_pick_wrong_type, String.join(", ", pickExtensions)));
+            return true;
+        }
+        finishPick(Collections.singletonList(entry.file));
+        return true;
+    }
+
+    private void onPickButton() {
+        File dir = currentLocalDir();
+        if (pickMode == PICK_FILE) {
+            ArrayList<File> files = new ArrayList<>();
+            for (Entry entry : getSelected()) {
+                if (entry.isLocal() && !entry.dir && matchesPickExtensions(entry.file)) files.add(entry.file);
+            }
+            if (!files.isEmpty()) finishPick(files);
+            return;
+        }
+        if (dir == null) {
+            AppUtils.showToast(getContext(), R.string.files_pick_open_folder_first);
+            return;
+        }
+        if (pickMode == PICK_FOLDER) {
+            finishPick(Collections.singletonList(dir));
+            return;
+        }
+        // save: ask for the file name
+        final Context context = requireContext();
+        ContentDialog.prompt(context, R.string.files_pick_save_as, pickSaveName != null ? pickSaveName : "", (name) -> {
+            name = name != null ? name.trim() : "";
+            if (name.isEmpty() || name.contains("/")) {
+                AppUtils.showToast(context, R.string.files_operation_failed);
+                return;
+            }
+            final File target = new File(dir, name);
+            if (target.exists()) ContentDialog.confirm(context, getString(R.string.files_pick_overwrite, name), () -> finishPick(Collections.singletonList(target)));
+            else finishPick(Collections.singletonList(target));
+        });
+    }
+
+    private void finishPick(List<File> files) {
+        File dir = currentLocalDir();
+        if (files != null && dir != null) preferences.edit().putString(pickRemember, dir.getPath()).apply();
+        MainActivity activity = (MainActivity)getActivity();
+        if (activity != null) activity.finishFilePicker(files);
     }
 
     private void updateSelectionBar() {
-        updateScanPickBar();
+        updatePickBar();
         boolean selecting = !selectedKeys.isEmpty();
         if (actionBarView != null) {
             actionBarView.setVisibility(selecting ? View.VISIBLE : View.GONE);
@@ -2038,6 +2113,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     // ---- opening ----
 
     private void open(Entry entry) {
+        if (pickFileEntry(entry)) return;
         if (entry.dir) {
             openFolder(entry);
         }
@@ -2363,7 +2439,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 }
                 extractInstaller(exe, new File(path), null);
             });
-            activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), MainActivity.OPEN_FILE_REQUEST_CODE);
+            activity.startPicker(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), MainActivity.OPEN_FILE_REQUEST_CODE, null);
         }
         else return false;
         return true;
@@ -2523,7 +2599,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                 if (archive.isRemote()) extractRemote(archive, new File(path));
                 else extract(archive.file, new File(path), false, null);
             });
-            activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), MainActivity.OPEN_FILE_REQUEST_CODE);
+            activity.startPicker(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), MainActivity.OPEN_FILE_REQUEST_CODE, null);
         }
         else return false;
         return true;

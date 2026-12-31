@@ -287,7 +287,7 @@ public class ContainerDetailFragment extends Fragment {
                             }
                         }
                     });
-                    activity.startActivityForResult(intent, MainActivity.CREATE_FILE_REQUEST_CODE);
+                    activity.startPicker(intent, MainActivity.CREATE_FILE_REQUEST_CODE, null);
                 }
             }
             return true;
@@ -348,7 +348,7 @@ public class ContainerDetailFragment extends Fragment {
                         }
                     }
                 });
-                activity.startActivityForResult(intent, MainActivity.OPEN_FILE_REQUEST_CODE);
+                activity.startPicker(intent, MainActivity.OPEN_FILE_REQUEST_CODE, null);
             }
             return true;
         }
@@ -813,7 +813,7 @@ public class ContainerDetailFragment extends Fragment {
                 };
 
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                $this.startActivityForResult(intent, MainActivity.OPEN_DIRECTORY_REQUEST_CODE);
+                ((MainActivity)$this.requireActivity()).startPicker(intent, MainActivity.OPEN_DIRECTORY_REQUEST_CODE, $this);
             } else if (itemId == R.id.menu_item_downloads) {
                 drive.path = AppUtils.DIRECTORY_DOWNLOADS;
                 editText.setText(AppUtils.DIRECTORY_DOWNLOADS);

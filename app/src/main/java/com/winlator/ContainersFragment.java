@@ -209,7 +209,7 @@ public class ContainersFragment extends Fragment {
                                 }
                             }
                         });
-                        activity.startActivityForResult(intent, MainActivity.CREATE_FILE_REQUEST_CODE);
+                        activity.startPicker(intent, MainActivity.CREATE_FILE_REQUEST_CODE, null);
                     }
                 } else if (itemId == R.id.menu_item_import) {
                     Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -240,7 +240,7 @@ public class ContainersFragment extends Fragment {
                                 }
                             }
                         });
-                        activity.startActivityForResult(intent, MainActivity.OPEN_FILE_REQUEST_CODE);
+                        activity.startPicker(intent, MainActivity.OPEN_FILE_REQUEST_CODE, null);
                     }
                 } else if(itemId == R.id.menu_item_update_patch){
                     container.putExtra("needPatchUpdate", "t");

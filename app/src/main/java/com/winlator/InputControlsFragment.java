@@ -274,7 +274,7 @@ public class InputControlsFragment extends Fragment implements InputManager.Inpu
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-        getActivity().startActivityFromFragment(this, intent, MainActivity.OPEN_FILE_REQUEST_CODE);
+        ((MainActivity)requireActivity()).startPicker(intent, MainActivity.OPEN_FILE_REQUEST_CODE, this);
     }
 
     private void downloadSelectedProfiles(final Spinner sProfile, String[] items, final ArrayList<Integer> positions) {

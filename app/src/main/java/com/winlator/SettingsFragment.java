@@ -468,7 +468,7 @@ public class SettingsFragment extends Fragment {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
-        getActivity().startActivityFromFragment(this, intent, MainActivity.OPEN_FILE_REQUEST_CODE);
+        ((MainActivity)requireActivity()).startPicker(intent, MainActivity.OPEN_FILE_REQUEST_CODE, this);
     }
 
     private void installWine(final WineInfo wineInfo) {
@@ -627,7 +627,7 @@ public class SettingsFragment extends Fragment {
                     else AppUtils.showToast(context, R.string.invalid_file_format);
                 }
             });
-            activity.startActivityForResult(intent, MainActivity.OPEN_FILE_REQUEST_CODE);
+            activity.startPicker(intent, MainActivity.OPEN_FILE_REQUEST_CODE, null);
         }
     }
 

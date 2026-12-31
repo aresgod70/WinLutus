@@ -1091,7 +1091,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     private void pickFolderToScan() {
         MainActivity activity = (MainActivity) getActivity();
         if (activity == null) return;
-        activity.showScanFolderPicker(0);
+        activity.pickFolder(R.string.files_scan_this_folder, "files_scan_pick_last", this::scanFolderPath);
     }
 
     private static String canonicalPath(File file) {
@@ -1527,18 +1527,11 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
     private void pickRtpFolder(final MkxpEngine engine) {
         MainActivity activity = (MainActivity) getActivity();
         if (activity == null) return;
-        activity.setOpenFileCallback((uri) -> {
-            if (uri == null) return;
-            String path = FileUtils.getFilePathFromUri(uri);
-            if (path == null || path.isEmpty()) {
-                AppUtils.showToast(getContext(), R.string.html5_folder_not_readable);
-                return;
-            }
+        activity.pickFolder(R.string.files_pick_use_folder, "files_rtp_pick_last", (path) -> {
             MkxpRtpManager.setRtpPath(getContext(), engine, path);
             AppUtils.showToast(getContext(), R.string.mkxp_rtp_saved);
             showRtpFoldersDialog();
         });
-        activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), MainActivity.OPEN_FILE_REQUEST_CODE);
     }
 
     private void markLastPlayedGame(NativeGameEntry game) {
@@ -1880,7 +1873,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("image/*");
-        activity.startActivityForResult(intent, MainActivity.OPEN_FILE_REQUEST_CODE);
+        activity.startPicker(intent, MainActivity.OPEN_FILE_REQUEST_CODE, null);
     }
 
     private void resetCustomCover(final NativeGameEntry game) {
@@ -2271,7 +2264,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                         catch (IOException e) {}
                     });
                 });
-                activity.startActivityForResult(intent, MainActivity.CREATE_FILE_REQUEST_CODE);
+                activity.startPicker(intent, MainActivity.CREATE_FILE_REQUEST_CODE, null);
             }
             else if (itemId == R.id.menu_item_import) {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -2280,7 +2273,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
                 activity.setOpenFileCallback((uri) -> {
                     if (uri != null) importShortcutConfig(shortcut, uri);
                 });
-                activity.startActivityForResult(intent, MainActivity.OPEN_FILE_REQUEST_CODE);
+                activity.startPicker(intent, MainActivity.OPEN_FILE_REQUEST_CODE, null);
             }
             return true;
         });
@@ -2379,7 +2372,7 @@ public class GamesFragment extends BaseFileManagerFragment<GamesFragment.NativeG
             }
             MainActivity activity = (MainActivity) getActivity();
             if (activity == null) return;
-            activity.showScanFolderPicker(container.id);
+            activity.pickFolder(R.string.files_scan_this_folder, "files_scan_pick_last", (folder) -> scanFolderForWineGames(container, folder));
         });
         dialog.show();
     }

@@ -132,7 +132,7 @@ public class ImagePickerView extends View implements View.OnClickListener {
                 ImageUtils.save(bitmap, userWallpaperFile, Bitmap.CompressFormat.PNG, 100);
                 popupWindow[0].dismiss();
             });
-            activity.startActivityForResult(intent, MainActivity.OPEN_FILE_REQUEST_CODE);
+            activity.startPicker(intent, MainActivity.OPEN_FILE_REQUEST_CODE, null);
         });
 
         popupWindow[0] = AppUtils.showPopupWindow(anchor, view, 0, 200);

@@ -126,7 +126,7 @@ public class ContentsFragment extends Fragment {
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
             intent.addCategory(Intent.CATEGORY_OPENABLE);
             intent.setType("*/*");
-            startActivityForResult(intent, MainActivity.OPEN_FILE_REQUEST_CODE);
+            ((MainActivity)requireActivity()).startPicker(intent, MainActivity.OPEN_FILE_REQUEST_CODE, this);
         }));
 
         recyclerView = layout.findViewById(R.id.RecyclerView);
