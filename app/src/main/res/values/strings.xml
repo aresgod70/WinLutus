@@ -598,6 +598,16 @@
     <string name="files_add_bookmark">Add bookmark</string>
     <string name="files_remove_bookmark">Remove bookmark</string>
     <string name="files_bookmarked">Bookmarked</string>
+    <string name="files_mount_in_container">Mount in container (X:)</string>
+    <string name="files_mounting">Mounting…</string>
+    <string name="files_mounted">%1$s is now in the X: drive of %2$s.</string>
+    <string name="files_mounted_audio">%1$s is an audio CD and is now the disc of %2$s. Its X: drive stays empty, games play the tracks from the image.</string>
+    <string name="files_mounted_incomplete">%1$d files are not complete in this image.</string>
+    <string name="files_open_container_now">Open the container now?</string>
+    <string name="files_mount_failed">The image could not be mounted.</string>
+    <string name="files_mount_container_running">A container is still running. Close it first.</string>
+    <string name="files_unmount_disc">Unmount %1$s</string>
+    <string name="files_unmounted">Disc unmounted</string>
     <string name="files_run_in_container">Run in container</string>
     <string name="files_create_shortcut">Create shortcut</string>
     <string name="files_choose_container">Choose container</string>

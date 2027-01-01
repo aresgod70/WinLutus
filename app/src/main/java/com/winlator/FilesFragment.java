@@ -73,6 +73,7 @@ import com.winlator.contentdialog.ContentDialog;
 import com.winlator.contentdialog.TransferProgressDialog;
 import com.winlator.core.AppUtils;
 import com.winlator.core.Callback;
+import com.winlator.core.DiscMount;
 import com.winlator.core.FileUtils;
 import com.winlator.core.NetDrives;
 import com.winlator.core.InnoExtract;
@@ -643,8 +644,12 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         PopupMenu popup = new PopupMenu(requireContext(), anchor);
         popup.getMenu().add(0, 1, 0, R.string.files_open);
         if (!containerRoots.containsKey(root)) popup.getMenu().add(0, 2, 0, primary ? R.string.files_storage_settings : R.string.files_eject);
+        final Container container = containerRoots.get(root);
+        final String mounted = container != null ? DiscMount.getMounted(container) : null;
+        if (mounted != null) popup.getMenu().add(0, 3, 0, getString(R.string.files_unmount_disc, mounted.substring(mounted.lastIndexOf('\\') + 1)));
         popup.setOnMenuItemClickListener((menuItem) -> {
             if (menuItem.getItemId() == 1) setStack(new ArrayList<>(Arrays.asList(Entry.root(root))));
+            else if (menuItem.getItemId() == 3) unmountDisc(container);
             else openStorageSettings(root, primary);
             return true;
         });
@@ -2254,6 +2259,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         boolean single = targets.size() == 1;
         boolean local = first.isLocal();
         if (single && !first.dir && (SevenZip.isArchive(new File(first.name)) || isContentPackage(first))) addExtractItems(menu, first);
+        if (single) addMountItem(menu, first);
         if (single && isApk(first)) menu.add(0, MENU_INSTALL, 0, R.string.files_install);
         if (single && isWineExecutable(first)) {
             menu.add(0, MENU_RUN_IN_CONTAINER, 0, R.string.files_run_in_container);
@@ -2341,10 +2347,16 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             });
             menu.show();
         }
-        else if (SevenZip.isArchive(entry.file) || isContentPackage(entry)) {
+        else if (SevenZip.isArchive(entry.file) || isContentPackage(entry) || DiscMount.isDiscImage(entry.name)) {
             PopupMenu menu = new PopupMenu(getContext(), findAnchor(entry));
-            addExtractItems(menu.getMenu(), entry);
-            menu.setOnMenuItemClickListener((item) -> onExtractItem(item.getItemId(), entry));
+            addMountItem(menu.getMenu(), entry);
+            if (SevenZip.isArchive(entry.file) || isContentPackage(entry)) addExtractItems(menu.getMenu(), entry);
+            if (entry.name.toLowerCase(Locale.ENGLISH).endsWith(".cue")) menu.getMenu().add(0, MENU_EDIT_TEXT, 0, R.string.files_edit_as_text);
+            menu.setOnMenuItemClickListener((item) -> {
+                if (item.getItemId() == MENU_EDIT_TEXT) editText(entry);
+                else if (!onWineItem(item.getItemId(), entry.file)) onExtractItem(item.getItemId(), entry);
+                return true;
+            });
             menu.show();
         }
         else if (ImageViewerActivity.isImage(entry.name)) {
@@ -2403,6 +2415,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private static final int MENU_INNO_FOLDER = 21;
     private static final int MENU_INNO_TO = 22;
     private static final int MENU_INSTALL_CONTENT = 23;
+    private static final int MENU_MOUNT = 24;
 
     // ---- APKs ----
 
@@ -2630,6 +2643,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private boolean onWineItem(int itemId, File exe) {
         if (itemId == MENU_RUN_IN_CONTAINER) pickContainer(R.string.files_run_in_container, exe, (container) -> runInContainer(container, exe));
         else if (itemId == MENU_CREATE_SHORTCUT) pickContainer(R.string.files_create_shortcut, exe, (container) -> createWineShortcut(container, exe));
+        else if (itemId == MENU_MOUNT) pickContainer(R.string.files_mount_in_container, exe, (container) -> mountDisc(container, exe));
         else if (itemId == MENU_INNO_FOLDER) extractInstaller(exe, new File(exe.getParentFile(), InnoExtract.getBaseName(exe)), null);
         else if (itemId == MENU_INNO_TO) {
             MainActivity activity = (MainActivity) getActivity();
@@ -2650,6 +2664,62 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     /** "Unpack installer" items for Inno Setup installers (unpacked by innoextract, nothing is run). */
+    // ---- disc images ----
+
+    private void addMountItem(Menu menu, Entry entry) {
+        if (entry.kind != Entry.Kind.LOCAL || entry.dir || !DiscMount.isDiscImage(entry.name)) return;
+        menu.add(0, MENU_MOUNT, 0, R.string.files_mount_in_container);
+    }
+
+    private void mountDisc(final Container container, final File image) {
+        final Context context = getContext();
+        if (DiscMount.isWineRunning()) {
+            ContentDialog.alert(context, R.string.files_mount_container_running, null);
+            return;
+        }
+        final SevenZip.Task task = new SevenZip.Task();
+        if (!beginLongOperation(R.string.files_mounting, task::cancel)) return;
+        worker.execute(() -> {
+            transfer.setPaths(displayPath(image), container.getName() + " (X:)");
+            DiscMount.Result result = DiscMount.mount(context, container, image, task, (percent) -> transfer.setPercent(percent));
+            endLongOperation();
+            runOnUi(() -> {
+                if (result.success) {
+                    String text = getString(result.audioOnly ? R.string.files_mounted_audio : R.string.files_mounted, image.getName(), container.getName());
+                    if (result.incomplete > 0) text += "\n\n" + getString(R.string.files_mounted_incomplete, result.incomplete);
+                    ContentDialog.confirm(context, text + "\n\n" + getString(R.string.files_open_container_now), () -> openContainer(container));
+                }
+                else if (task.isCanceled()) AppUtils.showToast(context, R.string.files_canceled);
+                else ContentDialog.alert(context, getString(R.string.files_mount_failed) + (result.text != null && !result.text.isEmpty() ? "\n\n" + result.text : ""), null);
+                refreshContent();
+            });
+        });
+    }
+
+    private void unmountDisc(final Container container) {
+        final Context context = getContext();
+        if (DiscMount.isWineRunning()) {
+            ContentDialog.alert(context, R.string.files_mount_container_running, null);
+            return;
+        }
+        if (transfer.isActive()) {
+            AppUtils.showToast(context, R.string.files_transfer_running);
+            return;
+        }
+        worker.execute(() -> {
+            final boolean done = DiscMount.unmount(container);
+            runOnUi(() -> AppUtils.showToast(context, done ? R.string.files_unmounted : R.string.files_operation_failed));
+        });
+    }
+
+    private void openContainer(Container container) {
+        Activity activity = getActivity();
+        if (activity == null) return;
+        Intent intent = new Intent(activity, XServerDisplayActivity.class);
+        intent.putExtra("container_id", container.id);
+        activity.startActivity(intent);
+    }
+
     private void addInstallerItems(Menu menu, Entry exe) {
         if (!exe.isLocal() || !InnoExtract.isInstaller(exe.file)) return;
         menu.add(0, MENU_INNO_FOLDER, 0, getString(R.string.files_extract_installer_to_folder, InnoExtract.getBaseName(exe.file)));
@@ -2862,6 +2932,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         final boolean local = item.isLocal();
         final boolean shareList = item.isRemote() && item.remoteParent().isEmpty();
         if (single && !item.dir && SevenZip.isArchive(new File(item.name))) addExtractItems(menu, item);
+        if (single) addMountItem(menu, item);
         if (single && isWineExecutable(item)) addInstallerItems(menu, item);
         if (single && !item.dir && item.isRemote()) menu.add(0, MENU_EDIT_TEXT, 0, R.string.files_edit_as_text);
         if (single && !item.dir && local) menu.add(0, MENU_OPEN_WITH, 0, R.string.files_open_with);

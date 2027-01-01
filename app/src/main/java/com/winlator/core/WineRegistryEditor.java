@@ -81,8 +81,36 @@ public class WineRegistryEditor implements Closeable {
         return str.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 
+    /** Wine's registry files are ASCII: other characters are written as \\x and four hex digits. */
+    private static String escapeValue(String str) {
+        StringBuilder sb = new StringBuilder(escape(str));
+        for (int i = sb.length() - 1; i >= 0; i--) {
+            if (sb.charAt(i) > 126) sb.replace(i, i + 1, String.format(Locale.ENGLISH, "\\x%04x", (int)sb.charAt(i)));
+        }
+        return sb.toString();
+    }
+
     private static String unescape(String str) {
-        return str.replace("\\\"", "\"").replace("\\\\", "\\");
+        if (str.indexOf('\\') < 0) return str;
+        StringBuilder sb = new StringBuilder(str.length());
+        for (int i = 0; i < str.length(); i++) {
+            char c = str.charAt(i), next = c == '\\' && i + 1 < str.length() ? str.charAt(i + 1) : 0;
+            if (next == '\\' || next == '"') {
+                sb.append(next);
+                i++;
+            }
+            else if (next == 'x') {
+                int end = i + 2;
+                while (end < str.length() && end < i + 6 && Character.digit(str.charAt(end), 16) >= 0) end++;
+                if (end == i + 2) sb.append(c);
+                else {
+                    sb.append((char)Integer.parseInt(str.substring(i + 2, end), 16));
+                    i = end - 1;
+                }
+            }
+            else sb.append(c);
+        }
+        return sb.toString();
     }
 
     @Override
@@ -149,13 +177,13 @@ public class WineRegistryEditor implements Closeable {
     }
 
     public void setStringValue(String key, String name, String value) {
-        setRawValue(key, name, value != null ? "\""+escape(value)+"\"" : "\"\"");
+        setRawValue(key, name, value != null ? "\""+escapeValue(value)+"\"" : "\"\"");
     }
 
     public void setStringValues(String key, String[]... items) {
         String[][] escapedItems = new String[items.length][];
         for (int i = 0; i < items.length; i++) {
-            escapedItems[i] = new String[]{items[i][0], items[i][1] != null ? "\""+escape(items[i][1])+"\"" : "\"\""};
+            escapedItems[i] = new String[]{items[i][0], items[i][1] != null ? "\""+escapeValue(items[i][1])+"\"" : "\"\""};
         }
         setRawValues(key, escapedItems);
     }

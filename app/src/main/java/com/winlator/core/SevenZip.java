@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
@@ -155,6 +156,13 @@ public final class SevenZip {
             }
         }
         return extractArchive(context, archive, outDir, password, skipDuplicateRoot, task, listener);
+    }
+
+    /** The UDF file system of a disc image, also when the disc has an ISO 9660 one too. */
+    public static Result extractUdf(Context context, File image, File outDir, Task task, ProgressListener listener) {
+        ArrayList<String> args = new ArrayList<>(Arrays.asList("x", "-tudf", image.getAbsolutePath(),
+            "-o" + outDir.getAbsolutePath(), "-aoa", "-y"));
+        return run(context, args, outDir, task, listener, null);
     }
 
     /** CD image with raw sectors: its data track goes through a temporary ISO in the cache folder. */

@@ -125,7 +125,7 @@ public final class RawDiscImage {
         }
     }
 
-    private static boolean hasVolumeId(RandomAccessFile file, long pos) throws IOException {
+    static boolean hasVolumeId(RandomAccessFile file, long pos) throws IOException {
         byte[] id = new byte[6];
         if (pos + id.length > file.length()) return false;
         file.seek(pos);
@@ -134,7 +134,7 @@ public final class RawDiscImage {
     }
 
     /** Position of the first raw data sector: 0 unless audio tracks come first; -1 without one. */
-    private static long findSync(File image, ProgressListener listener) throws IOException {
+    static long findSync(File image, ProgressListener listener) throws IOException {
         try (InputStream in = new BufferedInputStream(new FileInputStream(image), 1 << 16)) {
             byte[] buffer = new byte[1 << 20];
             long base = 0;
@@ -153,7 +153,7 @@ public final class RawDiscImage {
         return -1;
     }
 
-    private static boolean isSyncAt(RandomAccessFile file, long pos) throws IOException {
+    static boolean isSyncAt(RandomAccessFile file, long pos) throws IOException {
         byte[] sync = new byte[12];
         if (pos + sync.length > file.length()) return false;
         file.seek(pos);
@@ -161,14 +161,14 @@ public final class RawDiscImage {
         return isSync(sync, 0);
     }
 
-    private static boolean isSync(byte[] b, int o) {
+    static boolean isSync(byte[] b, int o) {
         if (b[o] != 0 || b[o + 11] != 0) return false;
         for (int i = 1; i <= 10; i++) if (b[o + i] != (byte)0xff) return false;
         return true;
     }
 
     /** Logical sector number from the header's minute/second/frame, or -1 when it isn't a data sector's. */
-    private static int getAddress(byte[] b, int o) {
+    static int getAddress(byte[] b, int o) {
         int m = bcd(b[o + 12]), s = bcd(b[o + 13]), f = bcd(b[o + 14]), mode = b[o + 15];
         if (m < 0 || s < 0 || s > 59 || f < 0 || f > 74 || (mode != 1 && mode != 2)) return -1;
         int lba = (m * 60 + s) * 75 + f - 150;
@@ -180,7 +180,7 @@ public final class RawDiscImage {
         return hi > 9 || lo > 9 ? -1 : hi * 10 + lo;
     }
 
-    private static int readFully(RandomAccessFile file, byte[] buffer) throws IOException {
+    static int readFully(RandomAccessFile file, byte[] buffer) throws IOException {
         int size = 0, n;
         while (size < buffer.length && (n = file.read(buffer, size, buffer.length - size)) > 0) size += n;
         return size;
