@@ -78,12 +78,15 @@ public final class ScreenTranslatorOverlay {
         final String text;
         final int bgColor;
         final int textColor;
-        TranslatedBox(Rect rect, String sourceText, String text, int bgColor, int textColor) {
+        /** Where the letters of the original text are; null when they could not be told apart. */
+        volatile LetterPoints letters;
+        TranslatedBox(Rect rect, String sourceText, String text, int bgColor, int textColor, LetterPoints letters) {
             this.rect = rect;
             this.sourceText = sourceText;
             this.text = text;
             this.bgColor = bgColor;
             this.textColor = textColor;
+            this.letters = letters;
         }
     }
 
@@ -171,12 +174,75 @@ public final class ScreenTranslatorOverlay {
         return hit >= 2 || (hit == 1 && Long.bitCount(text) == 1 && diff >= 10.0f);
     }
 
+    /** Longest pause between two reads of a text that is still there while the picture behind it moves. */
+    private static final long MAX_RECHECK_MS = 6000L;
+    /** Live reads in a row that found the shown text unchanged, and when the next such read is due. */
+    private int unchangedReads = 0;
+    private volatile long nextRecheckMs = 0L;
+    /** The picture was still moving when the current read was started. */
+    private volatile boolean readWhileMoving = false;
+    /** New texts seen once over a moving picture; translated only when the next read finds them too. */
+    private List<String> unconfirmedTexts = Collections.emptyList();
+    private boolean confirmRead = false;
+
+    private boolean recheckDue() {
+        return System.currentTimeMillis() >= nextRecheckMs;
+    }
+
+    private long settlePollMs() {
+        return recheckDue() ? LIVE_SETTLE_POLL_MS : LIVE_POLL_MS;
+    }
+
+    private void resetRecheck() {
+        unchangedReads = 0;
+        nextRecheckMs = 0L;
+        unconfirmedTexts = Collections.emptyList();
+    }
+
+    /**
+     * What became of the texts under the shown boxes, judged by their letters. The frame is either free
+     * of our boxes or shows the game through them. Mostly gone counts as gone, a few changed as partly.
+     */
+    private int shownTextState(Bitmap frame, boolean throughBoxes) {
+        int held = 0, gone = 0, unknown = 0;
+        for (TranslatedBox tb : lastRenderedBoxes) {
+            int state = letterState(tb, frame, throughBoxes);
+            if (state == LetterPoints.HELD) held++;
+            else if (state == LetterPoints.GONE) gone++;
+            else unknown++;
+        }
+        if (held + gone == 0 || unknown > held + gone) return LetterPoints.UNKNOWN;
+        if (gone == 0) return unknown == 0 ? LetterPoints.HELD : LetterPoints.PARTLY;
+        return gone > held ? LetterPoints.GONE : LetterPoints.PARTLY;
+    }
+
+    private static int letterState(TranslatedBox tb, Bitmap frame, boolean throughBoxes) {
+        LetterPoints letters = tb.letters;
+        if (letters == null) return LetterPoints.UNKNOWN;
+        if (throughBoxes) return letters.seenThrough(framePixels(frame), tb.bgColor);
+        return letters.heldIn(framePixels(frame)) ? LetterPoints.HELD : LetterPoints.GONE;
+    }
+
+    private static LetterPoints.Frame framePixels(Bitmap frame) {
+        int w = frame.getWidth(), h = frame.getHeight();
+        return (x, y) -> x >= 0 && y >= 0 && x < w && y < h ? frame.getPixel(x, y) : 0;
+    }
+
+    private static LetterPoints findLetters(Bitmap bmp, Rect r, int textColor) {
+        int left = Math.max(0, r.left), top = Math.max(0, r.top);
+        int w = Math.min(bmp.getWidth(), r.right) - left, h = Math.min(bmp.getHeight(), r.bottom) - top;
+        if (w <= 0 || h <= 0) return null;
+        int[] pixels = new int[w * h];
+        bmp.getPixels(pixels, 0, w, left, top, w, h);
+        return LetterPoints.find(pixels, w, h, left, top, textColor);
+    }
+
     private final Runnable liveTick = new Runnable() {
         @Override
         public void run() {
             if (!liveMode || !visible || released) return;
             runPass(true);
-            long delay = (pendingSettle || peekPendingSettle) ? LIVE_SETTLE_POLL_MS : LIVE_POLL_MS;
+            long delay = (pendingSettle || peekPendingSettle) ? settlePollMs() : LIVE_POLL_MS;
             ui.postDelayed(this, delay);
         }
     };
@@ -257,6 +323,7 @@ public final class ScreenTranslatorOverlay {
                 noisySurfaceMask = 0L;
                 pendingSurfaceChangeMask = 0L;
                 lastRenderedBoxes = Collections.emptyList();
+                resetRecheck();
                 canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
                 if (liveMode) runPass(false);
                 else Toast.makeText(activity, rect != null ? "Region set" : "Region reset to full screen", Toast.LENGTH_SHORT).show();
@@ -346,6 +413,7 @@ public final class ScreenTranslatorOverlay {
             noisySurfaceMask = 0L;
             pendingSurfaceChangeMask = 0L;
             lastRenderedBoxes = Collections.emptyList();
+            resetRecheck();
             canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
             runPass(false);
         });
@@ -365,6 +433,7 @@ public final class ScreenTranslatorOverlay {
             noisySurfaceMask = 0L;
             pendingSurfaceChangeMask = 0L;
             lastRenderedBoxes = Collections.emptyList();
+            resetRecheck();
             emptyLiveStreak = 0;
             updateButtons();
             ui.removeCallbacks(liveTick);
@@ -519,6 +588,7 @@ public final class ScreenTranslatorOverlay {
         pendingSettle = false;
         peekPendingSettle = false;
         lastRenderedBoxes = Collections.emptyList();
+        resetRecheck();
         if (liveMode) {
             canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
             runPass(false);
@@ -681,6 +751,7 @@ public final class ScreenTranslatorOverlay {
         peekPendingSettle = false;
         peekQuietCount = 0;
         lastRenderedBoxes = Collections.emptyList();
+        resetRecheck();
         emptyLiveStreak = 0;
         if (translator != null) translator.clearContext();
         updateButtons();
@@ -730,6 +801,7 @@ public final class ScreenTranslatorOverlay {
         peekPendingSettle = false;
         peekQuietCount = 0;
         lastRenderedBoxes = Collections.emptyList();
+        resetRecheck();
         emptyLiveStreak = 0;
         if (translator != null) translator.clearContext();
         updateButtons();
@@ -750,6 +822,7 @@ public final class ScreenTranslatorOverlay {
                 canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
             }
             lastRenderedBoxes = Collections.emptyList();
+            resetRecheck();
             if (liveMode) {
                 long now = System.currentTimeMillis();
                 lastPeekLuma = null;
@@ -1069,57 +1142,27 @@ public final class ScreenTranslatorOverlay {
                     trace(String.format(java.util.Locale.ENGLISH, "peek diff=%.2f thresh=%.1f boxes=%b settle=%b quiet=%d noisy=%x changed=%x",
                         diff, thresh, canvasView.hasBoxes(), peekPendingSettle, peekQuietCount, noisyPeekMask, changedOut[0]));
                 }
-                if (diff >= thresh) {
-                    pendingPeekChangeMask |= changedOut[0];
-                    // Cap settle wait so continuously pulsing menu cursors / animations still translate!
-                    if (peekPendingSettle && (now - peekSettleStartMs) >= MAX_SETTLE_WAIT_MS) {
-                        peekPendingSettle = false;
-                        peekQuietCount = 0;
-                        peekSettleStartMs = 0L;
-                        lastPeekLuma = null;
-                        captureWindowClean(window, winW, winH, false, true);
-                        return;
-                    }
-                    // Hide stale boxes early only when the text under them is changing; cursor/arrow and
-                    // background animations leave them up until OCR confirms the text changed.
-                    long[] strongOut = new long[1];
-                    maxBlockMeanAbsDiffMasked(lastPeekLuma, cur, noisyPeekMask, PEEK_TEXT_CHANGE_THRESHOLD, strongOut);
-                    if (canvasView.hasBoxes() && textAreaChanged(strongOut[0], diff)) {
-                        canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
-                        lastPeekLuma = null; // Re-baseline next tick without our boxes in the way
-                    }
-                    else {
-                        lastPeekLuma = cur;
-                    }
-                    if (!peekPendingSettle) peekSettleStartMs = now;
-                    peekPendingSettle = true;
-                    peekQuietCount = 0;
-                    busy.set(false);
-                    if (liveMode) {
-                        ui.removeCallbacks(liveTick);
-                        ui.postDelayed(liveTick, LIVE_SETTLE_POLL_MS);
-                    }
+                boolean moving = diff >= thresh;
+                if (!canvasView.hasBoxes() || (!moving && !peekPendingSettle)) {
+                    continuePeek(window, winW, winH, cur, diff, moving, changedOut[0], LetterPoints.UNKNOWN);
                     return;
                 }
-                if (!peekPendingSettle) {
-                    busy.set(false);
-                    return; // Completely static -> canvasView was NEVER hidden!
+                // Look at the letters through our boxes: a moving picture behind them is no new text.
+                float scale = winW > OCR_MAX_CAPTURE_W ? ((float) OCR_MAX_CAPTURE_W / winW) : 1f;
+                final Bitmap full = Bitmap.createBitmap(Math.max(1, Math.round(winW * scale)),
+                    Math.max(1, Math.round(winH * scale)), Bitmap.Config.ARGB_8888);
+                try {
+                    PixelCopy.request(window, full, copied -> {
+                        int state = copied == PixelCopy.SUCCESS && canvasView.hasBoxes()
+                            ? shownTextState(full, true) : LetterPoints.UNKNOWN;
+                        full.recycle();
+                        continuePeek(window, winW, winH, cur, diff, moving, changedOut[0], state);
+                    }, ui);
                 }
-                // Wait for SETTLE_QUIET_TICKS consecutive quiet ticks so typewriter text finishes drawing
-                peekQuietCount++;
-                if (peekQuietCount < SETTLE_QUIET_TICKS && (now - peekSettleStartMs) < MAX_SETTLE_WAIT_MS) {
-                    busy.set(false);
-                    if (liveMode) {
-                        ui.removeCallbacks(liveTick);
-                        ui.postDelayed(liveTick, LIVE_SETTLE_POLL_MS);
-                    }
-                    return;
+                catch (Throwable t) {
+                    full.recycle();
+                    continuePeek(window, winW, winH, cur, diff, moving, changedOut[0], LetterPoints.UNKNOWN);
                 }
-                peekPendingSettle = false;
-                peekQuietCount = 0;
-                peekSettleStartMs = 0L;
-                lastPeekLuma = null;
-                captureWindowClean(window, winW, winH, false, true);
             };
             try {
                 if (srcRect != null) PixelCopy.request(window, srcRect, peekBmp, onPeek, ui);
@@ -1134,7 +1177,75 @@ public final class ScreenTranslatorOverlay {
 
         lastPeekLuma = null;
         peekPendingSettle = false;
+        readWhileMoving = false;
         captureWindowClean(window, winW, winH, checkFrameDiff, false);
+    }
+
+    /** The rest of a peek, once it is known what became of the text under the boxes. */
+    private void continuePeek(Window window, int winW, int winH, byte[] cur, float diff, boolean moving,
+                              long changedMask, int textState) {
+        if (lastPeekLuma == null) { // a tap cleared the page meanwhile
+            busy.set(false);
+            return;
+        }
+        final boolean held = textState == LetterPoints.HELD;
+        final long now = System.currentTimeMillis();
+        if (textState != LetterPoints.UNKNOWN) trace("letters through the boxes: " + textState);
+        if (moving) {
+            pendingPeekChangeMask |= changedMask;
+            // Cap settle wait so continuously pulsing menu cursors / animations still translate!
+            if (peekPendingSettle && (now - peekSettleStartMs) >= MAX_SETTLE_WAIT_MS && !(held && !recheckDue())) {
+                peekPendingSettle = false;
+                peekQuietCount = 0;
+                peekSettleStartMs = 0L;
+                lastPeekLuma = null;
+                readWhileMoving = true;
+                captureWindowClean(window, winW, winH, false, true);
+                return;
+            }
+            // Hide stale boxes early only when the text under them is changing; cursor/arrow and
+            // background animations leave them up until OCR confirms the text changed.
+            long[] strongOut = new long[1];
+            maxBlockMeanAbsDiffMasked(lastPeekLuma, cur, noisyPeekMask, PEEK_TEXT_CHANGE_THRESHOLD, strongOut);
+            if (canvasView.hasBoxes() && (textState == LetterPoints.GONE
+                || (textState == LetterPoints.UNKNOWN && textAreaChanged(strongOut[0], diff)))) {
+                canvasView.setBoxes(Collections.emptyList(), 1f, 1f);
+                lastPeekLuma = null; // Re-baseline next tick without our boxes in the way
+            }
+            else {
+                lastPeekLuma = cur;
+            }
+            if (!peekPendingSettle) peekSettleStartMs = now;
+            peekPendingSettle = true;
+            peekQuietCount = 0;
+            busy.set(false);
+            if (liveMode) {
+                ui.removeCallbacks(liveTick);
+                ui.postDelayed(liveTick, settlePollMs());
+            }
+            return;
+        }
+        if (!peekPendingSettle) {
+            busy.set(false);
+            return; // Completely static -> canvasView was NEVER hidden!
+        }
+        // Wait for SETTLE_QUIET_TICKS consecutive quiet ticks so typewriter text finishes drawing
+        peekQuietCount++;
+        if ((peekQuietCount < SETTLE_QUIET_TICKS && (now - peekSettleStartMs) < MAX_SETTLE_WAIT_MS)
+            || (held && !recheckDue())) {
+            busy.set(false);
+            if (liveMode) {
+                ui.removeCallbacks(liveTick);
+                ui.postDelayed(liveTick, settlePollMs());
+            }
+            return;
+        }
+        peekPendingSettle = false;
+        peekQuietCount = 0;
+        peekSettleStartMs = 0L;
+        lastPeekLuma = null;
+        readWhileMoving = false;
+        captureWindowClean(window, winW, winH, false, true);
     }
 
     /**
@@ -1208,6 +1319,7 @@ public final class ScreenTranslatorOverlay {
             Bitmap targetBmp = fullFrame;
             int offsetX = 0;
             int offsetY = 0;
+            boolean readAgain = false;
             try {
                 if (regionInView != null) {
                     float sx = (float) fullFrame.getWidth() / viewW;
@@ -1244,15 +1356,21 @@ public final class ScreenTranslatorOverlay {
                             if (!pendingSettle) return; // unchanged screen, skip OCR
                             settleQuietCount++;
                             if (settleQuietCount < SETTLE_QUIET_TICKS && (now - settleStartMs) < MAX_SETTLE_WAIT_MS) return;
+                            if (!recheckDue() && canvasView.hasBoxes()
+                                && shownTextState(fullFrame, false) == LetterPoints.HELD) return;
+                            readWhileMoving = false;
                             pendingSettle = false;
                             settleQuietCount = 0;
                             settleStartMs = 0L;
                         }
                         else {
+                            int textState = canvasView.hasBoxes() ? shownTextState(fullFrame, false) : LetterPoints.UNKNOWN;
+                            if (textState != LetterPoints.UNKNOWN) trace("letters under the boxes: " + textState);
                             if (canvasView.hasBoxes()) {
                                 long[] strongOut = new long[1];
                                 maxBlockMeanAbsDiffMasked(lastLuma, curLuma, noisySurfaceMask, SURFACE_TEXT_CHANGE_THRESHOLD, strongOut);
-                                if (textAreaChanged(strongOut[0], maxBlockDiff)) {
+                                if (textState == LetterPoints.GONE
+                                    || (textState == LetterPoints.UNKNOWN && textAreaChanged(strongOut[0], maxBlockDiff))) {
                                     trace("text under the boxes changed; boxes taken down");
                                     ui.post(() -> canvasView.setBoxes(Collections.emptyList(), 1f, 1f));
                                 }
@@ -1260,7 +1378,13 @@ public final class ScreenTranslatorOverlay {
                             lastLuma = curLuma;
                             pendingSurfaceChangeMask |= changedOut[0];
                             if (pendingSettle && (now - settleStartMs) >= MAX_SETTLE_WAIT_MS) {
-                                // Cap settle wait so pulsing cursors / animated menus still translate
+                                // Cap settle wait so pulsing cursors / animated menus still translate; a text
+                                // that is still there is read again ever more rarely.
+                                if (textState == LetterPoints.HELD && !recheckDue()) {
+                                    settleQuietCount = 0;
+                                    return;
+                                }
+                                readWhileMoving = true;
                                 pendingSettle = false;
                                 settleQuietCount = 0;
                                 settleStartMs = 0L;
@@ -1293,6 +1417,18 @@ public final class ScreenTranslatorOverlay {
                     StringBuilder sb = new StringBuilder("ocr checkDiff=" + checkFrameDiff + " blocks=" + blocks.size());
                     for (MeikiOcrEngine.TextBlock tb : blocks) sb.append(" | ").append(clip(tb.text));
                     trace(sb.toString());
+                }
+                // Shown boxes whose letters are still there, whatever OCR makes of them over this picture.
+                final List<TranslatedBox> held = new ArrayList<>();
+                if (liveMode && canvasView.hasBoxes()) {
+                    for (TranslatedBox tb : lastRenderedBoxes) {
+                        if (letterState(tb, fullFrame, false) == LetterPoints.HELD) held.add(tb);
+                    }
+                }
+                if (blocks.isEmpty() && !held.isEmpty() && held.size() == lastRenderedBoxes.size()) {
+                    trace("no text read, but the letters are still there; boxes kept");
+                    textUnchanged();
+                    return;
                 }
                 if (blocks.isEmpty() && liveMode && canvasView.hasBoxes() && missedBoxStreak == 0) {
                     missedBoxStreak = 1;
@@ -1331,6 +1467,16 @@ public final class ScreenTranslatorOverlay {
                     translator = new TextTranslator(cfg, activity.getCacheDir());
                     translator.setGamePrompt(gamePrompt);
                 }
+                if (!held.isEmpty() && readWhileMoving && dropUnconfirmed(blocks, held, offsetX, offsetY)) {
+                    trace("new text over a moving picture; waiting for a second read");
+                    readAgain = !confirmRead;
+                    if (blocks.isEmpty()) {
+                        confirmRead = readAgain;
+                        if (!readAgain) textUnchanged();
+                        return;
+                    }
+                }
+                confirmRead = readAgain;
                 int blockCount = blocks.size();
                 Rect[] rects = new Rect[blockCount];
                 TranslatedBox[] reused = new TranslatedBox[blockCount];
@@ -1345,6 +1491,10 @@ public final class ScreenTranslatorOverlay {
                     );
                     if (liveMode) {
                         TranslatedBox existing = findMatchingBox(lastRenderedBoxes, rects[i], b.text);
+                        if (existing != null && existing.letters != null) {
+                            existing.letters = existing.letters.refined(framePixels(fullFrame));
+                        }
+                        if (existing == null) existing = findHeldBox(held, rects[i], b.text);
                         if (existing != null) {
                             reused[i] = existing;
                             reusedCount++;
@@ -1356,17 +1506,27 @@ public final class ScreenTranslatorOverlay {
                 // and mask ONLY the specific 8x6 block(s) that triggered this no-op check (e.g. bouncing
                 // continue arrow, pulsing menu cursor, or idle background animation).
                 if (liveMode) trace("reused " + reusedCount + "/" + blockCount + " shown=" + lastRenderedBoxes.size() + " hasBoxes=" + canvasView.hasBoxes());
+                // Held boxes that were not read this time stay, unless something else was read in their place.
+                final List<TranslatedBox> missedHeld = new ArrayList<>();
+                for (TranslatedBox tb : held) {
+                    boolean covered = java.util.Arrays.asList(reused).contains(tb);
+                    for (Rect r : rects) covered |= Rect.intersects(r, tb.rect);
+                    if (!covered) missedHeld.add(tb);
+                }
+                int accounted = missedHeld.size();
+                for (TranslatedBox tb : lastRenderedBoxes) if (java.util.Arrays.asList(reused).contains(tb)) accounted++;
+                final boolean allShown = accounted == lastRenderedBoxes.size();
                 // Every line read again matches a shown box, but a shown box was not read this time: keep it
                 // for one more pass. OCR misses a line now and then, and dropping it makes boxes blink.
                 boolean onlyMissed = liveMode && reusedCount == blockCount && blockCount > 0
-                    && blockCount < lastRenderedBoxes.size() && canvasView.hasBoxes();
+                    && !allShown && blockCount < lastRenderedBoxes.size() && canvasView.hasBoxes();
                 if (onlyMissed && missedBoxStreak == 0) {
                     missedBoxStreak = 1;
                     trace("shown box not read again; kept for one more pass");
                     return;
                 }
                 missedBoxStreak = 0;
-                if (liveMode && reusedCount == blockCount && blockCount == lastRenderedBoxes.size() && canvasView.hasBoxes()) {
+                if (liveMode && reusedCount == blockCount && allShown && canvasView.hasBoxes()) {
                     // Never mask the blocks under the text itself: text that fades in finishes drawing
                     // after it was read, and with its blocks masked the next page written in the same
                     // place (seen only faintly through our box) would never count as a change.
@@ -1377,8 +1537,11 @@ public final class ScreenTranslatorOverlay {
                     long candSurf = (noisySurfaceMask | pendingSurfaceChangeMask) & ~textBlocks;
                     if (Long.bitCount(candSurf) <= 16) noisySurfaceMask = candSurf;
                     pendingSurfaceChangeMask = 0L;
+                    textUnchanged();
                     return;
                 }
+                unchangedReads = 0;
+                nextRecheckMs = 0L;
                 noisyPeekMask = 0L;
                 pendingPeekChangeMask = 0L;
                 noisySurfaceMask = 0L;
@@ -1387,7 +1550,7 @@ public final class ScreenTranslatorOverlay {
                 // Before translating the new lines, take down only the boxes that are gone: lines that are
                 // still on screen keep their translation instead of blinking off until the pass ends.
                 if (canvasView.hasBoxes() || reusedCount > 0) {
-                    List<TranslatedBox> keep = new ArrayList<>(reusedCount);
+                    List<TranslatedBox> keep = new ArrayList<>(missedHeld);
                     for (TranslatedBox tb : reused) if (tb != null && !keep.contains(tb)) keep.add(tb);
                     ui.post(() -> canvasView.setBoxes(keep, scaleX, scaleY, viewOffX, viewOffY));
                 }
@@ -1430,13 +1593,18 @@ public final class ScreenTranslatorOverlay {
                             if (header[i]) translator.learnSpeakerName(b.text, tr);
                         }
                         int[] colors = pickBoxColors(fullFrame, rects[i]);
-                        done[i] = new TranslatedBox(rects[i], b.text, tr, colors[0], colors[1]);
+                        done[i] = new TranslatedBox(rects[i], b.text, tr, colors[0], colors[1],
+                            findLetters(fullFrame, rects[i], colors[1]));
                     }
                 }
-                List<TranslatedBox> out = new ArrayList<>(java.util.Arrays.asList(done));
+                // One box may have been read in two pieces.
+                List<TranslatedBox> out = new ArrayList<>(missedHeld);
+                for (TranslatedBox tb : done) if (!out.contains(tb)) out.add(tb);
+                Rect[] shownRects = new Rect[out.size()];
+                for (int i = 0; i < shownRects.length; i++) shownRects[i] = out.get(i).rect;
 
                 lastRenderedBoxes = out;
-                shownTextMask = gridMaskOf(rects, offsetX, offsetY, targetBmp.getWidth(), targetBmp.getHeight());
+                shownTextMask = gridMaskOf(shownRects, offsetX, offsetY, targetBmp.getWidth(), targetBmp.getHeight());
                 ui.post(() -> canvasView.setBoxes(out, scaleX, scaleY, viewOffX, viewOffY));
             }
             catch (Throwable t) {
@@ -1449,6 +1617,13 @@ public final class ScreenTranslatorOverlay {
             finally {
                 if (targetBmp != fullFrame && !targetBmp.isRecycled()) targetBmp.recycle();
                 if (!fullFrame.isRecycled()) fullFrame.recycle();
+                if (readAgain) {
+                    // Not left to the next change: the picture may stop moving now.
+                    long now = System.currentTimeMillis();
+                    nextRecheckMs = now + 800L;
+                    pendingSettle = peekPendingSettle = true;
+                    settleStartMs = peekSettleStartMs = now - MAX_SETTLE_WAIT_MS;
+                }
                 busy.set(false);
             }
         });
@@ -1606,6 +1781,57 @@ public final class ScreenTranslatorOverlay {
             if (textSimilarity(normOld, normNew) >= 0.85f) return tb;
         }
         return null;
+    }
+
+    /** A shown box whose letters are still there, for a block read inside it with
+     *  mostly the same characters and no more of them. */
+    private static TranslatedBox findHeldBox(List<TranslatedBox> held, Rect r, String ocrText) {
+        String text = normalizeForMatch(ocrText);
+        for (TranslatedBox tb : held) {
+            if (tb.rect.contains(r.centerX(), r.centerY())
+                && r.width() <= tb.rect.width() * 1.15f && r.height() <= tb.rect.height() * 1.3f
+                && text.length() <= normalizeForMatch(tb.sourceText).length() + 2) {
+                String shown = normalizeForMatch(tb.sourceText);
+                int known = 0;
+                for (int i = 0; i < text.length(); i++) if (shown.indexOf(text.charAt(i)) >= 0) known++;
+                if (known >= text.length() * 0.6f) return tb;
+            }
+        }
+        return null;
+    }
+
+    /** A Live read found the shown text unchanged: wait longer before the next one. */
+    private void textUnchanged() {
+        unchangedReads = Math.min(unchangedReads + 1, 4);
+        nextRecheckMs = System.currentTimeMillis() + Math.min(MAX_RECHECK_MS, 1500L << unchangedReads);
+    }
+
+    /**
+     * Over a moving picture OCR now and then reads text that is not there. Takes out the blocks that match
+     * no shown box and were not in the previous read either; true when there were any.
+     */
+    private boolean dropUnconfirmed(List<MeikiOcrEngine.TextBlock> blocks, List<TranslatedBox> held, int offsetX, int offsetY) {
+        List<String> seen = new ArrayList<>();
+        boolean dropped = false;
+        for (int i = blocks.size() - 1; i >= 0; i--) {
+            MeikiOcrEngine.TextBlock b = blocks.get(i);
+            Rect r = new Rect(b.bounds);
+            r.offset(offsetX, offsetY);
+            if (findMatchingBox(lastRenderedBoxes, r, b.text) != null || findHeldBox(held, r, b.text) != null) continue;
+            // Text growing out of a shown line, or written where a shown text is gone, is real.
+            boolean overShown = false;
+            for (TranslatedBox tb : lastRenderedBoxes) overShown |= Rect.intersects(r, tb.rect);
+            if (overShown) continue;
+            String text = normalizeForMatch(b.text);
+            seen.add(text);
+            boolean confirmed = false;
+            for (String old : unconfirmedTexts) confirmed |= textSimilarity(old, text) >= 0.7f;
+            if (confirmed) continue;
+            blocks.remove(i);
+            dropped = true;
+        }
+        unconfirmedTexts = seen;
+        return dropped;
     }
 
     private static boolean rectsNear(Rect a, Rect b) {
