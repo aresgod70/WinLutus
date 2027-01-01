@@ -78,14 +78,17 @@ public final class ScreenTranslatorOverlay {
         final String text;
         final int bgColor;
         final int textColor;
+        /** Rows the original text has. */
+        final int lineCount;
         /** Where the letters of the original text are; null when they could not be told apart. */
         volatile LetterPoints letters;
-        TranslatedBox(Rect rect, String sourceText, String text, int bgColor, int textColor, LetterPoints letters) {
+        TranslatedBox(Rect rect, String sourceText, String text, int bgColor, int textColor, int lineCount, LetterPoints letters) {
             this.rect = rect;
             this.sourceText = sourceText;
             this.text = text;
             this.bgColor = bgColor;
             this.textColor = textColor;
+            this.lineCount = lineCount;
             this.letters = letters;
         }
     }
@@ -1593,7 +1596,7 @@ public final class ScreenTranslatorOverlay {
                             if (header[i]) translator.learnSpeakerName(b.text, tr);
                         }
                         int[] colors = pickBoxColors(fullFrame, rects[i]);
-                        done[i] = new TranslatedBox(rects[i], b.text, tr, colors[0], colors[1],
+                        done[i] = new TranslatedBox(rects[i], b.text, tr, colors[0], colors[1], b.lineCount,
                             findLetters(fullFrame, rects[i], colors[1]));
                     }
                 }
@@ -2076,6 +2079,7 @@ public final class ScreenTranslatorOverlay {
                 Layout.Alignment align = isShortLabel ? Layout.Alignment.ALIGN_CENTER : Layout.Alignment.ALIGN_NORMAL;
                 textPaint.setColor(tb.textColor);
                 StaticLayout layout = fitText(text, innerW, innerH, align);
+                if (tb.lineCount > 1 && drawInRows(canvas, tb, srcRects[i], rf, innerW, inset, textPaint.getTextSize())) continue;
 
                 // Only expand height slightly if even at min font size the translation still wraps taller
                 float finalH = Math.max(boxH, layout.getHeight() + inset * 2);
@@ -2092,6 +2096,39 @@ public final class ScreenTranslatorOverlay {
                 layout.draw(canvas);
                 canvas.restore();
             }
+        }
+
+        /**
+         * Draws the translation on the rows of the original text. False when that would make it much
+         * smaller than wrapping it freely (wrappedSize), or when it cannot be split.
+         */
+        private boolean drawInRows(Canvas canvas, TranslatedBox tb, RectF src, RectF box, int width, float inset, float wrappedSize) {
+            final float unit = 100f;
+            textPaint.setTextSize(unit);
+            String[] lines = LineSplitter.split(tb.text, tb.lineCount, textPaint::measureText);
+            if (lines == null) {
+                textPaint.setTextSize(wrappedSize);
+                return false;
+            }
+            float widest = 1f;
+            for (String line : lines) widest = Math.max(widest, textPaint.measureText(line));
+            Paint.FontMetrics fm = textPaint.getFontMetrics();
+            float row = src.height() / tb.lineCount;
+            float rowSize = Math.min(unit * row / (fm.descent - fm.ascent), 34f * getResources().getDisplayMetrics().scaledDensity);
+            float size = Math.min(rowSize, unit * width * 0.99f / widest);
+            if (size < rowSize * 0.9f && size < wrappedSize * 0.8f) {
+                textPaint.setTextSize(wrappedSize);
+                return false;
+            }
+            bgPaint.setColor(tb.bgColor);
+            canvas.drawRoundRect(box, dp(3), dp(3), bgPaint);
+            textPaint.setTextSize(size);
+            textPaint.getFontMetrics(fm);
+            for (int l = 0; l < lines.length; l++) {
+                float middle = src.top + row * (l + 0.5f);
+                canvas.drawText(lines[l], box.left + inset, middle - (fm.ascent + fm.descent) / 2f, textPaint);
+            }
+            return true;
         }
 
         private StaticLayout fitText(String text, int width, int maxHeight, Layout.Alignment align) {

@@ -25,11 +25,18 @@ public final class MeikiOcrEngine implements Closeable {
         public final Rect bounds;
         public final String text;
         public final boolean vertical;
+        /** Rows of text in the block. */
+        public final int lineCount;
 
         public TextBlock(Rect bounds, String text, boolean vertical) {
+            this(bounds, text, vertical, 1);
+        }
+
+        public TextBlock(Rect bounds, String text, boolean vertical, int lineCount) {
             this.bounds = bounds;
             this.text = text;
             this.vertical = vertical;
+            this.lineCount = lineCount;
         }
     }
 
@@ -601,7 +608,7 @@ public final class MeikiOcrEngine implements Closeable {
                         Math.max(prev.bounds.right, tb.bounds.right),
                         Math.max(prev.bounds.bottom, tb.bounds.bottom)
                     );
-                    grouped.set(i, new TextBlock(mergedRect, prev.text + tb.text, false));
+                    grouped.set(i, new TextBlock(mergedRect, prev.text + tb.text, false, lineCount + 1));
                     groupLineCounts.set(i, lineCount + 1);
                     lastLines.set(i, new Rect(tb.bounds));
                     merged = true;
@@ -647,7 +654,7 @@ public final class MeikiOcrEngine implements Closeable {
                     TextBlock gb = grouped.get(g), pb = grouped.get(best);
                     Rect r = new Rect(gb.bounds);
                     r.union(pb.bounds);
-                    grouped.set(g, new TextBlock(r, gb.text + pb.text, false));
+                    grouped.set(g, new TextBlock(r, gb.text + pb.text, false, gb.lineCount));
                     Rect nl = new Rect(last);
                     nl.union(pb.bounds);
                     lastLines.set(g, nl);
