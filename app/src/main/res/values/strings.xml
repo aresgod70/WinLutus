@@ -588,6 +588,8 @@
     <string name="files_side_panel">Side panel</string>
     <string name="files_storage">Storage</string>
     <string name="files_recent">Recent</string>
+    <string name="files_drive_c">C: drive</string>
+    <string name="files_delete_windows_warning">This belongs to the Windows folder of a container. Without it the container may not start anymore.</string>
     <string name="files_folder_missing">This folder is no longer available</string>
     <string name="files_open">Open</string>
     <string name="files_eject">Eject (storage settings)</string>

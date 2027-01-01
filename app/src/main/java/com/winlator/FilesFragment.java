@@ -68,6 +68,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout;
 
 import com.winlator.container.Container;
+import com.winlator.container.ContainerManager;
 import com.winlator.contentdialog.ContentDialog;
 import com.winlator.contentdialog.TransferProgressDialog;
 import com.winlator.core.AppUtils;
@@ -95,6 +96,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -227,6 +229,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private boolean panelDocked;
     private boolean overlayOpen;
     private List<File> panelRoots = new ArrayList<>();
+    /** C: drives of the containers by folder; read from the worker threads too. */
+    private volatile Map<File, Container> containerRoots = Collections.emptyMap();
     private List<NetDrives.Server> panelServers = new ArrayList<>();
     private static TransferProgressDialog sharedTransfer;
     private TransferProgressDialog transfer;
@@ -541,6 +545,17 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             });
         }
 
+        if (!containerRoots.isEmpty() && addPanelHeader(R.string.containers, "containers")) {
+            for (File root : containerRoots.keySet()) {
+                View item = addPanelItem(R.drawable.container_drive, getRootLabel(root), getString(R.string.files_drive_c),
+                    (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.root(root)))));
+                item.setOnLongClickListener((v) -> {
+                    showStorageMenu(v, root);
+                    return true;
+                });
+            }
+        }
+
         if (addPanelHeader(R.string.files_network, "network")) {
             if (panelServers.isEmpty()) {
                 addPanelItem(R.drawable.icon_network, getString(R.string.files_network), getString(R.string.files_network_subtitle), (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.network()))));
@@ -627,7 +642,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         final boolean primary = root.equals(Environment.getExternalStorageDirectory());
         PopupMenu popup = new PopupMenu(requireContext(), anchor);
         popup.getMenu().add(0, 1, 0, R.string.files_open);
-        popup.getMenu().add(0, 2, 0, primary ? R.string.files_storage_settings : R.string.files_eject);
+        if (!containerRoots.containsKey(root)) popup.getMenu().add(0, 2, 0, primary ? R.string.files_storage_settings : R.string.files_eject);
         popup.setOnMenuItemClickListener((menuItem) -> {
             if (menuItem.getItemId() == 1) setStack(new ArrayList<>(Arrays.asList(Entry.root(root))));
             else openStorageSettings(root, primary);
@@ -831,7 +846,9 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private File findRoot(File file) {
         File best = null;
         String path = file.getPath();
-        for (File root : panelRoots) {
+        ArrayList<File> roots = new ArrayList<>(panelRoots);
+        roots.addAll(containerRoots.keySet());
+        for (File root : roots) {
             String rootPath = root.getPath();
             if ((path.equals(rootPath) || path.startsWith(rootPath + "/")) && (best == null || rootPath.length() > best.getPath().length())) best = root;
         }
@@ -1068,6 +1085,43 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         return roots;
     }
 
+    /** The containers as they are now: they can be added, renamed or removed while this view exists. */
+    private Map<File, Container> findContainerRoots() {
+        LinkedHashMap<File, Container> roots = new LinkedHashMap<>();
+        Context context = getContext();
+        if (context == null) return roots;
+        ArrayList<Container> containers = new ArrayList<>(new ContainerManager(context).getContainers());
+        containers.sort((a, b) -> Integer.compare(a.id, b.id));
+        for (Container container : containers) {
+            File dir = new File(container.getRootDir(), ".wine/drive_c");
+            if (dir.isDirectory()) roots.put(dir, container);
+        }
+        return roots;
+    }
+
+    /** The container whose C: drive holds the file, or null. */
+    private Container containerOf(File file) {
+        for (Map.Entry<File, Container> entry : containerRoots.entrySet()) {
+            if (file.getPath().startsWith(entry.getKey().getPath() + "/")) return entry.getValue();
+        }
+        return null;
+    }
+
+    /** C:\\windows itself or something in it: Wine and the container's components live there. */
+    private boolean isContainerSystemFile(Entry entry) {
+        if (entry.file == null || containerOf(entry.file) == null) return false;
+        for (File root : containerRoots.keySet()) {
+            String windows = new File(root, "windows").getPath();
+            if (entry.file.getPath().equals(windows) || entry.file.getPath().startsWith(windows + "/")) return true;
+        }
+        return false;
+    }
+
+    /** A linked folder (Documents of a container can be the one of the phone): not followed into by copies and searches. */
+    private static boolean isLinkedFolder(File file) {
+        return FileUtils.isSymlink(file) && file.isDirectory();
+    }
+
     private static boolean containsRoot(ArrayList<File> roots, File dir) {
         for (File root : roots) if (root.getPath().equals(dir.getPath())) return true;
         return false;
@@ -1085,6 +1139,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private String getRootLabel(File root) {
+        Container container = containerRoots.get(root);
+        if (container != null) return container.getName();
         if (root.equals(Environment.getExternalStorageDirectory())) return getString(R.string.files_internal_storage);
         String description = rootLabels.get(root.getPath());
         if (description != null) return description + " (" + root.getName() + ")";
@@ -1116,9 +1172,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             ArrayList<Entry> list = new ArrayList<>();
             String error = null;
             final ArrayList<File> roots = getStorageRoots();
+            final Map<File, Container> containers = findContainerRoots();
             final ArrayList<NetDrives.Server> servers = NetDrives.loadServers();
             if (location == null) {
                 for (File root : roots) list.add(Entry.root(root));
+                for (File root : containers.keySet()) list.add(Entry.root(root));
                 list.add(Entry.network());
             }
             else if (location.kind == Entry.Kind.NETWORK) {
@@ -1162,6 +1220,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             }
 
             final String loadError = error;
+            containerRoots = containers;
             activity.runOnUiThread(() -> {
                 if (generation != loadGeneration || !isAdded()) return;
                 if (preloaderDialog.isShowing()) preloaderDialog.close();
@@ -1636,7 +1695,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
                             String name = child.getName();
                             if (!hidden && name.startsWith(".")) continue;
                             boolean isDir = child.isDirectory();
-                            if (isDir) queue.add(child);
+                            if (isDir && !isLinkedFolder(child)) queue.add(child);
                             if (name.toLowerCase(Locale.ENGLISH).contains(lowerQuery)) {
                                 batch.add(Entry.local(child, isDir));
                                 totalFound[0]++;
@@ -2569,8 +2628,8 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     }
 
     private boolean onWineItem(int itemId, File exe) {
-        if (itemId == MENU_RUN_IN_CONTAINER) pickContainer(R.string.files_run_in_container, (container) -> runInContainer(container, exe));
-        else if (itemId == MENU_CREATE_SHORTCUT) pickContainer(R.string.files_create_shortcut, (container) -> createWineShortcut(container, exe));
+        if (itemId == MENU_RUN_IN_CONTAINER) pickContainer(R.string.files_run_in_container, exe, (container) -> runInContainer(container, exe));
+        else if (itemId == MENU_CREATE_SHORTCUT) pickContainer(R.string.files_create_shortcut, exe, (container) -> createWineShortcut(container, exe));
         else if (itemId == MENU_INNO_FOLDER) extractInstaller(exe, new File(exe.getParentFile(), InnoExtract.getBaseName(exe)), null);
         else if (itemId == MENU_INNO_TO) {
             MainActivity activity = (MainActivity) getActivity();
@@ -2631,6 +2690,13 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         editText.setVisibility(View.VISIBLE);
         dialog.setOnConfirmCallback(() -> extractInstaller(installer, outDir, editText.getText().toString()));
         dialog.show();
+    }
+
+    /** A program on the C: drive of a container belongs to that container. */
+    private void pickContainer(int titleResId, File exe, Callback<Container> callback) {
+        Container own = containerOf(exe);
+        if (own != null) callback.call(own);
+        else pickContainer(titleResId, callback);
     }
 
     /** One container: used directly; more: a picker that starts on the last one used here. */
@@ -2893,7 +2959,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         if (file.isDirectory()) {
             totals[2]++;
             File[] children = file.listFiles();
-            if (children != null) for (File child : children) measure(child, totals);
+            if (children != null) for (File child : children) if (!isLinkedFolder(child)) measure(child, totals);
         }
         else {
             totals[0] += file.length();
@@ -3588,7 +3654,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         File[] children = dir.listFiles();
         if (children != null) {
             for (File child : children) {
-                if (child.isDirectory()) deleteEmptyDirs(child);
+                if (child.isDirectory() && !isLinkedFolder(child)) deleteEmptyDirs(child);
             }
         }
         String[] remaining = dir.list();
@@ -3604,7 +3670,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
             File[] children = source.listFiles();
             boolean ok = true;
             if (children != null) {
-                for (File child : children) ok &= copyRecursive(child, new File(target, child.getName()), buffer, done, task, targetLabel + "/" + child.getName(), skipExisting, deleteMovedFiles);
+                for (File child : children) if (!isLinkedFolder(child)) ok &= copyRecursive(child, new File(target, child.getName()), buffer, done, task, targetLabel + "/" + child.getName(), skipExisting, deleteMovedFiles);
             }
             return ok;
         }
@@ -3649,6 +3715,11 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         String message = targets.size() == 1
             ? getString(R.string.files_delete_one, targets.get(0).name)
             : getString(R.string.files_delete_many, targets.size());
+        for (Entry target : targets) {
+            if (!isContainerSystemFile(target)) continue;
+            message += "\n\n" + getString(R.string.files_delete_windows_warning);
+            break;
+        }
         ContentDialog.confirm(context, message, () -> {
             clearSelection();
             preloaderDialog.show(R.string.removing_files);
@@ -3766,6 +3837,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private String getInfo(Entry entry) {
         switch (entry.kind) {
             case STORAGE_ROOT:
+                if (containerRoots.containsKey(entry.file)) return getString(R.string.files_drive_c);
                 return getString(R.string.files_free_of, StringUtils.formatBytes(entry.file.getFreeSpace()), StringUtils.formatBytes(entry.file.getTotalSpace()));
             case NETWORK:
                 return getString(R.string.files_network_subtitle);
