@@ -291,7 +291,28 @@ public final class NetDrives {
         // Each folder path is its own cached rclone backend with its own connection pool; close idle
         // connections soon so old pools don't use up the server's connection limit.
         addParam(sb, "idle_timeout", "10s");
-        return sb.append(':').append(path).toString();
+        // rclone turns the full-width forms of the characters Windows forbids in names into the plain ones
+        // (full-width question mark -> "?"), which Android's shared storage refuses. Leave names as they are.
+        addParam(sb, "encoding", "Slash,Ctl,RightSpace,RightPeriod,InvalidUtf8,Dot");
+        return sb.append(':').append(serverPath(path)).toString();
+    }
+
+    /**
+     * A path as it is on the server: characters that Windows forbids in names become their full-width forms,
+     * for typed names and for bookmarks saved when rclone listed such names with the plain characters.
+     */
+    private static String serverPath(String path) {
+        StringBuilder sb = new StringBuilder(path);
+        for (int i = 0; i < sb.length(); i++) {
+            char c = sb.charAt(i);
+            if ("<>\":?*|\\".indexOf(c) >= 0) sb.setCharAt(i, (char)(c + 0xFEE0));
+        }
+        return sb.toString();
+    }
+
+    /** A name for one side of a copy. */
+    private static String nameOn(String fs, String name) {
+        return fs.startsWith(":smb") ? serverPath(name) : name;
     }
 
     public static String localFs(File dir) {
@@ -317,7 +338,7 @@ public final class NetDrives {
         try {
             JSONObject result = call("operations/list", new JSONObject()
                 .put("fs", serverFs(server, ""))
-                .put("remote", path)
+                .put("remote", serverPath(path))
                 .put("_config", BROWSE_CONFIG));
             JSONArray list = result.optJSONArray("list");
             ArrayList<Item> items = new ArrayList<>();
@@ -365,7 +386,7 @@ public final class NetDrives {
         try {
             JSONObject item = call("operations/stat", new JSONObject()
                 .put("fs", serverFs(server, ""))
-                .put("remote", path)
+                .put("remote", serverPath(path))
                 .put("_config", BROWSE_CONFIG)).optJSONObject("item");
             if (item == null) return null;
             return new Item(item.optString("Name"), item.optBoolean("IsDir"), item.optLong("Size", 0), parseTime(item.optString("ModTime")));
@@ -379,8 +400,8 @@ public final class NetDrives {
     public void copySmallFile(String srcDirFs, String dstDirFs, String name) throws NetException {
         try {
             call("operations/copyfile", new JSONObject()
-                .put("srcFs", srcDirFs).put("srcRemote", name)
-                .put("dstFs", dstDirFs).put("dstRemote", name)
+                .put("srcFs", srcDirFs).put("srcRemote", nameOn(srcDirFs, name))
+                .put("dstFs", dstDirFs).put("dstRemote", nameOn(dstDirFs, name))
                 // IgnoreTimes: always write, even when size and date look the same.
                 .put("_config", new JSONObject().put("ConnectTimeout", 10_000_000_000L).put("LowLevelRetries", 1).put("IgnoreTimes", true)));
         }
@@ -391,7 +412,7 @@ public final class NetDrives {
 
     public void mkdir(Server server, String path) throws NetException {
         try {
-            call("operations/mkdir", new JSONObject().put("fs", serverFs(server, "")).put("remote", path));
+            call("operations/mkdir", new JSONObject().put("fs", serverFs(server, "")).put("remote", serverPath(path)));
         }
         catch (JSONException e) {
             throw new NetException(e.toString());
@@ -400,8 +421,8 @@ public final class NetDrives {
 
     public void delete(Server server, String path, boolean isDir) throws NetException {
         try {
-            if (isDir) call("operations/purge", new JSONObject().put("fs", serverFs(server, "")).put("remote", path));
-            else call("operations/deletefile", new JSONObject().put("fs", serverFs(server, "")).put("remote", path));
+            if (isDir) call("operations/purge", new JSONObject().put("fs", serverFs(server, "")).put("remote", serverPath(path)));
+            else call("operations/deletefile", new JSONObject().put("fs", serverFs(server, "")).put("remote", serverPath(path)));
         }
         catch (JSONException e) {
             throw new NetException(e.toString());
@@ -418,8 +439,8 @@ public final class NetDrives {
                 removeEmptyDirTree(serverFs(server, path), fs, path);
             }
             else {
-                call("operations/movefile", new JSONObject().put("srcFs", fs).put("srcRemote", path)
-                    .put("dstFs", fs).put("dstRemote", newPath));
+                call("operations/movefile", new JSONObject().put("srcFs", fs).put("srcRemote", serverPath(path))
+                    .put("dstFs", fs).put("dstRemote", serverPath(newPath)));
             }
         }
         catch (JSONException e) {
@@ -472,7 +493,7 @@ public final class NetDrives {
             }
             else {
                 method = move ? "operations/movefile" : "operations/copyfile";
-                body.put("srcFs", srcDirFs).put("srcRemote", name).put("dstFs", dstDirFs).put("dstRemote", name);
+                body.put("srcFs", srcDirFs).put("srcRemote", nameOn(srcDirFs, name)).put("dstFs", dstDirFs).put("dstRemote", nameOn(dstDirFs, name));
             }
             if (skipExisting) {
                 body.put("_config", new JSONObject().put("IgnoreExisting", true));
@@ -496,13 +517,14 @@ public final class NetDrives {
         }
         catch (NetException | JSONException ignored) {
             try {
-                call("operations/rmdir", new JSONObject().put("fs", parentFs).put("remote", remoteName));
+                call("operations/rmdir", new JSONObject().put("fs", parentFs).put("remote", nameOn(parentFs, remoteName)));
             }
             catch (NetException | JSONException ignored2) {}
         }
     }
 
     private static String joinFs(String dirFs, String name) {
+        name = nameOn(dirFs, name);
         if (dirFs.endsWith(":") || dirFs.endsWith("/")) return dirFs + name;
         return dirFs + "/" + name;
     }
