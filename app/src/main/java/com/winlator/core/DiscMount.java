@@ -62,6 +62,13 @@ public final class DiscMount {
         return new File(container.getRootDir(), ".wine");
     }
 
+    /** The X: drive when a disc's files are on it, or null. */
+    public static File getDrive(Container container) {
+        File driveX = new File(getWineDir(container), "drive_x");
+        String[] names = driveX.list((dir, name) -> !name.equals(".windows-serial") && !name.equals(".windows-label"));
+        return names != null && names.length > 0 ? driveX : null;
+    }
+
     /** DOS path of the mounted image, or null. */
     public static String getMounted(Container container) {
         File userReg = new File(getWineDir(container), "user.reg");
@@ -93,6 +100,9 @@ public final class DiscMount {
     public static Result mount(Context context, Container container, File image, SevenZip.Task task, SevenZip.ProgressListener listener) {
         File wineDir = getWineDir(container), userReg = new File(wineDir, "user.reg"), systemReg = new File(wineDir, "system.reg");
         if (!userReg.isFile() || !systemReg.isFile()) return Result.failure("The container has no Windows files yet, start it once first");
+
+        // the drive is emptied first
+        if (image.getPath().startsWith(new File(wineDir, "drive_x").getPath() + "/")) return Result.failure("The image is on the X: drive itself, copy it to another folder first");
 
         WineShortcuts.ensureDrive(context, container, image);
         String dosPath = WineUtils.unixToDOSPath(image.getAbsolutePath(), container);

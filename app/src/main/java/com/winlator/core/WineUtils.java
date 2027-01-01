@@ -442,6 +442,10 @@ public abstract class WineUtils {
                 driveLetter = "C:";
                 dosPath = unixPath.substring(index + 14).replace("/", "\\");
             }
+            else if ((index = unixPath.indexOf("/.wine/drive_x")) != -1) {
+                driveLetter = "X:";
+                dosPath = unixPath.substring(index + 14).replace("/", "\\");
+            }
         }
 
         if (!dosPath.startsWith("\\")) dosPath += "\\";
@@ -460,6 +464,9 @@ public abstract class WineUtils {
 
         if (driveLetter.equals("C")) {
             unixPath = container.getRootDir()+"/.wine/drive_c/"+relativePath;
+        }
+        else if (driveLetter.equals("X")) {
+            unixPath = container.getRootDir()+"/.wine/drive_x/"+relativePath;
         }
         else if (driveLetter.equals("Z")) {
             File rootDir = new File(container.getRootDir(), "../../");

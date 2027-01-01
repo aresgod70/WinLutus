@@ -548,7 +548,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
         if (!containerRoots.isEmpty() && addPanelHeader(R.string.containers, "containers")) {
             for (File root : containerRoots.keySet()) {
-                View item = addPanelItem(R.drawable.container_drive, getRootLabel(root), getString(R.string.files_drive_c),
+                View item = addPanelItem(isDiscDrive(root) ? R.drawable.files_type_disc : R.drawable.container_drive, getRootLabel(root), getContainerDriveText(root),
                     (v) -> setStack(new ArrayList<>(Arrays.asList(Entry.root(root)))));
                 item.setOnLongClickListener((v) -> {
                     showStorageMenu(v, root);
@@ -1100,11 +1100,21 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         for (Container container : containers) {
             File dir = new File(container.getRootDir(), ".wine/drive_c");
             if (dir.isDirectory()) roots.put(dir, container);
+            File disc = DiscMount.getDrive(container);
+            if (disc != null) roots.put(disc, container);
         }
         return roots;
     }
 
-    /** The container whose C: drive holds the file, or null. */
+    private static boolean isDiscDrive(File root) {
+        return root.getName().equals("drive_x");
+    }
+
+    private String getContainerDriveText(File root) {
+        return getString(isDiscDrive(root) ? R.string.files_drive_x : R.string.files_drive_c);
+    }
+
+    /** The container whose C: or X: drive holds the file, or null. */
     private Container containerOf(File file) {
         for (Map.Entry<File, Container> entry : containerRoots.entrySet()) {
             if (file.getPath().startsWith(entry.getKey().getPath() + "/")) return entry.getValue();
@@ -1116,6 +1126,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private boolean isContainerSystemFile(Entry entry) {
         if (entry.file == null || containerOf(entry.file) == null) return false;
         for (File root : containerRoots.keySet()) {
+            if (isDiscDrive(root)) continue;
             String windows = new File(root, "windows").getPath();
             if (entry.file.getPath().equals(windows) || entry.file.getPath().startsWith(windows + "/")) return true;
         }
@@ -1145,7 +1156,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
     private String getRootLabel(File root) {
         Container container = containerRoots.get(root);
-        if (container != null) return container.getName();
+        if (container != null) return isDiscDrive(root) ? container.getName() + " (X:)" : container.getName();
         if (root.equals(Environment.getExternalStorageDirectory())) return getString(R.string.files_internal_storage);
         String description = rootLabels.get(root.getPath());
         if (description != null) return description + " (" + root.getName() + ")";
@@ -2708,7 +2719,10 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
         }
         worker.execute(() -> {
             final boolean done = DiscMount.unmount(container);
-            runOnUi(() -> AppUtils.showToast(context, done ? R.string.files_unmounted : R.string.files_operation_failed));
+            runOnUi(() -> {
+                AppUtils.showToast(context, done ? R.string.files_unmounted : R.string.files_operation_failed);
+                refreshContent();
+            });
         });
     }
 
@@ -3869,7 +3883,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
 
     private int getIconFor(Entry entry) {
         switch (entry.kind) {
-            case STORAGE_ROOT: return R.drawable.container_drive;
+            case STORAGE_ROOT: return containerRoots.containsKey(entry.file) && isDiscDrive(entry.file) ? R.drawable.files_type_disc : R.drawable.container_drive;
             case NETWORK: return R.drawable.icon_network;
             case SERVER: return R.drawable.container_drive;
             default: break;
@@ -3908,7 +3922,7 @@ public class FilesFragment extends BaseFileManagerFragment<FilesFragment.Entry> 
     private String getInfo(Entry entry) {
         switch (entry.kind) {
             case STORAGE_ROOT:
-                if (containerRoots.containsKey(entry.file)) return getString(R.string.files_drive_c);
+                if (containerRoots.containsKey(entry.file)) return getContainerDriveText(entry.file);
                 return getString(R.string.files_free_of, StringUtils.formatBytes(entry.file.getFreeSpace()), StringUtils.formatBytes(entry.file.getTotalSpace()));
             case NETWORK:
                 return getString(R.string.files_network_subtitle);

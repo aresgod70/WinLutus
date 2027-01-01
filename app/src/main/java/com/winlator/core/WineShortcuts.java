@@ -54,6 +54,7 @@ public final class WineShortcuts {
         String normTarget = normalizePath(targetPath);
         String canonTarget = canonicalizePath(targetPath);
         if (normTarget.contains("/.wine/drive_c") || canonTarget.contains("/.wine/drive_c")) return true;
+        if (normTarget.contains("/.wine/drive_x/") || canonTarget.contains("/.wine/drive_x/")) return true;
         for (Drive drive : container.drivesIterator()) {
             String normDrive = normalizePath(drive.path);
             if (pathContains(normDrive, normTarget)) return true;
